@@ -1,10 +1,10 @@
 {
  "schema": 1,
  "about": "Accepted state of the generic corpus ratchet (scripts/ratchet.mjs, plan task M2.13): each item's artifact size per objective lane, or its failure state. Loss counts and losses are derived against bars.json (barsSha256). Written only by --update-baseline, which refuses while anything regresses; see docs/testing.md.",
- "recorded": "2026-10-02",
+ "recorded": "2026-11-27",
  "compiler": {
-  "source": "/home/azureuser/lilscript-work/bin/v1-js-candidate-4/lilscript",
-  "sha256": "984b99192e63043cff22544b3834664ff277ce3ac0a81111a53e1f9436d598c6",
+  "source": "/Users/yeargun/lilscript/target/release/lilscript",
+  "sha256": "13dfc3e2958cdb964090194dde91611da7547e780b3a933edc827eafb7fb24b2",
   "version": "lilscript 0.1.0",
   "label": null
  },
@@ -16,10 +16,10 @@
   {
    "set": "cases",
    "lane": "raw",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/raw.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/raw.toml",
    "sha256": "6a986653d857ede7ee09310e6de1008053f1fc3632bdb4478c07e515748f1c7e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/raw.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/raw.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -45,10 +45,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "4c65d11387f6f5cf3d8a4afe2379decdce4214278466f96dcd0449db2fb5e66a",
+    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -78,6 +78,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -89,6 +92,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -131,7 +135,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -1353,10 +1357,10 @@
   {
    "set": "cases",
    "lane": "gzip",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/gzip.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/gzip.toml",
    "sha256": "282f370febf978da667a08fcfddc9d4f026630cd7b37245b16aba94d91c79f16",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/gzip.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/gzip.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -1382,10 +1386,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "b319f80cf5971c19a465cbe684ae518632a7952fb3a56f1d9ce9c55b17dfa9fc",
+    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -1415,6 +1419,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -1426,6 +1433,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -1468,7 +1476,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -2690,10 +2698,10 @@
   {
    "set": "cases",
    "lane": "brotli",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/brotli.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/brotli.toml",
    "sha256": "33a91e6f985aaea952478ae30ab113aac6e4f71974ebc7ef265e2f42de52aa3e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/brotli.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/brotli.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -2719,10 +2727,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "e8e24162d29f4ee765e9932c0e97d6259dcc18844805fb4f95f24cf9a1893568",
+    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -2752,6 +2760,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -2763,6 +2774,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -2805,7 +2817,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 150,
@@ -4027,10 +4039,10 @@
   {
    "set": "apps",
    "lane": "raw",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/raw.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/raw.toml",
    "sha256": "6a986653d857ede7ee09310e6de1008053f1fc3632bdb4478c07e515748f1c7e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/raw.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/raw.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -4056,10 +4068,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "4c65d11387f6f5cf3d8a4afe2379decdce4214278466f96dcd0449db2fb5e66a",
+    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -4089,6 +4101,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -4100,6 +4115,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -4142,7 +4158,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -5364,10 +5380,10 @@
   {
    "set": "apps",
    "lane": "gzip",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/gzip.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/gzip.toml",
    "sha256": "282f370febf978da667a08fcfddc9d4f026630cd7b37245b16aba94d91c79f16",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/gzip.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/gzip.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -5393,10 +5409,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "b319f80cf5971c19a465cbe684ae518632a7952fb3a56f1d9ce9c55b17dfa9fc",
+    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -5426,6 +5442,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -5437,6 +5456,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -5479,7 +5499,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -6701,10 +6721,10 @@
   {
    "set": "apps",
    "lane": "brotli",
-   "path": "/home/azureuser/lilscript/comparison/cases/configs/brotli.toml",
+   "path": "/Users/yeargun/lilscript/comparison/cases/configs/brotli.toml",
    "sha256": "33a91e6f985aaea952478ae30ab113aac6e4f71974ebc7ef265e2f42de52aa3e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/cases/configs/brotli.toml",
+    "config": "/Users/yeargun/lilscript/comparison/cases/configs/brotli.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -6730,10 +6750,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "e8e24162d29f4ee765e9932c0e97d6259dcc18844805fb4f95f24cf9a1893568",
+    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -6763,6 +6783,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -6774,6 +6797,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -6816,7 +6840,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 150,
@@ -8038,10 +8062,10 @@
   {
    "set": "algorithms",
    "lane": "raw",
-   "path": "/home/azureuser/lilscript/comparison/algorithms/configs/raw.toml",
+   "path": "/Users/yeargun/lilscript/comparison/algorithms/configs/raw.toml",
    "sha256": "6a986653d857ede7ee09310e6de1008053f1fc3632bdb4478c07e515748f1c7e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/algorithms/configs/raw.toml",
+    "config": "/Users/yeargun/lilscript/comparison/algorithms/configs/raw.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -8067,10 +8091,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "4c65d11387f6f5cf3d8a4afe2379decdce4214278466f96dcd0449db2fb5e66a",
+    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -8100,6 +8124,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -8111,6 +8138,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -8153,7 +8181,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -9375,10 +9403,10 @@
   {
    "set": "algorithms",
    "lane": "gzip",
-   "path": "/home/azureuser/lilscript/comparison/algorithms/configs/gzip.toml",
+   "path": "/Users/yeargun/lilscript/comparison/algorithms/configs/gzip.toml",
    "sha256": "282f370febf978da667a08fcfddc9d4f026630cd7b37245b16aba94d91c79f16",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/algorithms/configs/gzip.toml",
+    "config": "/Users/yeargun/lilscript/comparison/algorithms/configs/gzip.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -9404,10 +9432,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "b319f80cf5971c19a465cbe684ae518632a7952fb3a56f1d9ce9c55b17dfa9fc",
+    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -9437,6 +9465,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -9448,6 +9479,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -9490,7 +9522,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -10712,10 +10744,10 @@
   {
    "set": "algorithms",
    "lane": "brotli",
-   "path": "/home/azureuser/lilscript/comparison/algorithms/configs/brotli.toml",
+   "path": "/Users/yeargun/lilscript/comparison/algorithms/configs/brotli.toml",
    "sha256": "33a91e6f985aaea952478ae30ab113aac6e4f71974ebc7ef265e2f42de52aa3e",
    "resolved": {
-    "config": "/home/azureuser/lilscript/comparison/algorithms/configs/brotli.toml",
+    "config": "/Users/yeargun/lilscript/comparison/algorithms/configs/brotli.toml",
     "warnings": [
      "`javascript.candidate_search` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
      "`javascript.candidate_limit` has no effect in this compiler: the effort level's versioned schedule budgets the walk and the structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget will be refused (Y7); remove it",
@@ -10741,10 +10773,10 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "e8e24162d29f4ee765e9932c0e97d6259dcc18844805fb4f95f24cf9a1893568",
+    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
     "policy": {
      "schema": 3,
-     "algorithm": 88,
+     "algorithm": 94,
      "configuration_version": 2,
      "source_contract": {
       "const_evaluation": {
@@ -10774,6 +10806,9 @@
       "pristine_builtins": false,
       "pure_property_reads": false,
       "unconstructed_callbacks": false,
+      "private_underscore_properties": false,
+      "no_document_all": false,
+      "no_proto_keys": false,
       "numeric_lengths": true,
       "strip_debug": false,
       "strip_console_calls": false,
@@ -10785,6 +10820,7 @@
        "format": "bare",
        "container": {
         "annotations": "off",
+        "lazy_functions": false,
         "source_maps": "off",
         "sources_content": true,
         "source_root": null,
@@ -10827,7 +10863,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 10,
+       "version": 12,
        "prefix": null,
        "exact": null,
        "margin": 150,
@@ -12056,65 +12092,65 @@
    {
     "set": "cases",
     "metric": "raw",
-    "before": 52651,
-    "now": 52124,
-    "delta": -527
+    "before": 52124,
+    "now": 51659,
+    "delta": -465
    },
    {
     "set": "cases",
     "metric": "gzip9",
-    "before": 49839,
-    "now": 49470,
-    "delta": -369
+    "before": 49470,
+    "now": 49094,
+    "delta": -376
    },
    {
     "set": "cases",
     "metric": "brotli11",
-    "before": 40034,
-    "now": 39634,
-    "delta": -400
+    "before": 39634,
+    "now": 39311,
+    "delta": -323
    },
    {
     "set": "apps",
     "metric": "raw",
-    "before": 835,
-    "now": 811,
-    "delta": -24
+    "before": 811,
+    "now": 804,
+    "delta": -7
    },
    {
     "set": "apps",
     "metric": "gzip9",
-    "before": 727,
-    "now": 707,
-    "delta": -20
+    "before": 707,
+    "now": 700,
+    "delta": -7
    },
    {
     "set": "apps",
     "metric": "brotli11",
-    "before": 576,
-    "now": 557,
-    "delta": -19
+    "before": 557,
+    "now": 548,
+    "delta": -9
    },
    {
     "set": "algorithms",
     "metric": "raw",
-    "before": 4920,
+    "before": 4565,
     "now": 4565,
-    "delta": -355
+    "delta": 0
    },
    {
     "set": "algorithms",
     "metric": "gzip9",
-    "before": 3125,
+    "before": 2957,
     "now": 2957,
-    "delta": -168
+    "delta": 0
    },
    {
     "set": "algorithms",
     "metric": "brotli11",
-    "before": 2844,
+    "before": 2661,
     "now": 2661,
-    "delta": -183
+    "delta": 0
    }
   ],
   "objectives": {},
@@ -12123,19 +12159,19 @@
  "counts": {
   "cases": {
    "raw": {
-    "competitor": 117,
+    "competitor": 103,
     "closure": 0,
     "old": 514
    },
    "gzip9": {
-    "competitor": 116,
+    "competitor": 102,
     "closure": 0,
-    "old": 497
+    "old": 486
    },
    "brotli11": {
-    "competitor": 155,
+    "competitor": 140,
     "closure": 0,
-    "old": 524
+    "old": 522
    }
   },
   "apps": {
@@ -12178,36 +12214,36 @@
    "raw": {
     "competitor": {
      "items": 624,
-     "ours": 52124,
+     "ours": 51659,
      "bar": 60614
     },
     "old": {
      "items": 624,
-     "ours": 52124,
+     "ours": 51659,
      "bar": 45935
     }
    },
    "gzip9": {
     "competitor": {
      "items": 624,
-     "ours": 49470,
+     "ours": 49094,
      "bar": 56410
     },
     "old": {
      "items": 622,
-     "ours": 49294,
+     "ours": 48918,
      "bar": 46478
     }
    },
    "brotli11": {
     "competitor": {
      "items": 624,
-     "ours": 39634,
+     "ours": 39311,
      "bar": 44919
     },
     "old": {
      "items": 623,
-     "ours": 39585,
+     "ours": 39262,
      "bar": 34677
     }
    }
@@ -12216,51 +12252,51 @@
    "raw": {
     "competitor": {
      "items": 7,
-     "ours": 811,
+     "ours": 804,
      "bar": 1527
     },
     "closure": {
      "items": 7,
-     "ours": 811,
+     "ours": 804,
      "bar": 1332
     },
     "old": {
      "items": 7,
-     "ours": 811,
+     "ours": 804,
      "bar": 802
     }
    },
    "gzip9": {
     "competitor": {
      "items": 7,
-     "ours": 707,
+     "ours": 700,
      "bar": 1053
     },
     "closure": {
      "items": 7,
-     "ours": 707,
+     "ours": 700,
      "bar": 982
     },
     "old": {
      "items": 7,
-     "ours": 707,
+     "ours": 700,
      "bar": 711
     }
    },
    "brotli11": {
     "competitor": {
      "items": 7,
-     "ours": 557,
+     "ours": 548,
      "bar": 870
     },
     "closure": {
      "items": 7,
-     "ours": 557,
+     "ours": 548,
      "bar": 834
     },
     "old": {
      "items": 7,
-     "ours": 557,
+     "ours": 548,
      "bar": 558
     }
    }
@@ -12477,15 +12513,15 @@
   "apps/aggregate-model": {
    "raw": {
     "state": "pass",
-    "size": 120
+    "size": 113
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 102
    },
    "brotli11": {
     "state": "pass",
-    "size": 90
+    "size": 81
    }
   },
   "apps/control-flow-engine": {
@@ -12575,15 +12611,15 @@
   "cases/canonical/aggregates/class-counter": {
    "raw": {
     "state": "pass",
-    "size": 98
+    "size": 91
    },
    "gzip9": {
     "state": "pass",
-    "size": 106
+    "size": 100
    },
    "brotli11": {
     "state": "pass",
-    "size": 85
+    "size": 79
    }
   },
   "cases/canonical/aggregates/class-scale": {
@@ -12883,15 +12919,15 @@
   "cases/canonical/control/short-circuit": {
    "raw": {
     "state": "pass",
-    "size": 86
+    "size": 79
    },
    "gzip9": {
     "state": "pass",
-    "size": 94
+    "size": 86
    },
    "brotli11": {
     "state": "pass",
-    "size": 66
+    "size": 63
    }
   },
   "cases/canonical/control/while-countdown": {
@@ -12939,11 +12975,11 @@
   "cases/canonical/effects/generator-range": {
    "raw": {
     "state": "pass",
-    "size": 130
+    "size": 129
    },
    "gzip9": {
     "state": "pass",
-    "size": 120
+    "size": 119
    },
    "brotli11": {
     "state": "pass",
@@ -12953,15 +12989,15 @@
   "cases/canonical/effects/nullish-optional": {
    "raw": {
     "state": "pass",
-    "size": 86
+    "size": 79
    },
    "gzip9": {
     "state": "pass",
-    "size": 95
+    "size": 88
    },
    "brotli11": {
     "state": "pass",
-    "size": 70
+    "size": 67
    }
   },
   "cases/canonical/functions/closure-capture": {
@@ -13059,7 +13095,7 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 65
+    "size": 62
    }
   },
   "cases/canonical/identity/snapshot-captured-rebind": {
@@ -13289,15 +13325,15 @@
   "cases/canonical/wins/aggregate-model": {
    "raw": {
     "state": "pass",
-    "size": 120
+    "size": 113
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 102
    },
    "brotli11": {
     "state": "pass",
-    "size": 90
+    "size": 81
    }
   },
   "cases/canonical/wins/optimizer-pressure": {
@@ -13331,169 +13367,169 @@
   "cases/catalog/aggregate/class-counter-0-8": {
    "raw": {
     "state": "pass",
-    "size": 116
+    "size": 109
    },
    "gzip9": {
     "state": "pass",
-    "size": 111
+    "size": 106
    },
    "brotli11": {
     "state": "pass",
-    "size": 91
+    "size": 86
    }
   },
   "cases/catalog/aggregate/class-counter-1-16": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 95
+    "size": 89
    }
   },
   "cases/catalog/aggregate/class-counter-11-11": {
    "raw": {
     "state": "pass",
-    "size": 118
+    "size": 111
    },
    "gzip9": {
     "state": "pass",
-    "size": 111
+    "size": 107
    },
    "brotli11": {
     "state": "pass",
-    "size": 92
+    "size": 88
    }
   },
   "cases/catalog/aggregate/class-counter-13-8": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 96
+    "size": 88
    }
   },
   "cases/catalog/aggregate/class-counter-2-15": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 95
+    "size": 89
    }
   },
   "cases/catalog/aggregate/class-counter-3-10": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 111
+    "size": 107
    },
    "brotli11": {
     "state": "pass",
-    "size": 93
+    "size": 88
    }
   },
   "cases/catalog/aggregate/class-counter-4-14": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 114
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 94
+    "size": 89
    }
   },
   "cases/catalog/aggregate/class-counter-5-12": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 95
+    "size": 89
    }
   },
   "cases/catalog/aggregate/class-counter-6-18": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 95
+    "size": 89
    }
   },
   "cases/catalog/aggregate/class-counter-7-9": {
    "raw": {
     "state": "pass",
-    "size": 116
+    "size": 109
    },
    "gzip9": {
     "state": "pass",
-    "size": 111
+    "size": 107
    },
    "brotli11": {
     "state": "pass",
-    "size": 94
+    "size": 87
    }
   },
   "cases/catalog/aggregate/class-counter-8-7": {
    "raw": {
     "state": "pass",
-    "size": 116
+    "size": 109
    },
    "gzip9": {
     "state": "pass",
-    "size": 111
+    "size": 107
    },
    "brotli11": {
     "state": "pass",
-    "size": 94
+    "size": 87
    }
   },
   "cases/catalog/aggregate/class-counter-9-13": {
    "raw": {
     "state": "pass",
-    "size": 117
+    "size": 110
    },
    "gzip9": {
     "state": "pass",
-    "size": 112
+    "size": 108
    },
    "brotli11": {
     "state": "pass",
-    "size": 95
+    "size": 89
    }
   },
   "cases/catalog/aggregate/frontier-default-constructor": {
@@ -13507,7 +13543,7 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 81
+    "size": 77
    }
   },
   "cases/catalog/aggregate/frontier-inheritance-super": {
@@ -13521,7 +13557,7 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 64
+    "size": 65
    }
   },
   "cases/catalog/aggregate/matrix2-0-1-0-2-0-3-0-4": {
@@ -14269,25 +14305,25 @@
   "cases/catalog/closure/edge-closure-mutation-11n4n5": {
    "raw": {
     "state": "pass",
-    "size": 128
+    "size": 121
    },
    "gzip9": {
     "state": "pass",
-    "size": 108
+    "size": 103
    },
    "brotli11": {
     "state": "pass",
-    "size": 90
+    "size": 89
    }
   },
   "cases/catalog/closure/edge-closure-mutation-1n2n4": {
    "raw": {
     "state": "pass",
-    "size": 127
+    "size": 120
    },
    "gzip9": {
     "state": "pass",
-    "size": 107
+    "size": 102
    },
    "brotli11": {
     "state": "pass",
@@ -14297,25 +14333,25 @@
   "cases/catalog/closure/edge-closure-mutation-20nn3n4": {
    "raw": {
     "state": "pass",
-    "size": 129
+    "size": 122
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 104
    },
    "brotli11": {
     "state": "pass",
-    "size": 93
+    "size": 89
    }
   },
   "cases/catalog/closure/edge-closure-mutation-2n7n5": {
    "raw": {
     "state": "pass",
-    "size": 127
+    "size": 120
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 103
    },
    "brotli11": {
     "state": "pass",
@@ -14325,11 +14361,11 @@
   "cases/catalog/closure/edge-closure-mutation-3nn1n5": {
    "raw": {
     "state": "pass",
-    "size": 128
+    "size": 121
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 103
    },
    "brotli11": {
     "state": "pass",
@@ -14339,39 +14375,39 @@
   "cases/catalog/closure/edge-closure-mutation-5n3n6": {
    "raw": {
     "state": "pass",
-    "size": 127
+    "size": 120
    },
    "gzip9": {
     "state": "pass",
-    "size": 108
+    "size": 103
    },
    "brotli11": {
     "state": "pass",
-    "size": 90
+    "size": 91
    }
   },
   "cases/catalog/closure/edge-closure-mutation-7nn2n7": {
    "raw": {
     "state": "pass",
-    "size": 128
+    "size": 121
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 104
    },
    "brotli11": {
     "state": "pass",
-    "size": 89
+    "size": 87
    }
   },
   "cases/catalog/closure/edge-closure-mutation-9n1n8": {
    "raw": {
     "state": "pass",
-    "size": 127
+    "size": 120
    },
    "gzip9": {
     "state": "pass",
-    "size": 107
+    "size": 102
    },
    "brotli11": {
     "state": "pass",
@@ -14381,25 +14417,25 @@
   "cases/catalog/closure/edge-closure-mutation-n4n5n6": {
    "raw": {
     "state": "pass",
-    "size": 128
+    "size": 121
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 104
    },
    "brotli11": {
     "state": "pass",
-    "size": 89
+    "size": 88
    }
   },
   "cases/catalog/closure/edge-closure-mutation-n8nn2n6": {
    "raw": {
     "state": "pass",
-    "size": 129
+    "size": 122
    },
    "gzip9": {
     "state": "pass",
-    "size": 110
+    "size": 105
    },
    "brotli11": {
     "state": "pass",
@@ -15081,15 +15117,15 @@
   "cases/catalog/collection/semantic-array-some-short-circuit": {
    "raw": {
     "state": "pass",
-    "size": 81
+    "size": 74
    },
    "gzip9": {
     "state": "pass",
-    "size": 89
+    "size": 79
    },
    "brotli11": {
     "state": "pass",
-    "size": 73
+    "size": 68
    }
   },
   "cases/catalog/collection/semantic-array-splice": {
@@ -16481,141 +16517,141 @@
   "cases/catalog/control/edge-short-circuit-0-2-4": {
    "raw": {
     "state": "pass",
+    "size": 72
+   },
+   "gzip9": {
+    "state": "pass",
     "size": 78
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 85
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 67
-   }
-  },
-  "cases/catalog/control/edge-short-circuit-1-2-4": {
-   "raw": {
-    "state": "pass",
-    "size": 86
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 94
    },
    "brotli11": {
     "state": "pass",
     "size": 66
    }
   },
-  "cases/catalog/control/edge-short-circuit-2-3-5": {
+  "cases/catalog/control/edge-short-circuit-1-2-4": {
    "raw": {
     "state": "pass",
-    "size": 86
+    "size": 79
    },
    "gzip9": {
     "state": "pass",
-    "size": 94
+    "size": 86
    },
    "brotli11": {
     "state": "pass",
-    "size": 67
+    "size": 63
+   }
+  },
+  "cases/catalog/control/edge-short-circuit-2-3-5": {
+   "raw": {
+    "state": "pass",
+    "size": 79
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 87
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 63
    }
   },
   "cases/catalog/control/edge-short-circuit-3-4-6": {
    "raw": {
     "state": "pass",
-    "size": 86
+    "size": 79
    },
    "gzip9": {
     "state": "pass",
-    "size": 94
+    "size": 87
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 63
+   }
+  },
+  "cases/catalog/control/edge-short-circuit-4-5-8": {
+   "raw": {
+    "state": "pass",
+    "size": 79
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 87
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 64
+   }
+  },
+  "cases/catalog/control/edge-short-circuit-5-7-9": {
+   "raw": {
+    "state": "pass",
+    "size": 72
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 78
    },
    "brotli11": {
     "state": "pass",
     "size": 68
    }
   },
-  "cases/catalog/control/edge-short-circuit-4-5-8": {
-   "raw": {
-    "state": "pass",
-    "size": 86
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 94
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 82
-   }
-  },
-  "cases/catalog/control/edge-short-circuit-5-7-9": {
-   "raw": {
-    "state": "pass",
-    "size": 78
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 85
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 69
-   }
-  },
   "cases/catalog/control/edge-short-circuit-6-8-10": {
    "raw": {
     "state": "pass",
-    "size": 78
+    "size": 72
    },
    "gzip9": {
     "state": "pass",
-    "size": 85
+    "size": 78
    },
    "brotli11": {
     "state": "pass",
-    "size": 69
+    "size": 60
    }
   },
   "cases/catalog/control/edge-short-circuit-7-9-12": {
    "raw": {
     "state": "pass",
-    "size": 87
+    "size": 80
    },
    "gzip9": {
     "state": "pass",
-    "size": 95
+    "size": 88
    },
    "brotli11": {
     "state": "pass",
-    "size": 70
+    "size": 65
    }
   },
   "cases/catalog/control/edge-short-circuit-8-11-14": {
    "raw": {
     "state": "pass",
-    "size": 88
+    "size": 81
    },
    "gzip9": {
     "state": "pass",
-    "size": 94
+    "size": 87
    },
    "brotli11": {
     "state": "pass",
-    "size": 73
+    "size": 65
    }
   },
   "cases/catalog/control/edge-short-circuit-9-12-16": {
    "raw": {
     "state": "pass",
-    "size": 88
+    "size": 81
    },
    "gzip9": {
     "state": "pass",
-    "size": 94
+    "size": 87
    },
    "brotli11": {
     "state": "pass",
-    "size": 73
+    "size": 66
    }
   },
   "cases/catalog/control/enum-int-dispatch-10": {
@@ -16691,15 +16727,15 @@
   "cases/catalog/control/frontier-enum-lazy-match": {
    "raw": {
     "state": "pass",
-    "size": 70
+    "size": 63
    },
    "gzip9": {
     "state": "pass",
-    "size": 79
+    "size": 72
    },
    "brotli11": {
     "state": "pass",
-    "size": 67
+    "size": 63
    }
   },
   "cases/catalog/control/frontier-inline-for": {
@@ -17097,35 +17133,21 @@
   "cases/catalog/effect/edge-generator-range-0n5n1": {
    "raw": {
     "state": "pass",
-    "size": 162
+    "size": 161
    },
    "gzip9": {
     "state": "pass",
-    "size": 133
+    "size": 131
    },
    "brotli11": {
     "state": "pass",
-    "size": 114
+    "size": 112
    }
   },
   "cases/catalog/effect/edge-generator-range-1n7n2": {
    "raw": {
     "state": "pass",
-    "size": 162
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 133
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 115
-   }
-  },
-  "cases/catalog/effect/edge-generator-range-2n10n2": {
-   "raw": {
-    "state": "pass",
-    "size": 163
+    "size": 161
    },
    "gzip9": {
     "state": "pass",
@@ -17136,21 +17158,91 @@
     "size": 113
    }
   },
-  "cases/catalog/effect/edge-generator-range-3n12n3": {
+  "cases/catalog/effect/edge-generator-range-2n10n2": {
    "raw": {
     "state": "pass",
-    "size": 163
+    "size": 162
    },
    "gzip9": {
     "state": "pass",
-    "size": 134
+    "size": 131
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 111
+   }
+  },
+  "cases/catalog/effect/edge-generator-range-3n12n3": {
+   "raw": {
+    "state": "pass",
+    "size": 162
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 132
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 112
+   }
+  },
+  "cases/catalog/effect/edge-generator-range-4n9n1": {
+   "raw": {
+    "state": "pass",
+    "size": 161
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 132
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 112
+   }
+  },
+  "cases/catalog/effect/edge-generator-range-5n16n3": {
+   "raw": {
+    "state": "pass",
+    "size": 162
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 132
    },
    "brotli11": {
     "state": "pass",
     "size": 113
    }
   },
-  "cases/catalog/effect/edge-generator-range-4n9n1": {
+  "cases/catalog/effect/edge-generator-range-6n14n2": {
+   "raw": {
+    "state": "pass",
+    "size": 162
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 132
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 113
+   }
+  },
+  "cases/catalog/effect/edge-generator-range-7n11n1": {
+   "raw": {
+    "state": "pass",
+    "size": 162
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 132
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 113
+   }
+  },
+  "cases/catalog/effect/edge-generator-range-8n20n4": {
    "raw": {
     "state": "pass",
     "size": 162
@@ -17161,77 +17253,21 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 115
-   }
-  },
-  "cases/catalog/effect/edge-generator-range-5n16n3": {
-   "raw": {
-    "state": "pass",
-    "size": 163
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 134
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 115
-   }
-  },
-  "cases/catalog/effect/edge-generator-range-6n14n2": {
-   "raw": {
-    "state": "pass",
-    "size": 163
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 134
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 115
-   }
-  },
-  "cases/catalog/effect/edge-generator-range-7n11n1": {
-   "raw": {
-    "state": "pass",
-    "size": 163
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 133
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 115
-   }
-  },
-  "cases/catalog/effect/edge-generator-range-8n20n4": {
-   "raw": {
-    "state": "pass",
-    "size": 163
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 134
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 115
+    "size": 113
    }
   },
   "cases/catalog/effect/edge-generator-range-n3n4n2": {
    "raw": {
     "state": "pass",
-    "size": 163
+    "size": 162
    },
    "gzip9": {
     "state": "pass",
-    "size": 134
+    "size": 132
    },
    "brotli11": {
     "state": "pass",
-    "size": 114
+    "size": 112
    }
   },
   "cases/catalog/function/dce-unused-3": {
@@ -19807,7 +19843,7 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 52
+    "size": 50
    }
   },
   "cases/catalog/loop/while-countdown-4": {
@@ -19911,81 +19947,81 @@
   "cases/catalog/nullish/edge-nullish-optional-missing-0-8": {
    "raw": {
     "state": "pass",
-    "size": 80
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 77
+    "size": 70
    },
    "brotli11": {
     "state": "pass",
-    "size": 59
+    "size": 56
    }
   },
   "cases/catalog/nullish/edge-nullish-optional-missing-1-6": {
    "raw": {
     "state": "pass",
-    "size": 80
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 77
+    "size": 70
    },
    "brotli11": {
     "state": "pass",
-    "size": 59
+    "size": 57
    }
   },
   "cases/catalog/nullish/edge-nullish-optional-missing-2-4": {
    "raw": {
     "state": "pass",
-    "size": 80
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 77
+    "size": 70
    },
    "brotli11": {
     "state": "pass",
-    "size": 59
+    "size": 56
    }
   },
   "cases/catalog/nullish/edge-nullish-optional-missing-3-2": {
    "raw": {
     "state": "pass",
-    "size": 80
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 77
+    "size": 70
    },
    "brotli11": {
     "state": "pass",
-    "size": 58
+    "size": 56
    }
   },
   "cases/catalog/nullish/edge-nullish-optional-missing-4-0": {
    "raw": {
     "state": "pass",
-    "size": 80
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 77
+    "size": 70
    },
    "brotli11": {
     "state": "pass",
-    "size": 58
+    "size": 55
    }
   },
   "cases/catalog/nullish/edge-nullish-optional-present-0-9": {
    "raw": {
     "state": "pass",
-    "size": 154
+    "size": 140
    },
    "gzip9": {
     "state": "pass",
-    "size": 122
+    "size": 113
    },
    "brotli11": {
     "state": "pass",
@@ -19995,11 +20031,11 @@
   "cases/catalog/nullish/edge-nullish-optional-present-1-7": {
    "raw": {
     "state": "pass",
-    "size": 154
+    "size": 140
    },
    "gzip9": {
     "state": "pass",
-    "size": 122
+    "size": 113
    },
    "brotli11": {
     "state": "pass",
@@ -20009,11 +20045,11 @@
   "cases/catalog/nullish/edge-nullish-optional-present-2-5": {
    "raw": {
     "state": "pass",
-    "size": 154
+    "size": 140
    },
    "gzip9": {
     "state": "pass",
-    "size": 122
+    "size": 113
    },
    "brotli11": {
     "state": "pass",
@@ -20023,11 +20059,11 @@
   "cases/catalog/nullish/edge-nullish-optional-present-3-3": {
    "raw": {
     "state": "pass",
-    "size": 154
+    "size": 140
    },
    "gzip9": {
     "state": "pass",
-    "size": 119
+    "size": 109
    },
    "brotli11": {
     "state": "pass",
@@ -20037,11 +20073,11 @@
   "cases/catalog/nullish/edge-nullish-optional-present-4-1": {
    "raw": {
     "state": "pass",
-    "size": 154
+    "size": 140
    },
    "gzip9": {
     "state": "pass",
-    "size": 122
+    "size": 113
    },
    "brotli11": {
     "state": "pass",
@@ -20051,15 +20087,15 @@
   "cases/catalog/nullish/semantic-nullish-lazy-assignment": {
    "raw": {
     "state": "pass",
-    "size": 120
+    "size": 113
    },
    "gzip9": {
     "state": "pass",
-    "size": 103
+    "size": 97
    },
    "brotli11": {
     "state": "pass",
-    "size": 85
+    "size": 75
    }
   },
   "cases/catalog/number/clampn0n10n11": {
@@ -20807,63 +20843,21 @@
   "cases/catalog/string/string-concat-alpha-beta": {
    "raw": {
     "state": "pass",
-    "size": 47
+    "size": 41
    },
    "gzip9": {
     "state": "pass",
-    "size": 56
+    "size": 52
    },
    "brotli11": {
     "state": "pass",
-    "size": 51
+    "size": 45
    }
   },
   "cases/catalog/string/string-concat-closed-world": {
    "raw": {
     "state": "pass",
-    "size": 50
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 59
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 53
-   }
-  },
-  "cases/catalog/string/string-concat-codec-bytes": {
-   "raw": {
-    "state": "pass",
-    "size": 49
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 58
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 53
-   }
-  },
-  "cases/catalog/string/string-concat-compress-brotli": {
-   "raw": {
-    "state": "pass",
-    "size": 53
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 62
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 54
-   }
-  },
-  "cases/catalog/string/string-concat-dead-code": {
-   "raw": {
-    "state": "pass",
-    "size": 46
+    "size": 44
    },
    "gzip9": {
     "state": "pass",
@@ -20871,83 +20865,97 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 50
+    "size": 48
    }
   },
-  "cases/catalog/string/string-concat-host-alias": {
+  "cases/catalog/string/string-concat-codec-bytes": {
+   "raw": {
+    "state": "pass",
+    "size": 43
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 54
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 41
+   }
+  },
+  "cases/catalog/string/string-concat-compress-brotli": {
    "raw": {
     "state": "pass",
     "size": 47
    },
    "gzip9": {
     "state": "pass",
-    "size": 56
+    "size": 58
    },
    "brotli11": {
     "state": "pass",
+    "size": 41
+   }
+  },
+  "cases/catalog/string/string-concat-dead-code": {
+   "raw": {
+    "state": "pass",
+    "size": 40
+   },
+   "gzip9": {
+    "state": "pass",
     "size": 51
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 36
+   }
+  },
+  "cases/catalog/string/string-concat-host-alias": {
+   "raw": {
+    "state": "pass",
+    "size": 41
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 52
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 45
    }
   },
   "cases/catalog/string/string-concat-inline-call": {
    "raw": {
     "state": "pass",
-    "size": 49
+    "size": 43
    },
    "gzip9": {
     "state": "pass",
-    "size": 58
+    "size": 54
    },
    "brotli11": {
     "state": "pass",
-    "size": 43
+    "size": 41
    }
   },
   "cases/catalog/string/string-concat-lilscript-javascript": {
-   "raw": {
-    "state": "pass",
-    "size": 58
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 62
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 59
-   }
-  },
-  "cases/catalog/string/string-concat-mangle-identifier": {
-   "raw": {
-    "state": "pass",
-    "size": 55
-   },
-   "gzip9": {
-    "state": "pass",
-    "size": 64
-   },
-   "brotli11": {
-    "state": "pass",
-    "size": 56
-   }
-  },
-  "cases/catalog/string/string-concat-scalar-replace": {
    "raw": {
     "state": "pass",
     "size": 52
    },
    "gzip9": {
     "state": "pass",
-    "size": 61
+    "size": 59
    },
    "brotli11": {
     "state": "pass",
-    "size": 46
+    "size": 54
    }
   },
-  "cases/catalog/string/string-concat-struct-layout": {
+  "cases/catalog/string/string-concat-mangle-identifier": {
    "raw": {
     "state": "pass",
-    "size": 51
+    "size": 49
    },
    "gzip9": {
     "state": "pass",
@@ -20955,21 +20963,49 @@
    },
    "brotli11": {
     "state": "pass",
-    "size": 55
+    "size": 42
+   }
+  },
+  "cases/catalog/string/string-concat-scalar-replace": {
+   "raw": {
+    "state": "pass",
+    "size": 46
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 57
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 41
+   }
+  },
+  "cases/catalog/string/string-concat-struct-layout": {
+   "raw": {
+    "state": "pass",
+    "size": 45
+   },
+   "gzip9": {
+    "state": "pass",
+    "size": 56
+   },
+   "brotli11": {
+    "state": "pass",
+    "size": 49
    }
   },
   "cases/catalog/string/string-concat-typed-aggregate": {
    "raw": {
     "state": "pass",
-    "size": 53
+    "size": 47
    },
    "gzip9": {
     "state": "pass",
-    "size": 62
+    "size": 58
    },
    "brotli11": {
     "state": "pass",
-    "size": 57
+    "size": 51
    }
   },
   "cases/catalog/string/string-index-Ab": {
@@ -21255,15 +21291,15 @@
   "cases/catalog/winner/win-aggregate-model": {
    "raw": {
     "state": "pass",
-    "size": 120
+    "size": 113
    },
    "gzip9": {
     "state": "pass",
-    "size": 109
+    "size": 102
    },
    "brotli11": {
     "state": "pass",
-    "size": 90
+    "size": 81
    }
   },
   "cases/catalog/winner/win-class-scale": {

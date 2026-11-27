@@ -301,3 +301,84 @@ fn d2_public_const_products_preserve_private_layout_and_reference_aliases() {
         assert_eq!(result.stdout,b"ok\n");
     }
 }
+
+#[test]
+fn define_folds_inside_exported_functions_even_with_host_module_imports() {
+    // A `define` read inside an exported function must still fold and prune
+    // dead branches/tables when the module imports a host module (`Moment::HostModules`).
+    let dir = std::env::temp_dir().join(format!(
+        "lilscript-define-host-import-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = dir.join("entry.lil");
+    std::fs::write(
+        &entry,
+        r#"
+import extern { decodeDom } from "dom-host";
+extern string decodeDom(string name);
+define bool BROWSER = false;
+const Record<string> FALLBACK_ENTITIES = record{
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: "\"",
+    sentinel_dead_payload: "MUST_BE_ELIMINATED_IN_BROWSER_BUILD"
+};
+export string decodeEntity(string name) {
+    if (BROWSER) {
+        return decodeDom(name);
+    }
+    return FALLBACK_ENTITIES[name] ?? "";
+}
+"#,
+    )
+    .unwrap();
+
+    let browser_cfg: ProjectConfig = toml::from_str(
+        "objective.codecs='raw'\neffort.level=0\n[policy]\nversion=3\n[defines]\nBROWSER=true\n",
+    )
+    .unwrap();
+    let compiled = crate::build::compile_path(
+        &entry,
+        &browser_cfg,
+        ServiceOptions {
+            preserve_root_exports: true,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    let code = compiled
+        .javascript(crate::js::selection::Objective::Raw)
+        .unwrap()
+        .javascript();
+    assert!(
+        !code.contains("MUST_BE_ELIMINATED_IN_BROWSER_BUILD"),
+        "dead table should be folded away when define BROWSER=true even with import extern:\n{code}"
+    );
+    assert!(code.contains("decodeDom"), "{code}");
+
+    let node_cfg: ProjectConfig = toml::from_str(
+        "objective.codecs='raw'\neffort.level=0\n[policy]\nversion=3\n[defines]\nBROWSER=false\n",
+    )
+    .unwrap();
+    let compiled_node = crate::build::compile_path(
+        &entry,
+        &node_cfg,
+        ServiceOptions {
+            preserve_root_exports: true,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    let node_code = compiled_node
+        .javascript(crate::js::selection::Objective::Raw)
+        .unwrap()
+        .javascript();
+    assert!(
+        node_code.contains("MUST_BE_ELIMINATED_IN_BROWSER_BUILD"),
+        "fallback table stays when define BROWSER=false:\n{node_code}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -301,6 +301,7 @@ fn separator<'t>(texts: impl Iterator<Item = &'t str> + Clone) -> Option<char> {
 /// `d(keys,values,separator)` on a flat object of strings.
 #[derive(Clone)]
 struct FrontCoded {
+    null_proto: bool,
     keys: String,
     values: String,
     separator: char,
@@ -312,7 +313,7 @@ const FRONT_CODED_DECODER: usize = 113;
 impl FrontCoded {
     fn plan(root: &Node) -> Option<Self> {
         let Value::Object {
-            null_proto: false,
+            null_proto,
             entries,
         } = &root.value
         else {
@@ -355,6 +356,7 @@ impl FrontCoded {
             previous = key;
         }
         Some(Self {
+            null_proto: *null_proto,
             keys,
             values,
             separator,
@@ -377,14 +379,18 @@ impl FrontCoded {
             stores.push((key, Decoded::String(value.to_owned())));
         }
         Some(Decoded::Object {
-            null_proto: false,
+            null_proto: self.null_proto,
             stores,
         })
     }
 
     fn length(&self) -> usize {
         // `d("…","…","|")` and the decoder, charged to each table.
-        FRONT_CODED_DECODER + 12 + self.keys.len() + self.values.len()
+        FRONT_CODED_DECODER
+            + if self.null_proto { NULL_PROTO } else { 0 }
+            + 12
+            + self.keys.len()
+            + self.values.len()
     }
 }
 
@@ -1522,7 +1528,7 @@ impl Module {
         }
         let count = encodings.len();
         let mut functions = Vec::new();
-        let mut shared: Vec<(u32, BindingId)> = Vec::new();
+        let mut shared: Vec<(u32, bool, BindingId)> = Vec::new();
         // One decoder per schema: a table whose schema an earlier table has
         // calls that table's decoder.
         let mut decoders: Vec<(u32, Schema, BindingId)> = Vec::new();
@@ -1530,12 +1536,19 @@ impl Module {
             let owner = self.root_rows.get(index).map_or(0, |row| row.module);
             let call = match encoding {
                 Encoding::FrontCoded(front) => {
-                    let decoder = match shared.iter().find(|(module, _)| *module == owner).map(|(_, binding)| *binding) {
+                    let decoder = match shared
+                        .iter()
+                        .find(|(module, null_proto, _)| {
+                            *module == owner && *null_proto == front.null_proto
+                        })
+                        .map(|(_, _, binding)| *binding)
+                    {
                         Some(decoder) => decoder,
                         None => {
-                            let (decoder, function) = self.table_decoder(budget)?;
+                            let (decoder, function) =
+                                self.table_decoder(front.null_proto, budget)?;
                             functions.push((function, RootRow::synthetic(owner)));
-                            shared.push((owner, decoder));
+                            shared.push((owner, front.null_proto, decoder));
                             decoder
                         }
                     };
@@ -1596,6 +1609,7 @@ impl Module {
     /// The shared front-coded decoder: its binding and declaration.
     fn table_decoder(
         &mut self,
+        null_proto: bool,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<(BindingId, Statement), AllocationError> {
         let root_scope = self.regions[self.root.index()].scope;
@@ -1632,7 +1646,12 @@ impl Module {
         // k=k.split(s); v=v.split(s)
         let split_keys = emit.split(keys, separator)?;
         let split_values = emit.split(values, separator)?;
-        let empty_object = emit.node(Expr::Object(vec![]))?;
+        let empty_object = if null_proto {
+            let null = emit.node(Expr::Literal(Literal::Null))?;
+            emit.node(Expr::Object(vec![(Property::Named("__proto__".into()), null)]))?
+        } else {
+            emit.node(Expr::Object(vec![]))?
+        };
         let empty_string = emit.string("")?;
         let zero = emit.number(0.0)?;
         // for(let e of k){…}
@@ -1824,7 +1843,7 @@ fn estimate_fragment(
     let (definition, value) = match encoding {
         None => (None, Emit { module: &mut module, budget: &mut phase }.datum(literal.unwrap())?),
         Some(Encoding::FrontCoded(front)) => {
-            let (decoder, definition) = module.table_decoder(&mut phase)?;
+            let (decoder, definition) = module.table_decoder(front.null_proto, &mut phase)?;
             let mut emit = Emit { module: &mut module, budget: &mut phase };
             let keys = emit.string(&front.keys)?;
             let values = emit.string(&front.values)?;

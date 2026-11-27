@@ -316,7 +316,8 @@ pub(super) fn local_access_initialized(
     };
     match storage.binding {
         CellBinding::Local => {
-            checker_proved(storage)
+            storage.declared_define
+                || checker_proved(storage)
                 || (storage.owner == unit
                     && local
                         .after_with(data, cell, operation, |amount| {
@@ -477,6 +478,11 @@ impl ProgramInitialization {
                         CellBinding::Function(_) => program.unit(storage.owner)
                             .filter(|owner| owner.kind == UnitKind::ModuleInitialization)
                             .map(|_| RootPoint::INSTANTIATION),
+                        CellBinding::Local if storage.declared_define => {
+                            // `define` declarations are typed compile-time scalar constants
+                            // materialized before optimization; they carry no runtime TDZ.
+                            Some(RootPoint::INSTANTIATION)
+                        }
                         CellBinding::Local => {
                             let points = statements.get(storage.owner.index())?.as_ref()?;
                             let (unit, operation) = graph.initializer(cell)?;
@@ -853,7 +859,7 @@ impl ProgramInitialization {
                         .is_some_and(|owner| owner.module == data.module)
             }
             CellBinding::Local => {
-                if checker_proved(storage) {
+                if storage.declared_define || checker_proved(storage) {
                     return true;
                 }
                 let owner = storage.owner;

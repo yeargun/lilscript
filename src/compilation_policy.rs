@@ -597,7 +597,8 @@ pub struct OptimizationObjective {
 // Version 9 offers all legal site alternatives and extra joint moves from effort 14.
 // Version10 refines live allocation after the completed naming tails.
 // Version11 judges private properties before local spelling enumeration.
-pub const WALK_SCHEDULE_VERSION: u32 = 11;
+// Version12 bounds level-13/14 walk passes (3/6) to avoid runaway multi-pass cascades on large modules while keeping level 15+ unbounded.
+pub const WALK_SCHEDULE_VERSION: u32 = 12;
 
 /// The walk's budget at one effort level (architecture §9.6, §13.3–§13.4;
 /// plan M3.5): budgets are counts (AM1), never the clock.
@@ -661,6 +662,8 @@ impl WalkSchedule {
             10 => (usize::MAX, 6, 1),
             11 => (usize::MAX, 8, 1),
             12 => (usize::MAX, 12, 1),
+            13 => (usize::MAX, usize::MAX, 3),
+            14 => (usize::MAX, usize::MAX, 6),
             _ => (usize::MAX, usize::MAX, usize::MAX),
         };
         Self {

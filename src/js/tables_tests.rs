@@ -348,6 +348,34 @@ fn a_flat_string_table_is_front_coded_in_utf16_units() {
 }
 
 #[test]
+fn a_null_prototype_flat_string_record_is_front_coded() {
+    // `const Record<string>` emits a `{__proto__:null,...}` literal: front-coding
+    // must support null-prototype tables and preserve `Object.getPrototypeOf(t) === null`.
+    let names: Vec<&'static str> = (0..64)
+        .map(|index| &*Box::leak(format!("characterEntity{index:03}").into_boxed_str()))
+        .collect();
+    let entries: Vec<(&'static str, Lit)> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (*name, Lit::S(["alpha", "beta ü", "𝔄 value", "gamma"][index % 4])))
+        .collect();
+    let (site, printed) = every_alternative(&Lit::R(entries));
+    assert_eq!(
+        offered(&site),
+        ["literal", "front-coded", "columns", "dictionary"]
+    );
+    let literal = &printed.iter().find(|(id, _)| *id == LITERAL).unwrap().1;
+    let front = &printed.iter().find(|(id, _)| *id == FRONT_CODED).unwrap().1;
+    assert!(front.contains("__proto__:null"), "{front}");
+    assert!(
+        front.len() < literal.len(),
+        "front-coded null-prototype table should beat literal raw size: {} vs {}",
+        front.len(),
+        literal.len()
+    );
+}
+
+#[test]
 fn tables_that_cannot_be_exact_are_never_sites() {
     let row = |key: &'static str| (key, Lit::A(vec![Lit::N(0.125), Lit::N(0.25)]));
     let mut many: Vec<(&'static str, Lit)> = (0..40)
