@@ -1,7 +1,8 @@
 # Chunk cost, cache identity, and preload
 
-Parent: [delivery](README.md). Planner:
-[chunk planning](../compilation/chunk-planning.md). Config: [`[bundle]`](../config/bundle.md).
+Parent: [delivery](README.md). Planner: the delivery plan in `src/js/delivery.rs`
+(the deleted route's planner is in [history](../history/compilation/chunk-planning.md)).
+Config: [`[bundle]`](../config/bundle.md). **Superseded (M3.3a):** `[bundle]` is retired and translates to `[delivery]`; placement, names, scoring and manifest v3 are in [modules-and-delivery](../../modules-and-delivery.md#delivery). This page records the deleted planner.
 
 `[bundle.cost]` turns a complete emitted plan into deterministic byte-equivalent cost:
 weighted raw/gzip/Brotli sizes plus request overhead and dependency depth, adjusted by

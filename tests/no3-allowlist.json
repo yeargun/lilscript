@@ -1,0 +1,5 @@
+{
+  "schema": 1,
+  "about": "NO3: no library identity in compiler policy or rules. C3 audited the former comments and preserves their provenance in benchmarks/calibration/historical-no3.json and policy-provenance.md. The empty ledger remains an enforced ratchet.",
+  "entries": []
+}

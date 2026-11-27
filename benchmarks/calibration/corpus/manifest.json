@@ -1,0 +1,331 @@
+{
+  "schema": 1,
+  "generator_sha256": "cb05be61b9e009c805a9b688cb3163cb63e21405e3f4c1604e4801f1bad533b5",
+  "workloads": [
+    {
+      "id": "arithmetic-128",
+      "split": "training",
+      "family": "arithmetic",
+      "entry": "arithmetic-128.lil",
+      "source_sha256": "a5b4038b7d686af83f91b62982ca69f1c6e82cd3911749000872327c5fee9305",
+      "source_bytes": 16914,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        1079136121,
+        -1362457763,
+        -1006213481,
+        1367031259,
+        519206428,
+        -451009660,
+        730649542,
+        -718334923
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "arithmetic-384",
+      "split": "training",
+      "family": "arithmetic",
+      "entry": "arithmetic-384.lil",
+      "source_sha256": "54b99207c318c1c4df988e84d8189801712572260a1772729b046fcc4bb8aa93",
+      "source_bytes": 51295,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        1694481468,
+        -326752327,
+        16116972,
+        1839641356,
+        1879889688,
+        1951502156,
+        1813167965,
+        162325468
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "branches-128",
+      "split": "training",
+      "family": "branches",
+      "entry": "branches-128.lil",
+      "source_sha256": "18eebdba2172668c690831aeab5c4a3a4c1006c3a31b906f8d78b2af2c39ea0d",
+      "source_bytes": 54459,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        733533,
+        6523242,
+        13529665,
+        268107,
+        6786889,
+        13531969,
+        2428393,
+        154555
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "branches-384",
+      "split": "training",
+      "family": "branches",
+      "entry": "branches-384.lil",
+      "source_sha256": "1d4166d9f89c5b92b43bc9fbfc05d262b400d1f5ce171513ed6390f34452654d",
+      "source_bytes": 163838,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        5706243,
+        -7715143,
+        8765188,
+        6643343,
+        16613582,
+        8753540,
+        11299354,
+        5073668
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "strings-128",
+      "split": "training",
+      "family": "strings",
+      "entry": "strings-128.lil",
+      "source_sha256": "e423f7ea84eb5ae6d84a5e24a4ea8caafc2bb9bff88bdbaeb4701b036fc4ca64",
+      "source_bytes": 47879,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        18,
+        20,
+        10,
+        18,
+        20,
+        10,
+        5,
+        10
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "strings-384",
+      "split": "training",
+      "family": "strings",
+      "entry": "strings-384.lil",
+      "source_sha256": "03bc68c00402f11bf40064c8d80e11602af479e7153065f4e49b39c7f77fdc5a",
+      "source_bytes": 145165,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        26,
+        17,
+        12,
+        26,
+        17,
+        12,
+        2,
+        12
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "records-128",
+      "split": "training",
+      "family": "records",
+      "entry": "records-128.lil",
+      "source_sha256": "ff650def5217f59e8658fc041252e871cbededa9241c70d7acf18fac60462cbf",
+      "source_bytes": 29915,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        1642221,
+        85843,
+        -1642193,
+        1642221,
+        1642419,
+        1654255,
+        2836347,
+        -1642193
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "records-384",
+      "split": "training",
+      "family": "records",
+      "entry": "records-384.lil",
+      "source_sha256": "5efa0c56877abc93ee23cb543faf9941cbbfef2e32094e236fca82823836ddac",
+      "source_bytes": 90273,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        1202161,
+        1726647,
+        -1201949,
+        1202161,
+        1200839,
+        1186915,
+        2844375,
+        -1201949
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Available for tuning."
+    },
+    {
+      "id": "checksum-library",
+      "split": "evaluation",
+      "family": "checksum-library",
+      "entry": "checksum-library.lil",
+      "source_sha256": "682d25d9f5a72c8988bf596ed1d046ba3dfe123ff65ba770abf252851c6c616c",
+      "source_bytes": 3085,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        579979911,
+        1605032995,
+        1569496228,
+        579979911,
+        -14573074,
+        891452005,
+        1398864359,
+        1569496228
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Protected from parameter selection; not blind to the author. Failure inspection requires promotion and replacement."
+    },
+    {
+      "id": "distance-library",
+      "split": "evaluation",
+      "family": "distance-library",
+      "entry": "distance-library.lil",
+      "source_sha256": "ac01636403e7ab3b62c464fcd846e765e0b2c6ce2390c2c3e8593da1ef874bf2",
+      "source_bytes": 607,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        7,
+        5,
+        7,
+        7,
+        5,
+        7,
+        5,
+        7
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Protected from parameter selection; not blind to the author. Failure inspection requires promotion and replacement."
+    },
+    {
+      "id": "interval-library",
+      "split": "evaluation",
+      "family": "interval-library",
+      "entry": "interval-library.lil",
+      "source_sha256": "61704294d823c9302ec549663c6f8ad7b54b4633752c5c952b0a5e060f9ed4dc",
+      "source_bytes": 5902,
+      "inputs": [
+        -2147483648,
+        -1234567,
+        -1,
+        0,
+        1,
+        31,
+        123456789,
+        2147483647
+      ],
+      "expected": [
+        -97,
+        20801,
+        -97,
+        -97,
+        -97,
+        -97,
+        4250,
+        -97
+      ],
+      "exposure": "Authored generator/formulas; no compiler measurements before the frozen split. Protected from parameter selection; not blind to the author. Failure inspection requires promotion and replacement."
+    }
+  ],
+  "prior_exposure": {
+    "development": "All previously measured ports and 642 ratchet programs, including their derivatives.",
+    "monacolil": "Previously inspected scoreboards and idiom census; not blind.",
+    "solidlil": "Previously inspected scoreboards and idiom census; not blind.",
+    "syntax_repair": "Initial training1 measured arithmetic and branch families. String and distance fixtures used unsupported conditional-expression syntax; repaired before any evaluation scores. Evaluation then diagnosed Array<int> as an unknown type before generating any artifact; corrected all three library fixtures to int[]. Expected values and training sources remain unchanged. No heuristic tuning."
+  }
+}

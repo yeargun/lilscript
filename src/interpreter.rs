@@ -1,3 +1,4 @@
+use crate::ast::ExprKind;
 use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
@@ -7,12 +8,18 @@ use indexmap::IndexMap;
 
 use crate::ast::{
     ArrayBinding, ArrayElement, ArrowBody, AssignmentOp, BinaryOp, Expr, ForInitializer,
-    FunctionDecl, Item, MatchPattern, Param, Program, RecordElement, Stmt, TemplatePart, TypeKind,
-    UnaryOp, UpdateOp, VarDecl,
+    FunctionDecl, Ident, Item, MatchPattern, Param, Program, RecordElement, Stmt, TemplatePart,
+    TypeKind, UnaryOp, UpdateOp, VarDecl,
 };
-use crate::semantic::{SemanticModel, SymbolId, Type};
+use crate::check::{BuiltinCall, CheckedModule, SymbolId, Type};
 use crate::span::Span;
 use crate::typed_array::TypedArrayKind;
+
+mod aggregates;
+mod strings;
+mod variants;
+use aggregates::copy_for_store;
+use strings::{decode_source_units, string_units, string_value};
 
 const DEFAULT_STEP_LIMIT: u64 = 10_000_000;
 const DEFAULT_RECURSION_LIMIT: usize = 256;
@@ -53,15 +60,26 @@ enum Value {
     Int(i32),
     Float(f64),
     String(String),
+    StringUnits(Rc<Vec<u16>>),
     Bool(bool),
     Array(Rc<RefCell<Vec<Value>>>),
     Record(Rc<RefCell<IndexMap<String, Value>>>),
+    Struct(Rc<AggregateValue>),
+    Instance(Rc<AggregateValue>),
+    Map(Rc<RefCell<Vec<Option<(Value, Value)>>>>),
+    Set(Rc<RefCell<Vec<Option<Value>>>>),
     Buffer(Rc<BufferValue>),
     TypedArray(Rc<TypedArrayValue>),
     Symbol(Rc<SymbolValue>),
     Callable(Callable),
     Null,
     Void,
+}
+
+#[derive(Debug)]
+struct AggregateValue {
+    name: String,
+    fields: Rc<RefCell<IndexMap<String, Value>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,9 +146,14 @@ impl Value {
             Self::Float(value) if value.is_nan() => Ok("NaN".to_string()),
             Self::Float(value) if *value == f64::INFINITY => Ok("Infinity".to_string()),
             Self::Float(value) if *value == f64::NEG_INFINITY => Ok("-Infinity".to_string()),
+            Self::Float(value) if *value == 0.0 => Ok("0".into()),
             Self::Float(value) => Ok(value.to_string()),
             Self::String(value) => Ok(value.clone()),
+            Self::StringUnits(value) => Ok(String::from_utf16_lossy(value)),
             Self::Bool(value) => Ok(value.to_string()),
+            Self::Struct(_) | Self::Instance(_) | Self::Map(_) | Self::Set(_) => Err(
+                InterpretError::new(span, "aggregate values cannot be printed directly"),
+            ),
             Self::Array(_) => Err(InterpretError::new(
                 span,
                 "array value cannot be printed directly",
@@ -183,26 +206,42 @@ impl Default for InterpreterLimits {
 /// map/set, and class operations fail explicitly instead of approximating them.
 pub fn interpret_program<'ast, 'src>(
     program: &Program<'ast, 'src>,
-    semantics: &SemanticModel<'src>,
+    semantics: &CheckedModule<'_, 'src>,
 ) -> Result<String, InterpretError> {
-    ReferenceInterpreter::new(program, semantics, InterpreterLimits::default()).run()
+    interpret_program_with_limits(program, semantics, InterpreterLimits::default())
 }
 
 pub fn interpret_program_with_limits<'ast, 'src>(
     program: &Program<'ast, 'src>,
-    semantics: &SemanticModel<'src>,
+    semantics: &CheckedModule<'_, 'src>,
     limits: InterpreterLimits,
 ) -> Result<String, InterpretError> {
+    if !semantics.belongs_to(program.source_identity()) {
+        return Err(InterpretError::new(
+            program.span,
+            "semantic facts belong to a different source program",
+        ));
+    }
+    if let Some(span) = semantics.reference_parameter_span() {
+        return Err(InterpretError::new(
+            span,
+            "reference parameters are not supported by this interpreter",
+        ));
+    }
     ReferenceInterpreter::new(program, semantics, limits).run()
 }
 
 struct ReferenceInterpreter<'program, 'ast, 'src> {
     program: &'program Program<'ast, 'src>,
-    semantics: &'program SemanticModel<'src>,
+    semantics: &'program CheckedModule<'ast, 'src>,
     functions: AHashMap<SymbolId, &'program FunctionDecl<'ast, 'src>>,
     globals: AHashMap<SymbolId, Value>,
     frames: Vec<AHashMap<SymbolId, BindingCell>>,
     closures: Vec<RuntimeClosure<'ast, 'src>>,
+    constructors: Vec<(
+        Rc<AggregateValue>,
+        &'program crate::ast::ClassDecl<'ast, 'src>,
+    )>,
     output: String,
     remaining_steps: u64,
     recursion_depth: usize,
@@ -212,7 +251,7 @@ struct ReferenceInterpreter<'program, 'ast, 'src> {
 impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn new(
         program: &'program Program<'ast, 'src>,
-        semantics: &'program SemanticModel<'src>,
+        semantics: &'program CheckedModule<'ast, 'src>,
         limits: InterpreterLimits,
     ) -> Self {
         let functions = program
@@ -220,7 +259,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             .iter()
             .filter_map(|item| match item {
                 Item::Function(function) => semantics
-                    .identifier_symbol(function.name.span)
+                    .identifier_symbol(function.name.id)
                     .map(|symbol| (symbol, function)),
                 _ => None,
             })
@@ -232,6 +271,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             globals: AHashMap::new(),
             frames: Vec::new(),
             closures: Vec::new(),
+            constructors: Vec::new(),
             output: String::new(),
             remaining_steps: limits.steps,
             recursion_depth: 0,
@@ -257,11 +297,11 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                         ));
                     }
                 },
-                Item::Enum(_) | Item::Struct(_) | Item::Function(_) => {}
-                Item::Class(_) | Item::ExternClass(_) | Item::Extern(_) | Item::ExternGlobal(_) => {
+                Item::Enum(_) | Item::Struct(_) | Item::Function(_) | Item::Class(_) => {}
+                Item::ExternClass(_) | Item::Extern(_) | Item::ExternGlobal(_) => {
                     return Err(InterpretError::new(
                         item.span(),
-                        "reference interpreter does not support host or class declarations",
+                        "reference interpreter requires a declared independent host model",
                     ));
                 }
             }
@@ -292,7 +332,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn execute_stmt(&mut self, statement: &Stmt<'ast, 'src>) -> Result<Flow, InterpretError> {
         self.step(statement.span())?;
         match statement {
-            Stmt::VarDecl(declaration) => {
+            Stmt::VarDecl(declaration, ..) => {
                 self.execute_var_decl(declaration)?;
                 Ok(Flow::Next)
             }
@@ -300,6 +340,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 bindings,
                 value,
                 span,
+                ..
             } => {
                 let Value::Array(array) = self.evaluate(value)? else {
                     return Err(InterpretError::new(
@@ -321,7 +362,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                             ))),
                         ),
                     };
-                    self.declare(self.symbol(name.span)?, value);
+                    self.declare(self.symbol(&name)?, value);
                 }
                 Ok(Flow::Next)
             }
@@ -330,6 +371,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 rest,
                 value,
                 span,
+                ..
             } => {
                 let Value::Record(record) = self.evaluate(value)? else {
                     return Err(InterpretError::new(
@@ -340,16 +382,16 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 let record = record.borrow();
                 for binding in *bindings {
                     let value = record
-                        .get(&decode_source_string(binding.key.name))
+                        .get(&decode_source_string(binding.key.name)?)
                         .cloned()
                         .unwrap_or(Value::Null);
-                    self.declare(self.symbol(binding.name.span)?, value);
+                    self.declare(self.symbol(&binding.name)?, value);
                 }
                 if let Some(rest) = rest {
                     let excluded = bindings
                         .iter()
                         .map(|binding| decode_source_string(binding.key.name))
-                        .collect::<std::collections::HashSet<_>>();
+                        .collect::<Result<std::collections::HashSet<_>, _>>()?;
                     let mut remaining = IndexMap::new();
                     for key in ordered_record_keys(&record) {
                         if !excluded.contains(&key) {
@@ -357,13 +399,13 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                         }
                     }
                     self.declare(
-                        self.symbol(rest.span)?,
+                        self.symbol(&rest)?,
                         Value::Record(Rc::new(RefCell::new(remaining))),
                     );
                 }
                 Ok(Flow::Next)
             }
-            Stmt::Expr(expression) => {
+            Stmt::Expr(expression, ..) => {
                 self.evaluate(expression)?;
                 Ok(Flow::Next)
             }
@@ -371,17 +413,17 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 Some(value) => self.evaluate(value)?,
                 None => Value::Void,
             })),
-            Stmt::Throw { value, span } => {
+            Stmt::Throw { value, span, .. } => {
                 let value = self.evaluate(value)?;
                 Err(InterpretError::new(
                     *span,
                     format!("uncaught thrown value: {value:?}"),
                 ))
             }
-            Stmt::SuperCall { span, .. } => Err(InterpretError::new(
-                *span,
-                "class constructors are only available through compiled targets",
-            )),
+            Stmt::SuperCall { args, span, .. } => {
+                self.evaluate_super(args, *span)?;
+                Ok(Flow::Next)
+            }
             Stmt::Yield { span, .. } => Err(InterpretError::new(
                 *span,
                 "generators are only available for JavaScript targets",
@@ -463,10 +505,10 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 ..
             } => {
                 let iterable = self.evaluate(iterable)?;
-                let symbol = self.symbol(element.span)?;
+                let symbol = self.symbol(&element)?;
                 let ty = self
                     .semantics
-                    .binding_type(element.span)
+                    .binding_type(element.id)
                     .ok_or_else(|| InterpretError::new(element.span, "for-of element has no type"))?
                     .clone();
                 let mut index = 0usize;
@@ -502,8 +544,8 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 }
                 Ok(Flow::Next)
             }
-            Stmt::Break(_) => Ok(Flow::Break),
-            Stmt::Continue(_) => Ok(Flow::Continue),
+            Stmt::Break(_, ..) => Ok(Flow::Break),
+            Stmt::Continue(_, ..) => Ok(Flow::Continue),
         }
     }
 
@@ -518,42 +560,69 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             )
         })?;
         let value = self.evaluate(initializer)?;
-        let symbol = self.symbol(declaration.name.span)?;
+        let symbol = self.symbol(&declaration.name)?;
         let ty = self
             .semantics
-            .binding_type(declaration.name.span)
+            .binding_type(declaration.name.id)
             .ok_or_else(|| InterpretError::new(declaration.span, "binding has no checked type"))?;
         self.declare(symbol, coerce_value_to_type(value, ty));
         Ok(())
     }
 
     fn evaluate(&mut self, expression: &Expr<'ast, 'src>) -> Result<Value, InterpretError> {
+        if let Some(value) = self.evaluate_enum(expression)? { return Ok(value); }
         self.step(expression.span())?;
         match expression {
-            Expr::Int(value, span) => i32::try_from(*value)
+            Expr {
+                kind: ExprKind::Int(value, span),
+                ..
+            } => i32::try_from(*value)
                 .map(Value::Int)
                 .map_err(|_| InterpretError::new(*span, "integer is outside the i32 range")),
-            Expr::Float(value, _) => Ok(Value::Float(*value)),
-            Expr::String(value, _) => Ok(Value::String(decode_source_string(value))),
-            Expr::Bool(value, _) => Ok(Value::Bool(*value)),
-            Expr::Null(_) => Ok(Value::Null),
-            Expr::DynamicImport { span, .. } => Err(InterpretError::new(
+            Expr {
+                kind: ExprKind::Float(value, _),
+                ..
+            } => Ok(Value::Float(*value)),
+            Expr {
+                kind: ExprKind::String(value, span),
+                ..
+            } => Ok(string_value(decode_source_units(value, *span)?)),
+            Expr {
+                kind: ExprKind::Bool(value, _),
+                ..
+            } => Ok(Value::Bool(*value)),
+            Expr {
+                kind: ExprKind::Null(_),
+                ..
+            } => Ok(Value::Null),
+            Expr {
+                kind: ExprKind::DynamicImport { span, .. },
+                ..
+            } => Err(InterpretError::new(
                 *span,
                 "dynamic module tasks execute only in the JavaScript backend",
             )),
-            Expr::Ident(identifier) => {
-                let symbol = self.symbol(identifier.span)?;
+            Expr {
+                kind: ExprKind::Ident(identifier),
+                ..
+            } => {
+                let symbol = self.symbol(&identifier)?;
                 if self.functions.contains_key(&symbol) {
                     Ok(Value::Callable(Callable::Function(symbol)))
                 } else {
                     self.read(symbol, identifier.span)
                 }
             }
-            Expr::ArrayLiteral { elements, .. } => {
+            Expr {
+                kind: ExprKind::ArrayLiteral { elements, .. },
+                ..
+            } => {
                 let mut values = Vec::with_capacity(elements.len());
                 for element in *elements {
                     match element {
-                        ArrayElement::Value(value) => values.push(self.evaluate(value)?),
+                        ArrayElement::Value(value) => {
+                            values.push(copy_for_store(self.evaluate(value)?))
+                        }
                         ArrayElement::Spread { value, .. } => {
                             let Value::Array(spread) = self.evaluate(value)? else {
                                 return Err(InterpretError::new(
@@ -561,19 +630,22 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                                     "array spread requires an array",
                                 ));
                             };
-                            values.extend(spread.borrow().iter().cloned());
+                            values.extend(spread.borrow().iter().cloned().map(copy_for_store));
                         }
                     }
                 }
                 Ok(Value::Array(Rc::new(RefCell::new(values))))
             }
-            Expr::RecordLiteral { entries, .. } => {
+            Expr {
+                kind: ExprKind::RecordLiteral { entries, .. },
+                ..
+            } => {
                 let mut values = IndexMap::new();
                 for entry in *entries {
                     match entry {
                         RecordElement::Entry(entry) => {
                             values.insert(
-                                decode_source_string(entry.key.name),
+                                decode_source_string(entry.key.name)?,
                                 self.evaluate(&entry.value)?,
                             );
                         }
@@ -593,7 +665,10 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 }
                 Ok(Value::Record(Rc::new(RefCell::new(values))))
             }
-            Expr::ObjectLiteral { entries, .. } => {
+            Expr {
+                kind: ExprKind::ObjectLiteral { entries, .. },
+                ..
+            } => {
                 let mut values = IndexMap::new();
                 for element in *entries {
                     let RecordElement::Entry(entry) = element else {
@@ -603,16 +678,22 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                         ));
                     };
                     values.insert(
-                        decode_source_string(entry.key.name),
+                        decode_source_string(entry.key.name)?,
                         self.evaluate(&entry.value)?,
                     );
                 }
                 Ok(Value::Record(Rc::new(RefCell::new(values))))
             }
-            Expr::New {
-                class, args, span, ..
+            Expr {
+                kind: ExprKind::New {
+                    class, args, span, ..
+                },
+                ..
             } => self.evaluate_new(class.name, args, *span),
-            Expr::Unary { op, expr, span } => {
+            Expr {
+                kind: ExprKind::Unary { op, expr, span },
+                ..
+            } => {
                 let value = self.evaluate(expr)?;
                 match (op, value) {
                     (UnaryOp::Neg, Value::Int(value)) => Ok(Value::Int(value.wrapping_neg())),
@@ -621,11 +702,17 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     _ => Err(InterpretError::new(*span, "invalid unary operand")),
                 }
             }
-            Expr::Await { span, .. } => Err(InterpretError::new(
+            Expr {
+                kind: ExprKind::Await { span, .. },
+                ..
+            } => Err(InterpretError::new(
                 *span,
                 "async functions and await are only available for JavaScript targets",
             )),
-            Expr::Binary { op, lhs, rhs, span } => {
+            Expr {
+                kind: ExprKind::Binary { op, lhs, rhs, span },
+                ..
+            } => {
                 if *op == BinaryOp::And {
                     return if self.evaluate_bool(lhs)? {
                         Ok(Value::Bool(self.evaluate_bool(rhs)?))
@@ -652,13 +739,20 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 let rhs = self.evaluate(rhs)?;
                 self.evaluate_binary(*op, lhs, rhs, expression, *span)
             }
-            Expr::Call { callee, args, span } => self.evaluate_call(callee, args, *span),
-            Expr::ArrowFunction {
-                params, body, span, ..
+            Expr {
+                kind: ExprKind::Call { callee, args, span },
+                ..
+            } => self.evaluate_call(callee, args, expression.id, *span),
+            Expr {
+                kind:
+                    ExprKind::ArrowFunction {
+                        params, body, span, ..
+                    },
+                ..
             } => {
                 let captures = self.frames.last().cloned().unwrap_or_default();
                 let closure = self.closures.len();
-                let return_type = match self.semantics.expression_type(*span) {
+                let return_type = match self.semantics.expression_type(expression.id) {
                     Some(Type::Function(signature)) => signature.return_type.as_ref().clone(),
                     _ => {
                         return Err(InterpretError::new(
@@ -675,37 +769,71 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 });
                 Ok(Value::Callable(Callable::Closure(closure)))
             }
-            Expr::Assignment {
-                op,
-                target,
-                value,
-                span,
+            Expr {
+                kind:
+                    ExprKind::Assignment {
+                        op,
+                        target,
+                        value,
+                        span,
+                    },
+                ..
             } => self.evaluate_assignment(*op, target, value, *span),
-            Expr::Update {
-                op,
-                target,
-                prefix,
-                span,
+            Expr {
+                kind:
+                    ExprKind::Update {
+                        op,
+                        target,
+                        prefix,
+                        span,
+                    },
+                ..
             } => self.evaluate_update(*op, target, *prefix, *span),
-            Expr::Template { parts, span } => {
-                let mut output = String::new();
+            // The dynamic type's operations run only as JavaScript, as the
+            // `JS.*` builtins do.
+            Expr {
+                kind:
+                    ExprKind::Cast { span, .. }
+                    | ExprKind::Convert { span, .. }
+                    | ExprKind::Construct { span, .. }
+                    | ExprKind::DynamicBinary { span, .. }
+                    | ExprKind::DynamicUnary { span, .. },
+                ..
+            } => Err(InterpretError::new(
+                *span,
+                "`JsValue` operations run only as JavaScript",
+            )),
+            Expr {
+                kind: ExprKind::Template { parts, span },
+                ..
+            } => {
+                let mut output = Vec::new();
                 for part in *parts {
                     match part {
-                        TemplatePart::String(value, _) => output.push_str(value),
+                        TemplatePart::String(value, span) => {
+                            output.extend(decode_source_units(value, *span)?)
+                        }
                         TemplatePart::Expr(value) => {
-                            output.push_str(&self.evaluate(value)?.display(value.span())?);
+                            let evaluated = self.evaluate(value)?;
+                            output.extend(string_units(&evaluated).unwrap_or(
+                                evaluated.display(value.span())?.encode_utf16().collect(),
+                            ));
                         }
                     }
                 }
-                if self.semantics.expression_type(*span) != Some(&Type::String) {
+                if self.semantics.expression_type(expression.id) != Some(&Type::String) {
                     return Err(InterpretError::new(*span, "template has no string type"));
                 }
-                Ok(Value::String(output))
+                Ok(string_value(output))
             }
-            Expr::TypeCheck {
-                value,
-                target,
-                span,
+            Expr {
+                kind:
+                    ExprKind::TypeCheck {
+                        value,
+                        target,
+                        span,
+                    },
+                ..
             } => {
                 let value = self.evaluate(value)?;
                 let matches = value_matches_type(&value, target.kind).ok_or_else(|| {
@@ -716,21 +844,32 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 })?;
                 Ok(Value::Bool(matches))
             }
-            Expr::Member {
-                object,
-                property,
-                span,
+            Expr {
+                kind:
+                    ExprKind::Member {
+                        object,
+                        property,
+                        span,
+                    },
+                ..
             } => {
-                if let Some(value) = self.semantics.enum_variant_value(*span) {
-                    return Ok(Value::Int(value as i32));
+                if let Some(value) = self.semantics.enum_variant_value(property.id) {
+                    let Some(Type::Enum(declaration)) = self.semantics.expression_type(expression.id) else {
+                        return Err(InterpretError::new(*span, "enum literal has no checked domain"));
+                    };
+                    return self.enum_value(declaration.identity, value as usize, *span);
                 }
                 let object = self.evaluate(object)?;
                 self.evaluate_member(object, property.name, *span)
             }
-            Expr::OptionalMember {
-                object,
-                property,
-                span,
+            Expr {
+                kind:
+                    ExprKind::OptionalMember {
+                        object,
+                        property,
+                        span,
+                    },
+                ..
             } => {
                 let object = self.evaluate(object)?;
                 if matches!(object, Value::Null) {
@@ -739,14 +878,21 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     self.evaluate_member(object, property.name, *span)
                 }
             }
-            Expr::Index { span, .. } => {
+            Expr {
+                kind: ExprKind::Index { span, .. },
+                ..
+            } => {
                 let place = self.evaluate_place(expression)?;
                 self.load_place(&place, *span)
             }
-            Expr::OptionalIndex {
-                object,
-                index,
-                span,
+            Expr {
+                kind:
+                    ExprKind::OptionalIndex {
+                        object,
+                        index,
+                        span,
+                    },
+                ..
             } => {
                 let object = self.evaluate(object)?;
                 if matches!(object, Value::Null) {
@@ -777,10 +923,14 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     )),
                 }
             }
-            Expr::If {
-                condition,
-                then_value,
-                else_value,
+            Expr {
+                kind:
+                    ExprKind::If {
+                        condition,
+                        then_value,
+                        else_value,
+                        ..
+                    },
                 ..
             } => {
                 if self.evaluate_bool(condition)? {
@@ -789,15 +939,21 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     self.evaluate(else_value)
                 }
             }
-            Expr::Match { value, arms, span } => {
+            Expr {
+                kind: ExprKind::Match { value, arms, span },
+                ..
+            } => {
                 let scrutinee = self.evaluate(value)?;
                 for arm in *arms {
                     let selected = match arm.pattern {
                         MatchPattern::Wildcard(_) => true,
-                        MatchPattern::EnumVariant { span, .. } => {
-                            matches!(&scrutinee, Value::Int(discriminant)
-                                if self.semantics.enum_variant_value(span)
-                                    .is_some_and(|value| value == i64::from(*discriminant)))
+                        MatchPattern::Payload { variant, .. } => self.payload_matches(&scrutinee, variant.name)?,
+                        MatchPattern::EnumVariant { variant, .. } => {
+                            let Some(Type::Enum(declaration)) = self.semantics.expression_type(value.id) else {
+                                return Err(InterpretError::new(*span, "enum match lost its domain"));
+                            };
+                            let ordinal = self.semantics.enum_variant_value(variant.id).unwrap() as usize;
+                            values_equal(&scrutinee, &self.enum_value(declaration.identity, ordinal, *span)?)
                         }
                         MatchPattern::Int(value, _) => {
                             matches!(&scrutinee, Value::Int(actual) if i64::from(*actual) == value)
@@ -810,6 +966,9 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                         }
                     };
                     if selected {
+                        if let MatchPattern::Payload { binding, .. } = arm.pattern {
+                            self.declare(self.symbol(&binding)?, scrutinee.clone());
+                        }
                         return self.evaluate(&arm.value);
                     }
                 }
@@ -818,10 +977,31 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     "exhaustive match selected no arm",
                 ))
             }
-            Expr::StructLiteral { span, .. } => Err(InterpretError::new(
-                *span,
-                "reference interpreter does not support nominal aggregate or class expressions",
-            )),
+            Expr {
+                kind:
+                    ExprKind::With {
+                        value,
+                        fields,
+                        span,
+                    },
+                ..
+            } => {
+                let Value::Struct(snapshot) = copy_for_store(self.evaluate(value)?) else {
+                    return Err(InterpretError::new(*span, "value update requires a struct"));
+                };
+                for field in *fields {
+                    let replacement = copy_for_store(self.evaluate(&field.value)?);
+                    snapshot
+                        .fields
+                        .borrow_mut()
+                        .insert(field.key.name.into(), replacement);
+                }
+                Ok(Value::Struct(snapshot))
+            }
+            Expr {
+                kind: ExprKind::StructLiteral { name, values, span },
+                ..
+            } => self.evaluate_struct(name.name, values, *span),
         }
     }
 
@@ -838,9 +1018,24 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn evaluate_new(
         &mut self,
         name: &str,
-        args: &'ast [Expr<'ast, 'src>],
+        args: &'ast [crate::ast::Argument<'ast, 'src>],
         span: Span,
     ) -> Result<Value, InterpretError> {
+        if name == "Map" && args.is_empty() {
+            return Ok(Value::Map(Rc::new(RefCell::new(Vec::new()))));
+        }
+        if name == "Set" && args.is_empty() {
+            return Ok(Value::Set(Rc::new(RefCell::new(Vec::new()))));
+        }
+        if let Some(class) = self.class_declaration(name) {
+            let values = self.evaluate_arguments(args)?;
+            let receiver = Rc::new(AggregateValue {
+                name: name.into(),
+                fields: Rc::default(),
+            });
+            self.initialize_class(receiver.clone(), class, values, span)?;
+            return Ok(Value::Instance(receiver));
+        }
         if name == "Symbol" {
             if args.len() > 1 {
                 return Err(InterpretError::new(
@@ -850,7 +1045,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             }
             let description = match args.first() {
                 None => None,
-                Some(argument) => match self.evaluate(argument)? {
+                Some(argument) => match self.evaluate(&argument.expression)? {
                     Value::String(value) => Some(value),
                     _ => {
                         return Err(InterpretError::new(
@@ -868,7 +1063,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 "reference interpreter only supports one-argument binary constructors",
             ));
         };
-        let argument = self.evaluate(argument)?;
+        let argument = self.evaluate(&argument.expression)?;
         match (name, argument) {
             ("ArrayBuffer", Value::Int(length)) => {
                 Ok(Value::Buffer(new_buffer(length, false, span)?))
@@ -893,6 +1088,18 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         span: Span,
     ) -> Result<Value, InterpretError> {
         match (object, property) {
+            (Value::Struct(value) | Value::Instance(value), property) => value
+                .fields
+                .borrow()
+                .get(property)
+                .cloned()
+                .ok_or_else(|| InterpretError::new(span, "read of an uninitialized field")),
+            (Value::Map(values), "size") => {
+                Ok(Value::Int(values.borrow().iter().flatten().count() as i32))
+            }
+            (Value::Set(values), "size") => {
+                Ok(Value::Int(values.borrow().iter().flatten().count() as i32))
+            }
             (Value::Record(record), property) => Ok(record
                 .borrow()
                 .get(property)
@@ -902,6 +1109,10 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 i32::try_from(values.borrow().len())
                     .map_err(|_| InterpretError::new(span, "array length exceeds the i32 range"))?,
             )),
+            (Value::StringUnits(value), "length") => Ok(Value::Int(value.len() as i32)),
+            (Value::String(value), "length") => {
+                self.evaluate_string_method(&value, "length", &[], span)
+            }
             (Value::Buffer(buffer), "byteLength") => Ok(Value::Int(
                 i32::try_from(buffer.bytes.borrow().len()).map_err(|_| {
                     InterpretError::new(span, "buffer length exceeds the i32 range")
@@ -960,6 +1171,24 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             Add, BitAnd, BitOr, Div, Eq, Greater, GreaterEq, Less, LessEq, Mod, Mul, NotEq,
             ShiftLeft, ShiftRight, Sub, UnsignedShiftRight, Xor,
         };
+        if op == Add && (string_units(&lhs).is_some() || string_units(&rhs).is_some()) {
+            let mut units =
+                string_units(&lhs).unwrap_or(lhs.display(span)?.encode_utf16().collect());
+            units.extend(string_units(&rhs).unwrap_or(rhs.display(span)?.encode_utf16().collect()));
+            return Ok(string_value(units));
+        }
+        if matches!(op, Less | LessEq | Greater | GreaterEq) {
+            if let (Some(lhs), Some(rhs)) = (string_units(&lhs), string_units(&rhs)) {
+                let order = lhs.cmp(&rhs);
+                return Ok(Value::Bool(match op {
+                    Less => order.is_lt(),
+                    LessEq => !order.is_gt(),
+                    Greater => order.is_gt(),
+                    GreaterEq => !order.is_lt(),
+                    _ => unreachable!(),
+                }));
+            }
+        }
         match (op, lhs, rhs) {
             (Add, Value::Int(lhs), Value::Int(rhs)) => Ok(Value::Int(lhs.wrapping_add(rhs))),
             (Sub, Value::Int(lhs), Value::Int(rhs)) => Ok(Value::Int(lhs.wrapping_sub(rhs))),
@@ -992,6 +1221,21 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             (Sub, Value::Float(lhs), Value::Int(rhs)) => Ok(Value::Float(lhs - f64::from(rhs))),
             (Mul, Value::Float(lhs), Value::Int(rhs)) => Ok(Value::Float(lhs * f64::from(rhs))),
             (Div, Value::Float(lhs), Value::Int(rhs)) => Ok(Value::Float(lhs / f64::from(rhs))),
+            (Mod, Value::Float(lhs), Value::Float(rhs)) => Ok(Value::Float(lhs % rhs)),
+            (Mod, Value::Int(lhs), Value::Float(rhs)) => Ok(Value::Float(f64::from(lhs) % rhs)),
+            (Mod, Value::Float(lhs), Value::Int(rhs)) => Ok(Value::Float(lhs % f64::from(rhs))),
+            // A bitwise operator's `float` operand is ToInt32 of it (R11).
+            (
+                BitAnd | BitOr | Xor | ShiftLeft | ShiftRight | UnsignedShiftRight,
+                lhs @ (Value::Int(_) | Value::Float(_)),
+                rhs @ (Value::Int(_) | Value::Float(_)),
+            ) if matches!(lhs, Value::Float(_)) || matches!(rhs, Value::Float(_)) => {
+                let int = |value: Value| match value {
+                    Value::Float(value) => Value::Int(js_to_int32(value)),
+                    other => other,
+                };
+                self.evaluate_binary(op, int(lhs), int(rhs), expression, span)
+            }
             (Add, Value::String(lhs), Value::String(rhs)) => {
                 Ok(Value::String(format!("{lhs}{rhs}")))
             }
@@ -1022,7 +1266,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 span,
                 format!(
                     "invalid operands for binary expression of type {:?}",
-                    self.semantics.expression_type(expression.span())
+                    self.semantics.expression_type(expression.id)
                 ),
             )),
         }
@@ -1031,58 +1275,59 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn evaluate_call(
         &mut self,
         callee: &Expr<'ast, 'src>,
-        args: &'ast [Expr<'ast, 'src>],
+        args: &'ast [crate::ast::Argument<'ast, 'src>],
+        id: crate::ast::SourceNodeId,
         span: Span,
     ) -> Result<Value, InterpretError> {
-        if matches!(callee, Expr::Ident(identifier) if identifier.name == "print") {
+        let builtin = self.semantics.builtin_call(id);
+        if builtin == Some(BuiltinCall::Print) {
             let [argument] = args else {
                 return Err(InterpretError::new(span, "print requires one argument"));
             };
-            let rendered = self.evaluate(argument)?.display(argument.span())?;
+            let rendered = self
+                .evaluate(&argument.expression)?
+                .display(argument.span)?;
             self.output.push_str(&rendered);
             self.output.push('\n');
             return Ok(Value::Void);
         }
 
-        if let Expr::Member {
-            object, property, ..
+        if let Some(builtin) = builtin {
+            return self.evaluate_builtin_call(builtin, args, span);
+        }
+        if let Expr {
+            kind: ExprKind::Member {
+                object, property, ..
+            },
+            ..
         } = callee
         {
-            if let Expr::Ident(namespace) = object {
-                if matches!(namespace.name, "Object" | "JSON") {
-                    return self.evaluate_static_call(namespace.name, property.name, args, span);
-                }
-            }
             return self.evaluate_method_call(object, property.name, args, span);
         }
 
         let callable = self.evaluate(callee)?;
-        let mut values = Vec::with_capacity(args.len());
-        for argument in args {
-            values.push(self.evaluate(argument)?);
-        }
+        let values = self.evaluate_arguments(args)?;
         self.invoke_callable(callable, values, span)
     }
 
-    fn evaluate_static_call(
+    fn evaluate_builtin_call(
         &mut self,
-        namespace: &str,
-        method: &str,
-        args: &'ast [Expr<'ast, 'src>],
+        builtin: BuiltinCall,
+        args: &'ast [crate::ast::Argument<'ast, 'src>],
         span: Span,
     ) -> Result<Value, InterpretError> {
-        let mut values = Vec::with_capacity(args.len());
-        for argument in args {
-            values.push(self.evaluate(argument)?);
-        }
-        match (namespace, method, values.as_slice()) {
-            ("Object", "keys", [Value::Record(record)]) => {
+        let values = self.evaluate_arguments(args)?;
+        match (builtin, values.as_slice()) {
+            (BuiltinCall::MathImul, [Value::Int(left), Value::Int(right)]) => {
+                Ok(Value::Int(left.wrapping_mul(*right)))
+            }
+            (BuiltinCall::ObjectKeys, [Value::Record(record)]) => {
                 let keys = ordered_record_keys(&record.borrow());
                 Ok(Value::Array(Rc::new(RefCell::new(
                     keys.into_iter().map(Value::String).collect(),
                 ))))
             }
-            ("Object", "values", [Value::Record(record)]) => {
+            (BuiltinCall::ObjectValues, [Value::Record(record)]) => {
                 let record = record.borrow();
                 let values = ordered_record_keys(&record)
                     .into_iter()
@@ -1090,10 +1335,10 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     .collect();
                 Ok(Value::Array(Rc::new(RefCell::new(values))))
             }
-            ("Object", "hasOwn", [Value::Record(record), Value::String(key)]) => {
+            (BuiltinCall::ObjectHasOwn, [Value::Record(record), Value::String(key)]) => {
                 Ok(Value::Bool(record.borrow().contains_key(key)))
             }
-            ("Object", "assign", [Value::Record(target), Value::Record(source)]) => {
+            (BuiltinCall::ObjectAssign, [Value::Record(target), Value::Record(source)]) => {
                 let source = source.borrow();
                 let entries = ordered_record_keys(&source)
                     .into_iter()
@@ -1107,21 +1352,21 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 drop(target_values);
                 Ok(Value::Record(target.clone()))
             }
-            ("JSON", "stringify", [value]) => serde_json::to_string(&value_to_json(value, span)?)
-                .map(Value::String)
-                .map_err(|error| {
-                    InterpretError::new(span, format!("JSON stringify failed: {error}"))
-                }),
-            ("JSON", "parse", [Value::String(source)]) => {
-                serde_json::from_str::<serde_json::Value>(source)
-                    .map(json_to_value)
+            (BuiltinCall::JsonStringify, [value]) => {
+                serde_json::to_string(&value_to_json(value, span)?)
+                    .map(Value::String)
                     .map_err(|error| {
-                        InterpretError::new(span, format!("JSON parse failed: {error}"))
+                        InterpretError::new(span, format!("JSON stringify failed: {error}"))
                     })
             }
+            (BuiltinCall::JsonParse, [Value::String(source)]) => serde_json::from_str::<
+                serde_json::Value,
+            >(source)
+            .map(json_to_value)
+            .map_err(|error| InterpretError::new(span, format!("JSON parse failed: {error}"))),
             _ => Err(InterpretError::new(
                 span,
-                format!("unsupported static call `{namespace}.{method}`"),
+                format!("unsupported builtin call `{builtin:?}`"),
             )),
         }
     }
@@ -1146,7 +1391,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn invoke_function(
         &mut self,
         symbol: SymbolId,
-        mut values: Vec<Value>,
+        values: Vec<Value>,
         span: Span,
     ) -> Result<Value, InterpretError> {
         let function = *self
@@ -1159,35 +1404,9 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 "async functions are only available for JavaScript targets",
             ));
         }
-        for parameter in function.params.iter().skip(values.len()) {
-            let default = parameter.default.as_ref().ok_or_else(|| {
-                InterpretError::new(
-                    parameter.span,
-                    "missing function argument without a default",
-                )
-            })?;
-            values.push(self.evaluate(default)?);
-        }
-        if values.len() != function.params.len() {
-            return Err(InterpretError::new(
-                span,
-                "function argument count mismatch",
-            ));
-        }
-        let mut frame = AHashMap::with_capacity(function.params.len());
-        for (parameter, value) in function.params.iter().zip(values) {
-            let symbol = self.symbol(parameter.name.span)?;
-            let ty = self
-                .semantics
-                .binding_type(parameter.name.span)
-                .ok_or_else(|| InterpretError::new(parameter.span, "parameter has no type"))?;
-            frame.insert(
-                symbol,
-                Rc::new(RefCell::new(coerce_value_to_type(value, ty))),
-            );
-        }
-        let return_type = match self.semantics.binding_type(function.name.span) {
+        let return_type = match self.semantics.binding_type(function.name.id) {
             Some(Type::Function(signature)) => signature.return_type.as_ref().clone(),
+            Some(Type::GenericFunction(generic)) => generic.signature.return_type.as_ref().clone(),
             _ => {
                 return Err(InterpretError::new(
                     function.span,
@@ -1195,14 +1414,21 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 ));
             }
         };
-        self.execute_callable_frame(frame, function.body, None, function.span)
-            .map(|value| coerce_value_to_type(value, &return_type))
+        self.execute_callable_frame(
+            AHashMap::new(),
+            function.params,
+            values,
+            function.body,
+            None,
+            function.span,
+        )
+        .map(|value| coerce_value_to_type(value, &return_type))
     }
 
     fn invoke_closure(
         &mut self,
         closure: usize,
-        mut values: Vec<Value>,
+        values: Vec<Value>,
         span: Span,
     ) -> Result<Value, InterpretError> {
         let closure = self
@@ -1210,38 +1436,19 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             .get(closure)
             .cloned()
             .ok_or_else(|| InterpretError::new(span, "unknown interpreted closure"))?;
-        for parameter in closure.params.iter().skip(values.len()) {
-            let default = parameter.default.as_ref().ok_or_else(|| {
-                InterpretError::new(parameter.span, "missing closure argument without a default")
-            })?;
-            values.push(self.evaluate(default)?);
-        }
-        if values.len() != closure.params.len() {
-            return Err(InterpretError::new(span, "closure argument count mismatch"));
-        }
         let RuntimeClosure {
             params,
             body,
             captures,
             return_type,
         } = closure;
-        let mut frame = captures;
-        for (parameter, value) in params.iter().zip(values) {
-            let symbol = self.symbol(parameter.name.span)?;
-            let ty = self
-                .semantics
-                .binding_type(parameter.name.span)
-                .ok_or_else(|| InterpretError::new(parameter.span, "parameter has no type"))?;
-            frame.insert(
-                symbol,
-                Rc::new(RefCell::new(coerce_value_to_type(value, ty))),
-            );
-        }
         let result = match body {
             ArrowBody::Expr(expression) => {
-                self.execute_callable_frame(frame, &[], Some(expression), span)
+                self.execute_callable_frame(captures, params, values, &[], Some(expression), span)
             }
-            ArrowBody::Block(body) => self.execute_callable_frame(frame, body, None, span),
+            ArrowBody::Block(body) => {
+                self.execute_callable_frame(captures, params, values, body, None, span)
+            }
         }?;
         Ok(coerce_value_to_type(result, &return_type))
     }
@@ -1249,6 +1456,8 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     fn execute_callable_frame(
         &mut self,
         frame: AHashMap<SymbolId, BindingCell>,
+        params: &'ast [Param<'ast, 'src>],
+        values: Vec<Value>,
         body: &'ast [Stmt<'ast, 'src>],
         expression: Option<&'ast Expr<'ast, 'src>>,
         span: Span,
@@ -1261,11 +1470,52 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         }
         self.frames.push(frame);
         self.recursion_depth += 1;
-        let result = if let Some(expression) = expression {
-            self.evaluate(expression).map(Flow::Return)
-        } else {
-            self.execute_statements(body)
-        };
+        let result = (|| {
+            if values.len() > params.len()
+                && !params
+                    .last()
+                    .is_some_and(|p| p.role == crate::ast::ParamRole::Rest)
+            {
+                return Err(InterpretError::new(
+                    span,
+                    "callable argument count mismatch",
+                ));
+            }
+            let mut values = values.into_iter();
+            // Defaults execute in the callee's lexical environment, after
+            // earlier parameters are bound. Captured cells remain shared.
+            for parameter in params {
+                let value = if parameter.role == crate::ast::ParamRole::Rest {
+                    Value::Array(Rc::new(RefCell::new(
+                        values.by_ref().map(copy_for_store).collect(),
+                    )))
+                } else {
+                    match values.next() {
+                        Some(value) => value,
+                        None => self.evaluate(parameter.default.as_ref().ok_or_else(|| {
+                            InterpretError::new(
+                                parameter.span,
+                                "missing callable argument without a default",
+                            )
+                        })?)?,
+                    }
+                };
+                let symbol = self.symbol(&parameter.name)?;
+                let ty = self
+                    .semantics
+                    .binding_type(parameter.name.id)
+                    .ok_or_else(|| InterpretError::new(parameter.span, "parameter has no type"))?;
+                self.frames.last_mut().expect("call frame").insert(
+                    symbol,
+                    Rc::new(RefCell::new(coerce_value_to_type(value, ty))),
+                );
+            }
+            if let Some(expression) = expression {
+                self.evaluate(expression).map(Flow::Return)
+            } else {
+                self.execute_statements(body)
+            }
+        })();
         self.recursion_depth -= 1;
         self.frames.pop();
         match result? {
@@ -1281,13 +1531,45 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         &mut self,
         object: &Expr<'ast, 'src>,
         method: &str,
-        args: &'ast [Expr<'ast, 'src>],
+        args: &'ast [crate::ast::Argument<'ast, 'src>],
         span: Span,
     ) -> Result<Value, InterpretError> {
         let receiver = self.evaluate(object)?;
+        if method == "call"
+            && matches!(self.semantics.expression_type(object.id),Some(Type::Function(signature)) if signature.has_receiver())
+        {
+            let values = self.evaluate_arguments(args)?;
+            return self.invoke_callable(receiver, values, span);
+        }
+        // Resolve the callee before evaluating arguments, which may replace a
+        // callable field. Class methods are looked up on the dynamic class.
+        if let Value::Instance(instance) = &receiver {
+            let field = instance.fields.borrow().get(method).cloned();
+            let function = self.class_method(&instance.name, method);
+            let values = self.evaluate_arguments(args)?;
+            if let Some(field) = field {
+                let mut values = values;
+                if let Value::Callable(Callable::Closure(id)) = &field {
+                    if self.closures[*id]
+                        .params
+                        .first()
+                        .is_some_and(|parameter| parameter.role == crate::ast::ParamRole::Receiver)
+                    {
+                        values.insert(0, receiver.clone());
+                    }
+                }
+                return self.invoke_callable(field, values, span);
+            }
+            let function =
+                function.ok_or_else(|| InterpretError::new(span, "unknown class method"))?;
+            return self.invoke_method(instance.clone(), function, values, span);
+        }
         let mut arguments = Vec::with_capacity(args.len());
         for argument in args {
-            arguments.push(self.evaluate(argument)?);
+            arguments.push(self.evaluate(&argument.expression)?);
+        }
+        if matches!(receiver, Value::Map(_) | Value::Set(_)) {
+            return self.evaluate_collection_method(receiver, method, &arguments, span);
         }
         if matches!(method, "truthy" | "isArray" | "isObject") {
             if !arguments.is_empty() {
@@ -1301,9 +1583,14 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     Value::Int(value) => *value != 0,
                     Value::Float(value) => *value != 0.0 && !value.is_nan(),
                     Value::String(value) => !value.is_empty(),
+                    Value::StringUnits(value) => !value.is_empty(),
                     Value::Bool(value) => *value,
                     Value::Null | Value::Void => false,
-                    Value::Array(_)
+                    Value::Struct(_)
+                    | Value::Instance(_)
+                    | Value::Map(_)
+                    | Value::Set(_)
+                    | Value::Array(_)
                     | Value::Record(_)
                     | Value::Buffer(_)
                     | Value::TypedArray(_)
@@ -1313,7 +1600,11 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 "isArray" => matches!(receiver, Value::Array(_)),
                 "isObject" => matches!(
                     receiver,
-                    Value::Array(_)
+                    Value::Struct(_)
+                        | Value::Instance(_)
+                        | Value::Map(_)
+                        | Value::Set(_)
+                        | Value::Array(_)
                         | Value::Record(_)
                         | Value::Buffer(_)
                         | Value::TypedArray(_)
@@ -1363,8 +1654,8 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             };
             return Ok(Value::Float(result));
         }
-        if let Value::String(receiver) = &receiver {
-            return self.evaluate_string_method(receiver, method, &arguments, span);
+        if let Some(units) = string_units(&receiver) {
+            return self.evaluate_string_units(&units, method, &arguments, span);
         }
         let Value::Array(array) = receiver else {
             return Err(InterpretError::new(
@@ -1379,7 +1670,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     return Err(InterpretError::new(span, "array push requires one value"));
                 };
                 let mut array = array.borrow_mut();
-                array.push(value.clone());
+                array.push(copy_for_store(value.clone()));
                 Ok(Value::Int(i32::try_from(array.len()).map_err(|_| {
                     InterpretError::new(span, "array length exceeds the i32 range")
                 })?))
@@ -1430,8 +1721,8 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
             }
             "join" => {
                 let separator = match arguments.as_slice() {
-                    [] => ",",
-                    [Value::String(separator)] => separator.as_str(),
+                    [] => vec![44],
+                    [value] if string_units(value).is_some() => string_units(value).unwrap(),
                     _ => {
                         return Err(InterpretError::new(
                             span,
@@ -1440,16 +1731,19 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     }
                 };
                 let array = array.borrow();
-                let mut output = String::new();
+                let mut output = Vec::new();
                 for (index, value) in array.iter().enumerate() {
                     if index != 0 {
-                        output.push_str(separator);
+                        output.extend_from_slice(&separator);
                     }
                     if !matches!(value, Value::Null) {
-                        output.push_str(&value.display(span)?);
+                        output.extend(
+                            string_units(value)
+                                .unwrap_or(value.display(span)?.encode_utf16().collect()),
+                        );
                     }
                 }
-                Ok(Value::String(output))
+                Ok(string_value(output))
             }
             "some" | "every" | "findIndex" => {
                 let [callback] = arguments.as_slice() else {
@@ -1487,6 +1781,19 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                     _ => unreachable!(),
                 })
             }
+            "get" => {
+                let [Value::Int(index)] = arguments.as_slice() else {
+                    return Err(InterpretError::new(
+                        span,
+                        "array get requires one int index",
+                    ));
+                };
+                Ok(usize::try_from(*index)
+                    .ok()
+                    .and_then(|index| array.borrow().get(index).cloned())
+                    .map(copy_for_store)
+                    .unwrap_or(Value::Null))
+            }
             "concat" => {
                 let [Value::Array(other)] = arguments.as_slice() else {
                     return Err(InterpretError::new(
@@ -1497,8 +1804,8 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 let left = array.borrow();
                 let right = other.borrow();
                 let mut values = Vec::with_capacity(left.len() + right.len());
-                values.extend(left.iter().cloned());
-                values.extend(right.iter().cloned());
+                values.extend(left.iter().cloned().map(copy_for_store));
+                values.extend(right.iter().cloned().map(copy_for_store));
                 Ok(Value::Array(Rc::new(RefCell::new(values))))
             }
             "copyWithin" => {
@@ -1519,7 +1826,11 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 let start = normalize_slice_index(start, values.len());
                 let end = normalize_slice_index(end, values.len()).max(start);
                 let count = (end - start).min(values.len() - target);
-                let copied = values[start..start + count].to_vec();
+                let copied = values[start..start + count]
+                    .iter()
+                    .cloned()
+                    .map(copy_for_store)
+                    .collect::<Vec<_>>();
                 values[target..target + count].clone_from_slice(&copied);
                 drop(values);
                 Ok(Value::Array(array.clone()))
@@ -1840,7 +2151,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         };
         let target_type = self
             .semantics
-            .expression_type(target.span())
+            .expression_type(target.id)
             .ok_or_else(|| InterpretError::new(target.span(), "assignment target has no type"))?;
         let value = coerce_value_to_type(value, target_type);
         self.store_place(&place, value.clone(), span)?;
@@ -1872,22 +2183,37 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         expression: &Expr<'ast, 'src>,
     ) -> Result<RuntimePlace, InterpretError> {
         match expression {
-            Expr::Ident(identifier) => Ok(RuntimePlace::Binding(self.symbol(identifier.span)?)),
-            Expr::Member {
-                object,
-                property,
-                span,
+            Expr {
+                kind: ExprKind::Ident(identifier),
+                ..
+            } => Ok(RuntimePlace::Binding(self.symbol(&identifier)?)),
+            Expr {
+                kind:
+                    ExprKind::Member {
+                        object,
+                        property,
+                        span,
+                    },
+                ..
             } => match self.evaluate(object)? {
+                Value::Struct(value) | Value::Instance(value) => Ok(RuntimePlace::RecordEntry {
+                    record: value.fields.clone(),
+                    key: property.name.to_string(),
+                }),
                 Value::Record(record) => Ok(RuntimePlace::RecordEntry {
                     record,
                     key: property.name.to_string(),
                 }),
                 _ => Err(InterpretError::new(*span, "member is not a record entry")),
             },
-            Expr::Index {
-                object,
-                index,
-                span,
+            Expr {
+                kind:
+                    ExprKind::Index {
+                        object,
+                        index,
+                        span,
+                    },
+                ..
             } => {
                 let object = self.evaluate(object)?;
                 let index = self.evaluate(index)?;
@@ -1968,10 +2294,10 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         }
     }
 
-    fn symbol(&self, span: Span) -> Result<SymbolId, InterpretError> {
+    fn symbol(&self, ident: &Ident<'_>) -> Result<SymbolId, InterpretError> {
         self.semantics
-            .identifier_symbol(span)
-            .ok_or_else(|| InterpretError::new(span, "missing semantic symbol"))
+            .identifier_symbol(ident.id)
+            .ok_or_else(|| InterpretError::new(ident.span, "missing semantic symbol"))
     }
 
     fn declare(&mut self, symbol: SymbolId, value: Value) {
@@ -2024,7 +2350,7 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
 }
 
 fn coerce_value_to_type(value: Value, ty: &Type<'_>) -> Value {
-    match (value, ty) {
+    match (copy_for_store(value), ty) {
         (Value::Int(value), Type::Float) => Value::Float(f64::from(value)),
         (value, Type::Nullable(inner)) if !matches!(value, Value::Null) => {
             coerce_value_to_type(value, inner)
@@ -2053,6 +2379,9 @@ impl PartialEq for Flow {
 }
 
 fn values_equal(lhs: &Value, rhs: &Value) -> bool {
+    if let (Some(lhs), Some(rhs)) = (string_units(lhs), string_units(rhs)) {
+        return lhs == rhs;
+    }
     match (lhs, rhs) {
         (Value::Int(lhs), Value::Int(rhs)) => lhs == rhs,
         (Value::Float(lhs), Value::Float(rhs)) => lhs == rhs,
@@ -2060,6 +2389,10 @@ fn values_equal(lhs: &Value, rhs: &Value) -> bool {
         (Value::Float(lhs), Value::Int(rhs)) => *lhs == f64::from(*rhs),
         (Value::String(lhs), Value::String(rhs)) => lhs == rhs,
         (Value::Bool(lhs), Value::Bool(rhs)) => lhs == rhs,
+        (Value::Instance(lhs), Value::Instance(rhs)) => Rc::ptr_eq(lhs, rhs),
+        (Value::Map(lhs), Value::Map(rhs)) => Rc::ptr_eq(lhs, rhs),
+        (Value::Set(lhs), Value::Set(rhs)) => Rc::ptr_eq(lhs, rhs),
+        (Value::Callable(lhs), Value::Callable(rhs)) => lhs == rhs,
         (Value::Array(lhs), Value::Array(rhs)) => Rc::ptr_eq(lhs, rhs),
         (Value::Record(lhs), Value::Record(rhs)) => Rc::ptr_eq(lhs, rhs),
         (Value::Buffer(lhs), Value::Buffer(rhs)) => Rc::ptr_eq(lhs, rhs),
@@ -2087,9 +2420,13 @@ fn compare_js_strings(lhs: &str, rhs: &str) -> std::cmp::Ordering {
     lhs.encode_utf16().cmp(rhs.encode_utf16())
 }
 
-fn decode_source_string(value: &str) -> String {
-    let encoded = format!("\"{value}\"");
-    serde_json::from_str(&encoded).unwrap_or_else(|_| value.to_string())
+fn decode_source_string(value: &str) -> Result<String, InterpretError> {
+    String::from_utf16(&decode_source_units(value, Span::default())?).map_err(|_| {
+        InterpretError::new(
+            Span::default(),
+            "unsupported unpaired-surrogate property key",
+        )
+    })
 }
 
 fn record_array_index(key: &str) -> Option<u32> {
@@ -2136,6 +2473,10 @@ fn value_to_json(value: &Value, span: Span) -> Result<serde_json::Value, Interpr
                 .map(|value| value_to_json(value, span))
                 .collect::<Result<_, _>>()?,
         ),
+        Value::Struct(value) | Value::Instance(value) => {
+            value_to_json(&Value::Record(value.fields.clone()), span)?
+        }
+        Value::Map(_) | Value::Set(_) => serde_json::Value::Object(serde_json::Map::new()),
         Value::Record(record) => {
             let record = record.borrow();
             let mut object = serde_json::Map::new();
@@ -2144,7 +2485,8 @@ fn value_to_json(value: &Value, span: Span) -> Result<serde_json::Value, Interpr
             }
             serde_json::Value::Object(object)
         }
-        Value::Buffer(_)
+        Value::StringUnits(_)
+        | Value::Buffer(_)
         | Value::TypedArray(_)
         | Value::Symbol(_)
         | Value::Callable(_)
@@ -2185,7 +2527,7 @@ fn value_matches_type(value: &Value, target: TypeKind<'_, '_>) -> Option<bool> {
     match target {
         TypeKind::Int => Some(matches!(value, Value::Int(_))),
         TypeKind::Float => Some(matches!(value, Value::Float(_))),
-        TypeKind::String => Some(matches!(value, Value::String(_))),
+        TypeKind::String => Some(matches!(value, Value::String(_) | Value::StringUnits(_))),
         TypeKind::Bool => Some(matches!(value, Value::Bool(_))),
         TypeKind::Array(_) => Some(matches!(value, Value::Array(_))),
         TypeKind::Function { .. } => Some(matches!(value, Value::Callable(_))),
@@ -2203,6 +2545,10 @@ fn value_matches_type(value: &Value, target: TypeKind<'_, '_>) -> Option<bool> {
         TypeKind::Named { name: "Symbol", .. } => Some(matches!(value, Value::Symbol(_))),
         TypeKind::Nullable(_) if matches!(value, Value::Null) => Some(true),
         TypeKind::Nullable(inner) => value_matches_type(value, inner.kind),
+        TypeKind::Intersection(members) => {
+            for member in members { if !value_matches_type(value, member.kind)? { return Some(false); } }
+            Some(true)
+        },
         TypeKind::Union(members) => {
             let mut matches = false;
             for member in members {
@@ -2210,7 +2556,7 @@ fn value_matches_type(value: &Value, target: TypeKind<'_, '_>) -> Option<bool> {
             }
             Some(matches)
         }
-        TypeKind::Void | TypeKind::Auto | TypeKind::Named { .. } => None,
+        TypeKind::Void | TypeKind::Auto | TypeKind::Named { .. } | TypeKind::Null | TypeKind::Undefined => None,
     }
 }
 
@@ -2462,237 +2808,6 @@ fn js_max(left: f64, right: f64) -> f64 {
     }
 }
 
-impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
-    fn evaluate_string_method(
-        &self,
-        receiver: &str,
-        method: &str,
-        arguments: &[Value],
-        span: Span,
-    ) -> Result<Value, InterpretError> {
-        match method {
-            "charCodeAt" => {
-                let Value::Int(index) = arguments.first().cloned().unwrap_or(Value::Int(0)) else {
-                    return Err(InterpretError::new(
-                        span,
-                        "charCodeAt requires an int index",
-                    ));
-                };
-                let code = if index < 0 {
-                    0
-                } else {
-                    receiver
-                        .encode_utf16()
-                        .nth(usize::try_from(index).unwrap_or(usize::MAX))
-                        .unwrap_or(0)
-                };
-                Ok(Value::Int(i32::from(code)))
-            }
-            "charAt" => {
-                let Value::Int(index) = arguments.first().cloned().unwrap_or(Value::Int(0)) else {
-                    return Err(InterpretError::new(span, "charAt requires an int index"));
-                };
-                let unit = if index < 0 {
-                    None
-                } else {
-                    receiver
-                        .encode_utf16()
-                        .nth(usize::try_from(index).unwrap_or(usize::MAX))
-                };
-                Ok(Value::String(match unit {
-                    None => String::new(),
-                    Some(unit) => char::decode_utf16([unit])
-                        .next()
-                        .and_then(Result::ok)
-                        .map(|value| value.to_string())
-                        .unwrap_or_default(),
-                }))
-            }
-            "includes" | "startsWith" | "endsWith" => {
-                let [Value::String(needle)] = arguments else {
-                    return Err(InterpretError::new(
-                        span,
-                        format!("{method} requires one string argument"),
-                    ));
-                };
-                Ok(Value::Bool(match method {
-                    "includes" => receiver.contains(needle),
-                    "startsWith" => receiver.starts_with(needle),
-                    "endsWith" => receiver.ends_with(needle),
-                    _ => unreachable!(),
-                }))
-            }
-            "indexOf" | "lastIndexOf" => {
-                let Some(Value::String(needle)) = arguments.first() else {
-                    return Err(InterpretError::new(
-                        span,
-                        format!("{method} requires a string argument"),
-                    ));
-                };
-                let default = if method == "indexOf" { 0 } else { i32::MAX };
-                let position = match arguments.get(1) {
-                    None => default,
-                    Some(Value::Int(value)) => *value,
-                    Some(_) => {
-                        return Err(InterpretError::new(
-                            span,
-                            format!("{method} position must be int"),
-                        ));
-                    }
-                };
-                Ok(Value::Int(utf16_string_index(
-                    receiver,
-                    needle,
-                    position,
-                    method == "lastIndexOf",
-                )))
-            }
-            "repeat" => {
-                let [Value::Int(count)] = arguments else {
-                    return Err(InterpretError::new(span, "repeat requires one int count"));
-                };
-                let count = usize::try_from(*count)
-                    .map_err(|_| InterpretError::new(span, "repeat count must be non-negative"))?;
-                receiver
-                    .len()
-                    .checked_mul(count)
-                    .ok_or_else(|| InterpretError::new(span, "repeated string is too large"))?;
-                Ok(Value::String(receiver.repeat(count)))
-            }
-            "toUpperCase" => Ok(Value::String(receiver.to_uppercase())),
-            "toLowerCase" => Ok(Value::String(receiver.to_lowercase())),
-            "trim" => Ok(Value::String(
-                receiver.trim_matches(is_js_trim_char).to_string(),
-            )),
-            "trimStart" => Ok(Value::String(
-                receiver.trim_start_matches(is_js_trim_char).to_string(),
-            )),
-            "trimEnd" => Ok(Value::String(
-                receiver.trim_end_matches(is_js_trim_char).to_string(),
-            )),
-            "slice" => {
-                let Some(Value::Int(start)) = arguments.first() else {
-                    return Err(InterpretError::new(span, "slice requires an int start"));
-                };
-                let end = match arguments.get(1) {
-                    None => None,
-                    Some(Value::Int(value)) => Some(*value),
-                    Some(_) => {
-                        return Err(InterpretError::new(span, "slice end must be int"));
-                    }
-                };
-                Ok(Value::String(utf16_string_slice(receiver, *start, end)))
-            }
-            "split" => {
-                let Some(Value::String(separator)) = arguments.first() else {
-                    return Err(InterpretError::new(
-                        span,
-                        "split requires a string separator",
-                    ));
-                };
-                Ok(Value::Array(Rc::new(RefCell::new(
-                    js_string_split(receiver, separator)
-                        .into_iter()
-                        .map(Value::String)
-                        .collect(),
-                ))))
-            }
-            "codePointLength" => Ok(Value::Int(
-                i32::try_from(receiver.chars().count()).map_err(|_| {
-                    InterpretError::new(span, "code point length exceeds the i32 range")
-                })?,
-            )),
-            "length" => Ok(Value::Int(
-                i32::try_from(receiver.encode_utf16().count()).map_err(|_| {
-                    InterpretError::new(span, "string length exceeds the i32 range")
-                })?,
-            )),
-            _ => Err(InterpretError::new(
-                span,
-                format!("unsupported interpreted string method `{method}`"),
-            )),
-        }
-    }
-}
-
-fn is_js_trim_char(ch: char) -> bool {
-    ch.is_whitespace() || ch == '\u{feff}'
-}
-
-fn utf16_string_slice(receiver: &str, start: i32, end: Option<i32>) -> String {
-    let units = receiver.encode_utf16().collect::<Vec<_>>();
-    let len = units.len() as i32;
-    let start = if start < 0 {
-        (len + start).max(0)
-    } else {
-        start.min(len)
-    };
-    let start = start as usize;
-    let end = match end {
-        None => units.len(),
-        Some(end) => {
-            let end = if end < 0 {
-                (len + end).max(0)
-            } else {
-                end.min(len)
-            };
-            end as usize
-        }
-    };
-    let end = end.max(start);
-    char::decode_utf16(units[start..end].iter().copied())
-        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
-}
-
-fn js_string_split(receiver: &str, separator: &str) -> Vec<String> {
-    if separator.is_empty() {
-        return receiver
-            .encode_utf16()
-            .map(|unit| {
-                char::decode_utf16([unit])
-                    .next()
-                    .and_then(Result::ok)
-                    .map(|value| value.to_string())
-                    .unwrap_or_default()
-            })
-            .collect();
-    }
-    receiver.split(separator).map(str::to_string).collect()
-}
-
-fn utf16_string_index(receiver: &str, needle: &str, position: i32, last: bool) -> i32 {
-    let receiver = receiver.encode_utf16().collect::<Vec<_>>();
-    let needle = needle.encode_utf16().collect::<Vec<_>>();
-    let position = if position < 0 {
-        0
-    } else {
-        usize::try_from(position)
-            .unwrap_or(usize::MAX)
-            .min(receiver.len())
-    };
-    if needle.is_empty() {
-        return position as i32;
-    }
-    if needle.len() > receiver.len() {
-        return -1;
-    }
-    if last {
-        let start = position.min(receiver.len() - needle.len());
-        (0..=start)
-            .rev()
-            .find(|index| receiver[*index..*index + needle.len()] == needle)
-            .map_or(-1, |index| index as i32)
-    } else {
-        if position + needle.len() > receiver.len() {
-            return -1;
-        }
-        (position..=receiver.len() - needle.len())
-            .find(|index| receiver[*index..*index + needle.len()] == needle)
-            .map_or(-1, |index| index as i32)
-    }
-}
-
 fn js_i32_multiply(lhs: i32, rhs: i32) -> i32 {
     let product = f64::from(lhs) * f64::from(rhs);
     (product as i64 as u32) as i32
@@ -2729,12 +2844,71 @@ mod tests {
         interpret_program(&program, &semantics).unwrap()
     }
 
-    fn run_with_for_of_family(source: &str, max_n: usize) -> String {
-        let arena = Bump::new();
-        let program = parse_source(&arena, source).unwrap();
-        let program = crate::for_of_family::expand_for_of_families(&arena, program, max_n);
-        let semantics = analyze(&program).unwrap();
-        interpret_program(&program, &semantics).unwrap()
+    #[test]
+    fn utf16_and_identity_escapes_use_independent_code_units() {
+        for (source,expected) in [
+            (include_str!("../tests/cases/string_code_units.lil"), include_str!("../tests/cases/string_code_units.out")),
+            (include_str!("../tests/cases/regressions/opt-decoded_strings_execute_in_native_c_before_and_after_folding.lil"), include_str!("../tests/cases/regressions/opt-decoded_strings_execute_in_native_c_before_and_after_folding.out")),
+            (include_str!("../tests/cases/regressions/opt-closed_record_projection_uses_decoded_identity_escapes.lil"), include_str!("../tests/cases/regressions/opt-closed_record_projection_uses_decoded_identity_escapes.out")),
+        ] { assert_eq!(run(source),expected); }
+        assert_eq!(
+            run(
+                r#"string value="😀";string[] units=value.split("");print(units.length);print(units.join("").length);print(value.slice(0,1).charCodeAt(0));"#
+            ),
+            "2\n2\n55357\n"
+        );
+    }
+
+    #[test]
+    fn nominal_and_collection_conformance_uses_checked_in_oracles() {
+        for (source, expected) in [
+            (
+                include_str!("../tests/cases/19_class.lil"),
+                include_str!("../tests/cases/19_class.out"),
+            ),
+            (
+                include_str!("../tests/cases/20_class_loop.lil"),
+                include_str!("../tests/cases/20_class_loop.out"),
+            ),
+            (
+                include_str!("../tests/cases/aggregate_defaults.lil"),
+                include_str!("../tests/cases/aggregate_defaults.out"),
+            ),
+            (
+                include_str!("../tests/cases/maps_sets.lil"),
+                include_str!("../tests/cases/maps_sets.out"),
+            ),
+            (
+                include_str!("../tests/cases/symbol_map_keys.lil"),
+                include_str!("../tests/cases/symbol_map_keys.out"),
+            ),
+        ] {
+            assert_eq!(run(source), expected);
+        }
+    }
+
+    #[test]
+    fn struct_stores_copy_nested_values_and_classes_keep_identity() {
+        assert_eq!(run("struct Point{int x;}struct Pair{Point p;}Point a=Point{3};Pair pair=Pair{a};Point[] array=[a];Point b=a;b.x=9;pair.p.x=7;array[0].x=8;print(a.x);print(b.x);print(pair.p.x);print(array[0].x);"), "3\n9\n7\n8\n");
+    }
+
+    #[test]
+    fn inherited_dispatch_super_and_generic_calls_are_independent() {
+        assert_eq!(run("class Base{int x;init(int x){this.x=x;}int get(){return this.x;}}class Child extends Base{int y=4;init(int x){super(x);}int total(){return this.get()+this.y;}}T identity<T>(T x){return x;}Child a=new Child(3);print(identity(a).total());"), "7\n");
+    }
+
+    #[test]
+    fn collection_same_value_zero_retains_distinct_reference_keys() {
+        assert_eq!(run("Map<float,int> m=new Map<float,int>();float nan=0.0/0.0;m.set(nan,1);m.set(nan,2);m.set(-0.0,3);print(m.size);print(m.get(0.0)??0);print(m.get(nan)??0);Set<float> s=new Set<float>();s.add(nan).add(nan).add(-0.0).add(0.0);print(s.size);"), "2\n3\n2\n2\n");
+    }
+
+    #[test]
+    fn checked_builtin_dispatch_preserves_shadowed_callable_bindings() {
+        assert_eq!(
+            run("int custom(int value){return value+10;} int invoke(func(int)->int print){return print(2);}print(invoke(custom));"),
+            "12\n",
+        );
+        assert_eq!(run("print(Math.imul(2147483647,2));"), "-2\n");
     }
 
     #[test]
@@ -2780,24 +2954,6 @@ mod tests {
                 r#"Record<int> values=record{"10":10,"2":2,alpha:1};print(Object.keys(values).join(","));print(Object.values(values).join(","));print(Object.hasOwn(values,"alpha"));Record<int> merged=Object.assign(values,record{beta:4});print(merged==values);print(JSON.stringify(values));print(JSON.parse("{\"ok\":true}").isObject());"#
             ),
             "2,10,alpha\n2,10,1\ntrue\ntrue\n{\"2\":2,\"10\":10,\"alpha\":1,\"beta\":4}\ntrue\n"
-        );
-    }
-
-    #[test]
-    fn evaluates_for_of_family_picker() {
-        assert_eq!(
-            run_with_for_of_family(
-                "int addAll(int[] keys, int acc){for(int key of keys){acc+=key;}return acc;}JsValue apply=addAll$pick([1,2,3]);print(apply(0));",
-                8,
-            ),
-            "6\n"
-        );
-        assert_eq!(
-            run_with_for_of_family(
-                "int addAll(int[] keys, int acc){for(int key of keys){acc+=key;}return acc;}JsValue apply=addAll$pick([1,2,3,4,5,6,7,8,9]);print(apply(0));",
-                8,
-            ),
-            "45\n"
         );
     }
 
@@ -3128,4 +3284,13 @@ mod tests {
         .unwrap_err();
         assert!(error.message.contains("step limit"));
     }
+}
+
+/// JavaScript's ToInt32: a non-finite number is 0; otherwise the integer
+/// part, modulo 2^32, as a signed 32-bit value.
+fn js_to_int32(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    value.trunc().rem_euclid(4_294_967_296.0) as u32 as i32
 }

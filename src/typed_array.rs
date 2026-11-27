@@ -1,5 +1,5 @@
-use crate::ir::Intrinsic;
-use crate::semantic::Type;
+use crate::check::Type;
+use crate::primitive::Intrinsic;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TypedArrayKind {
@@ -220,6 +220,7 @@ impl TypedArrayKind {
 
     pub fn method_intrinsic(self, method: &str) -> Option<Intrinsic> {
         Some(match method {
+            "get" => Intrinsic::ArrayGet,
             "slice" => self.slice_intrinsic(),
             "subarray" => self.subarray_intrinsic(),
             _ => return None,

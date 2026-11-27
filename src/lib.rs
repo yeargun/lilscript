@@ -1,68 +1,86 @@
-pub mod artifact_memo;
+pub(crate) mod admission_parse;
+mod admission_replay;
+mod arena_budget;
 pub mod ast;
-pub mod codegen_ir_js;
-pub mod codegen_js;
-pub mod codegen_native;
+pub mod ast_walk;
+pub mod build;
+mod cache_identity;
+pub(crate) mod catalog;
+pub mod check;
 pub mod compilation_contract;
-pub mod compiler;
-pub mod compress_passes;
+pub mod compilation_policy;
+#[cfg(test)]
+mod compilation_policy_evidence_tests;
+pub mod compression;
 pub mod config;
-pub mod decision_registry;
-pub mod for_of_family;
+pub mod diagnostics;
 pub mod formatter;
+mod host_modules;
+mod identifier_names;
 pub mod interpreter;
-pub mod ir;
-pub mod js_peephole;
-mod js_externs;
+pub mod js;
+/// Compatibility view of the catalog's host-property inventory.
+pub mod js_platform {
+    pub use crate::catalog::host_properties::{is_host_property, HOST_PROPERTY_NAMES};
+}
 mod js_regex;
+mod js_string;
+mod text_measure;
 pub mod js_syntax_target;
 pub mod lexer;
 pub mod lint;
-pub mod lower;
+pub mod literal;
 pub mod module;
-pub mod optimizer;
+mod native_symbols;
+mod native_providers;
+pub mod native_toolchain;
+pub mod native_capabilities;
+#[cfg(test)]
+mod no_library_knowledge_tests;
+mod output_budget;
 pub mod package;
 pub mod parser;
-pub mod profile;
-pub mod semantic;
+pub mod primitive;
+pub mod program;
+pub mod representation;
+pub(crate) mod scalar_transfer;
+#[cfg(test)]
+mod scalar_transfer_tests;
+pub(crate) mod schedule;
 pub mod span;
 mod stable_hash;
 pub mod timing;
 pub mod typed_array;
-pub mod value_analysis;
 
-pub use codegen_js::{compile_to_js, CodegenError, CodegenOptions, CompileError, JsEmitter};
-pub use codegen_native::{compile_to_c, emit_native_c, emit_native_c_with_options, NativeOptions};
-pub use compilation_contract::{
-    JavaScriptAbiContract, JavaScriptAbiManifest, JavaScriptCompilationContract,
-    JavaScriptEffectPolicy, JavaScriptExportAbi, JavaScriptExportKind, JavaScriptMethodAbi,
-    JavaScriptOptimizationObjective, JavaScriptUnsafeAssumptions, JavaScriptWorld,
+pub use build::{
+    build_inputs, check_path, check_source, compile_entries, compile_path, compile_source,
+    check_source_for_target, check_entries_for_target,
+    configured_entries, with_checked_graph,
+    GraphSession, GraphSessionStats,
+    with_checked_entries, with_checked_path, with_checked_program, with_checked_source,
+    BuildInputs, CheckedProgram, CheckedSourceSession, ChunkExtension, FinishedSourceSession,
+    ServiceCompilation, ServiceError, ServiceJavaScript, ServiceJavaScriptBatch, ServiceOptions,
+    ServiceTarget,
+    OutputPolicies, ServiceOutput,
 };
-pub use compiler::{
-    canonical_brotli_version, canonical_zlib_version, compile_path, compile_path_all,
-    compile_path_all_configured, compile_path_all_to_js_bundle_configured, compile_path_configured,
-    compile_path_explained_configured, compile_path_to_c, compile_path_to_c_configured,
-    compile_path_to_js_bundle_configured, compile_path_to_js_module,
-    compile_path_to_js_module_configured, compile_path_to_js_module_explained_configured,
-    compile_path_to_js_module_with_source, compile_path_with_source,
-    compile_path_with_source_configured, compile_source, compile_source_all, compile_source_to_c,
-    compile_source_to_js_module, measure_javascript_transfer_sizes,
-    profile_template_path_configured, render_diagnostic, render_module_diagnostic,
-    BundledCompilationArtifacts, CompilationArtifacts, JavaScriptBundle, JavaScriptBundleFile,
-    JavaScriptBundleManifest, JavaScriptBundleManifestChunk, JavaScriptBundleObjectiveManifest,
-    JavaScriptCompilation, JavaScriptSelectionMetrics, JavaScriptTransferSizes, SourceCompileError,
-    CANONICAL_BROTLI_LIBRARY_VERSION, CANONICAL_BROTLI_PACKAGE_VERSION,
-    CANONICAL_ZLIB_LIBRARY_VERSION, CANONICAL_ZLIB_PACKAGE_VERSION,
+pub use check::{analyze, CheckError, CheckedModule, Type};
+pub use compilation_contract::{
+    JavaScriptAbiContract, JavaScriptCompilationContract, JavaScriptEffectPolicy,
+    JavaScriptExecution, JavaScriptUnsafeAssumptions, JavaScriptWorld,
+};
+pub use diagnostics::{
+    render_diagnostic, render_message_diagnostic, render_module_diagnostic, render_service_error,
+    SourceDiagnostic,
 };
 pub use interpreter::{
     interpret_program, interpret_program_with_limits, InterpretError, InterpreterLimits,
 };
+pub use js::manifest::{manifest_v3, ManifestFile, ManifestOutput};
 pub use lint::{
-    lint_path_with_providers, LintProviderDiagnostic, LintRuleContext, LintRuleProvider,
-    WebRuleProvider,
+    lint_checked, lint_checked_with_providers, lint_path_with_providers, LintProviderDiagnostic,
+    LintRuleContext, LintRuleProvider, WebRuleProvider,
 };
-pub use lower::{lower_to_control_flow, LowerError};
 pub use module::ModuleError;
 pub use parser::{parse_source, ParseError, Parser};
-pub use profile::{JavaScriptPerformanceMetrics, OptimizationProfile};
-pub use semantic::{analyze, SemanticError, SemanticModel, Type};
+
+pub(crate) mod source_maps;

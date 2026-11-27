@@ -32,5 +32,6 @@ alternative or interaction worth measuring.
 - No full Cartesian product, unbounded codec probing, or solver without a
   measured case that requires it.
 
-Details: [objectives](../compilation/objectives.md),
-[candidate search](../compilation/candidate-search.md).
+Details: [bounded search and compilation cost](../../migration/plan.md#6-bounded-search-and-compilation-cost).
+The deleted route's implementation: [objectives](../history/compilation/objectives.md),
+[candidate search](../history/compilation/candidate-search.md).

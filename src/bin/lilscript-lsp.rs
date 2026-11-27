@@ -1,19 +1,17 @@
 use std::collections::HashMap;
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bumpalo::Bump;
 use clap::Parser;
 use lilscript::ast::{ClassMember, ExternClassMember, Item, Stmt};
-use lilscript::config::load_project_config;
+use lilscript::check::analyze;
+use lilscript::config::{load_project_config, ProjectConfig};
 use lilscript::formatter::format_source;
-use lilscript::lexer::{lex, lex_lossless, SyntaxElement, TokenKind, TriviaKind};
-use lilscript::lint::{lint_path_with_source, DiagnosticSeverity};
-use lilscript::semantic::analyze;
+use lilscript::lexer::{lex_lossless, SyntaxElement, TokenKind, TriviaKind};
+use lilscript::lint::{lint_checked, DiagnosticSeverity, LintDiagnostic};
 use lilscript::span::Span;
-use lilscript::{
-    compile_path_with_source, compile_path_with_source_configured, compile_source, parse_source,
-};
+use lilscript::{check_source, parse_source, with_checked_program, ServiceError};
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use serde_json::{json, Value};
 
@@ -22,9 +20,13 @@ use serde_json::{json, Value};
 #[command(about = "Language Server Protocol implementation for LilScript.")]
 struct Args {}
 
+#[path = "../lsp_graph.rs"]
+mod graph;
+
 #[derive(Debug, Clone)]
 struct Document {
     text: String,
+    version: Option<i64>,
 }
 
 fn main() {
@@ -72,20 +74,24 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
     )?;
 
     let mut documents = HashMap::<String, Document>::new();
-    for message in &connection.receiver {
-        match message {
-            Message::Request(request) => {
-                if connection.handle_shutdown(&request)? {
-                    break;
+    'connection: loop {
+        let arena = Bump::new();
+        let mut graph = graph::GraphClient::new(&arena);
+        while let Ok(message) = connection.receiver.recv() {
+            match message {
+                Message::Request(request) => {
+                    if connection.handle_shutdown(&request)? { break 'connection; }
+                    let response = handle_request(request, &documents, &mut graph);
+                    connection.sender.send(Message::Response(response))?;
                 }
-                let response = handle_request(request, &documents);
-                connection.sender.send(Message::Response(response))?;
+                Message::Notification(notification) => {
+                    handle_notification(notification, &mut documents, &connection, &mut graph)?;
+                }
+                Message::Response(_) => {}
             }
-            Message::Notification(notification) => {
-                handle_notification(notification, &mut documents, &connection)?;
-            }
-            Message::Response(_) => {}
+            if graph.reset { continue 'connection; }
         }
+        break;
     }
 
     drop(connection);
@@ -97,6 +103,7 @@ fn handle_notification(
     notification: Notification,
     documents: &mut HashMap<String, Document>,
     connection: &Connection,
+    graph: &mut graph::GraphClient<'_>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     match notification.method.as_str() {
         "textDocument/didOpen" => {
@@ -111,9 +118,10 @@ fn handle_notification(
                 uri.to_string(),
                 Document {
                     text: text.to_string(),
+                    version,
                 },
             );
-            publish_diagnostics(connection, uri, text, version)?;
+            graph.publish(connection, documents, uri)?;
         }
         "textDocument/didChange" => {
             let Some(uri) = string_at(&notification.params, "/textDocument/uri") else {
@@ -134,15 +142,17 @@ fn handle_notification(
                 uri.to_string(),
                 Document {
                     text: text.to_string(),
+                    version,
                 },
             );
-            publish_diagnostics(connection, uri, text, version)?;
+            graph.publish(connection, documents, uri)?;
         }
         "textDocument/didClose" => {
             let Some(uri) = string_at(&notification.params, "/textDocument/uri") else {
                 return Ok(());
             };
             documents.remove(uri);
+            graph.publish(connection, documents, uri)?;
             send_notification(
                 connection,
                 "textDocument/publishDiagnostics",
@@ -154,20 +164,15 @@ fn handle_notification(
     Ok(())
 }
 
-fn handle_request(request: Request, documents: &HashMap<String, Document>) -> Response {
+fn handle_request(request: Request, documents: &HashMap<String, Document>, graph: &mut graph::GraphClient<'_>) -> Response {
     let result = match request.method.as_str() {
-        "textDocument/completion" => {
-            let source = request_uri(&request.params)
-                .and_then(|uri| documents.get(uri))
-                .map(|document| document.text.as_str());
-            Ok(completion_result(source))
-        }
-        "textDocument/hover" => Ok(hover_result(&request.params, documents)),
+        "textDocument/completion" => Ok(graph.completion(&request.params, documents)),
+        "textDocument/hover" => Ok(graph.hover(&request.params, documents)),
         "textDocument/documentSymbol" => Ok(document_symbol_result(&request.params, documents)),
         "textDocument/formatting" => Ok(formatting_result(&request.params, documents)),
         "textDocument/codeAction" => Ok(code_action_result(&request.params, documents)),
-        "textDocument/references" => Ok(references_result(&request.params, documents)),
-        "textDocument/rename" => rename_result(&request.params, documents),
+        "textDocument/references" => Ok(graph.references(&request.params, documents)),
+        "textDocument/rename" => graph.rename(&request.params, documents),
         "textDocument/semanticTokens/full" => {
             Ok(semantic_tokens_result(&request.params, documents))
         }
@@ -214,63 +219,73 @@ fn send_notification(
     Ok(())
 }
 
+/// The compiler's own diagnostics for the open document: one check of its
+/// module graph (or of the lone buffer), then the linter over the same graph.
 fn diagnostics(uri: Option<&str>, source: &str) -> Vec<Value> {
     if let Some(path) = uri.and_then(file_uri_path) {
         if path.is_file() {
-            let compilation = load_project_config(&path, None).map_or_else(
-                |_| compile_path_with_source(&path, source),
-                |loaded| compile_path_with_source_configured(&path, source, &loaded.config),
-            );
-            return match compilation {
-                Ok(_) => lint_diagnostics(&path, source),
-                Err(error) => {
-                    let current = path.canonicalize().ok();
-                    let is_current = current.as_ref().is_some_and(|path| *path == error.path);
-                    let span = if is_current {
-                        error.span
-                    } else {
-                        Span::empty(0)
-                    };
-                    let message = if is_current {
-                        error.message
-                    } else {
-                        format!("{}: {}", error.path.display(), error.message)
-                    };
-                    vec![json!({
-                        "range": span_range(source, span),
-                        "severity": 1,
-                        "source": "lilscript",
-                        "message": message
-                    })]
-                }
-            };
+            return file_diagnostics(&path, source);
         }
     }
-
-    match compile_source(source) {
-        Ok(_) => Vec::new(),
-        Err(error) => vec![json!({
-            "range": span_range(source, error.span()),
-            "severity": 1,
-            "source": "lilscript",
-            "message": error.to_string()
-        })],
+    match check_source(source, &ProjectConfig::default()) {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![compiler_diagnostic(None, source, &error)],
     }
 }
 
-fn lint_diagnostics(path: &std::path::Path, source: &str) -> Vec<Value> {
-    let Ok(loaded) = load_project_config(path, None) else {
-        return Vec::new();
+/// A saved file is checked with the buffer as its text, under its project's
+/// configuration, exactly as a build of that file would check it.
+fn file_diagnostics(path: &Path, source: &str) -> Vec<Value> {
+    let config = match load_project_config(path, None) {
+        Ok(loaded) => loaded.config,
+        Err(error) => return vec![error_diagnostic(source, Span::empty(0), error.to_string())],
     };
-    let Ok(diagnostics) = lint_path_with_source(path, source, &loaded.config) else {
-        return Vec::new();
+    match with_checked_program(path, Some(source), &config, |checked| {
+        lint_checked(checked, &config)
+    }) {
+        Err(error) => vec![compiler_diagnostic(Some(path), source, &error)],
+        Ok(Ok(findings)) => lint_diagnostics(path, source, findings),
+        Ok(Err(_)) => Vec::new(),
+    }
+}
+
+/// A refusal in this document keeps its span; one in another module is
+/// reported at the start of this document, naming that module.
+fn compiler_diagnostic(path: Option<&Path>, source: &str, error: &ServiceError) -> Value {
+    let Some(diagnostic) = &error.diagnostic else {
+        return error_diagnostic(source, Span::empty(0), error.to_string());
     };
-    diagnostics
+    let in_document = path.is_none_or(|path| {
+        path.canonicalize()
+            .is_ok_and(|current| current == diagnostic.path)
+    });
+    if in_document {
+        error_diagnostic(source, diagnostic.span, diagnostic.message.clone())
+    } else {
+        error_diagnostic(
+            source,
+            Span::empty(0),
+            format!("{}: {}", diagnostic.path.display(), diagnostic.message),
+        )
+    }
+}
+
+fn error_diagnostic(source: &str, span: Span, message: String) -> Value {
+    json!({
+        "range": span_range(source, span),
+        "severity": 1,
+        "source": "lilscript",
+        "message": message
+    })
+}
+
+fn lint_diagnostics(path: &Path, source: &str, findings: Vec<LintDiagnostic>) -> Vec<Value> {
+    let current = path.canonicalize().ok();
+    findings
         .into_iter()
         .filter(|diagnostic| {
             diagnostic.path == path
-                || diagnostic.path.canonicalize().ok().as_deref()
-                    == path.canonicalize().ok().as_deref()
+                || diagnostic.path.canonicalize().ok().as_deref() == current.as_deref()
         })
         .map(|diagnostic| {
             let severity = match diagnostic.severity {
@@ -463,23 +478,27 @@ fn semantic_identifier_spans(source: &str, offset: usize) -> Vec<Span> {
     let Ok(semantics) = analyze(&program) else {
         return Vec::new();
     };
-    let Some(selected_symbol) = semantics.identifier_symbol(selected_span) else {
+    // Every identifier with its symbol: the facts are keyed by identifier
+    // node, and each node carries its span.
+    let mut resolved = Vec::new();
+    lilscript::ast_walk::each_identifier(&program, &mut |ident| {
+        if let Some(symbol) = semantics.identifier_symbol(ident.id) {
+            resolved.push((ident.span, symbol));
+        }
+    });
+    let Some(&(_, selected_symbol)) = resolved.iter().find(|(span, _)| *span == selected_span)
+    else {
         return Vec::new();
     };
-    let Ok(tokens) = lex(source) else {
-        return Vec::new();
-    };
-    tokens
+    let mut spans: Vec<Span> = resolved
         .into_iter()
-        .filter_map(|token| match token.kind {
-            TokenKind::Ident(_)
-                if semantics.identifier_symbol(token.span) == Some(selected_symbol) =>
-            {
-                Some(token.span)
-            }
-            _ => None,
-        })
-        .collect()
+        .filter(|&(_, symbol)| symbol == selected_symbol)
+        .map(|(span, _)| span)
+        .collect();
+    // An export or import of a declaration's own name visits one node twice.
+    spans.sort_by_key(|span| (span.start, span.end));
+    spans.dedup();
+    spans
 }
 
 fn valid_identifier(name: &str) -> bool {
@@ -553,7 +572,7 @@ fn semantic_tokens_result(params: &Value, documents: &HashMap<String, Document>)
         return json!({ "data": [] });
     };
     let mut absolute = Vec::<(u32, u32, u32, u32)>::new();
-    for element in elements {
+    for element in &elements {
         match element {
             SyntaxElement::Token(token) => {
                 let Some(token_type) = semantic_token_type(&token.kind) else {
@@ -751,6 +770,7 @@ fn completion_result(source: Option<&str>) -> Value {
         keyword("import", "Import exported bindings from a LilScript module"),
         keyword("export", "Expose a module binding to importers"),
         keyword("pure", "Require a function to be side-effect free"),
+        keyword("debug", "Mark a void function or extern as strippable logging"),
         snippet("import", "import { ${1:name} } from \"${2:./module}\";", "Named module import"),
         snippet("export function", "export ${1:int} ${2:name}(${3:int} ${4:value}) {\n  return ${4:value};\n}", "Exported typed function"),
         snippet("pure function", "pure ${1:int} ${2:name}(${3:int} ${4:value}) {\n  return ${4:value};\n}", "Checked side-effect-free function"),
@@ -857,11 +877,7 @@ fn append_document_completions(source: &str, items: &mut Vec<Value>) {
                 json!({
                     "label": decl.name.name,
                     "kind": 7,
-                    "detail": if decl.object {
-                        "LilScript object"
-                    } else {
-                        "LilScript class"
-                    }
+                    "detail": "LilScript class"
                 })
             }
             Item::ExternClass(decl) => {
@@ -876,7 +892,7 @@ fn append_document_completions(source: &str, items: &mut Vec<Value>) {
             Item::ExternGlobal(decl) => {
                 json!({ "label": decl.name.name, "kind": 6, "detail": "LilScript host global" })
             }
-            Item::Stmt(Stmt::VarDecl(decl)) => {
+            Item::Stmt(Stmt::VarDecl(decl, ..)) => {
                 json!({ "label": decl.name.name, "kind": 6, "detail": "LilScript binding" })
             }
             Item::Stmt(_) => continue,
@@ -963,6 +979,7 @@ fn language_help(word: &str) -> Option<&'static str> {
         "import" => "Adds a relative `.lil` module to the closed-world compilation graph and binds selected exports.",
         "export" => "Makes a top-level module binding available to named imports without forcing it to remain in the final bundle.",
         "pure" => "Asserts that a function has no observable side effects; the compiler rejects a violated contract and infers purity without it.",
+        "debug" => "Before `void` or `extern void`: the function's calls are strippable logging or assertions, dropped under `javascript.strip_debug` (their arguments are still evaluated), never because they are pure.",
         "map" => "Transforms every array element with a statically typed callback.",
         "filter" => "Returns elements for which a typed callback returns `true`.",
         "reduce" => "Combines array elements into one typed accumulator value.",
@@ -1010,10 +1027,10 @@ fn document_symbol_result(params: &Value, documents: &HashMap<String, Document>)
                     .map(|variant| {
                         document_symbol(
                             &document.text,
-                            variant.name,
+                            variant.name.name,
                             22,
-                            variant.span,
-                            variant.span,
+                            variant.name.span,
+                            variant.name.span,
                             Vec::new(),
                         )
                     })
@@ -1100,6 +1117,14 @@ fn document_symbol_result(params: &Value, documents: &HashMap<String, Document>)
                             method.name.span,
                             Vec::new(),
                         ),
+                        ExternClassMember::Constructor(constructor) => document_symbol(
+                            &document.text,
+                            "init",
+                            9,
+                            constructor.span,
+                            constructor.span,
+                            Vec::new(),
+                        ),
                     })
                     .collect();
                 symbols.push(document_symbol(
@@ -1135,7 +1160,7 @@ fn document_symbol_result(params: &Value, documents: &HashMap<String, Document>)
                 decl.name.span,
                 Vec::new(),
             )),
-            Item::Stmt(Stmt::VarDecl(decl)) => symbols.push(document_symbol(
+            Item::Stmt(Stmt::VarDecl(decl, ..)) => symbols.push(document_symbol(
                 &document.text,
                 decl.name.name,
                 13,
@@ -1313,6 +1338,7 @@ mod tests {
             uri.to_string(),
             Document {
                 text: "// note\nint value=1;".to_string(),
+                version: None,
             },
         );
         let tokens = semantic_tokens_result(&json!({ "textDocument": { "uri": uri } }), &documents);
@@ -1362,5 +1388,111 @@ mod tests {
             .iter()
             .any(|item| item["label"] == "sq"));
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// A saved file in its own directory, removed when the test ends.
+    struct SavedFile {
+        directory: PathBuf,
+        uri: String,
+    }
+
+    impl SavedFile {
+        fn new(name: &str, source: &str) -> Self {
+            let directory =
+                std::env::temp_dir().join(format!("lilscript-lsp-{name}-{}", std::process::id()));
+            std::fs::create_dir_all(&directory).unwrap();
+            let path = directory.join("main.lil");
+            std::fs::write(&path, source).unwrap();
+            let uri = format!("file://{}", path.display());
+            Self { directory, uri }
+        }
+    }
+
+    impl Drop for SavedFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    fn range_text<'a>(source: &'a str, diagnostic: &Value) -> &'a str {
+        let offset = |position: &Value| {
+            byte_offset(
+                source,
+                position["line"].as_u64().unwrap() as u32,
+                position["character"].as_u64().unwrap() as u32,
+            )
+            .unwrap()
+        };
+        &source[offset(&diagnostic["range"]["start"])..offset(&diagnostic["range"]["end"])]
+    }
+
+    #[test]
+    fn reports_the_compilers_unsupported_refusals_with_spans() {
+        let source = "class Loader{async int load(){return 1;}}print(1);";
+        let saved = SavedFile::new("unsupported", source);
+        for result in [
+            diagnostics(Some(&saved.uri), source),
+            diagnostics(None, source),
+        ] {
+            assert_eq!(result.len(), 1, "{result:?}");
+            assert_eq!(result[0]["source"], "lilscript");
+            assert_eq!(
+                result[0]["message"],
+                "unsupported source: suspending method conversion"
+            );
+            assert_eq!(range_text(source, &result[0]), "int load(){return 1;}");
+        }
+    }
+
+    #[test]
+    fn checks_the_open_buffer_rather_than_the_saved_file() {
+        let saved = SavedFile::new("buffer", "int broken=\"wrong\";");
+        assert!(diagnostics(Some(&saved.uri), "int fixed=1;print(fixed);").is_empty());
+
+        let source = "print(1);int broken=\"wrong\";";
+        let result = diagnostics(Some(&saved.uri), source);
+        assert_eq!(result.len(), 1, "{result:?}");
+        assert!(result[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expected `int`"));
+        assert_eq!(range_text(source, &result[0]), "\"wrong\"");
+    }
+
+    #[test]
+    fn a_refusal_in_an_imported_module_names_that_module() {
+        let saved = SavedFile::new("imported", "");
+        std::fs::write(
+            saved.directory.join("math.lil"),
+            "export int half=\"wrong\";",
+        )
+        .unwrap();
+        let source = "import {half} from \"./math\";print(half);";
+        let result = diagnostics(Some(&saved.uri), source);
+        assert_eq!(result.len(), 1, "{result:?}");
+        let message = result[0]["message"].as_str().unwrap();
+        assert!(message.contains("math.lil: "), "{message}");
+        assert!(message.contains("expected `int`"), "{message}");
+        assert_eq!(
+            result[0]["range"]["start"],
+            json!({ "line": 0, "character": 0 })
+        );
+    }
+
+    #[test]
+    fn publishes_lint_findings_from_the_same_check() {
+        let source = "int example(){return 1;print(2);}print(example());";
+        let saved = SavedFile::new("lint", source);
+        let result = diagnostics(Some(&saved.uri), source);
+        let unreachable = result
+            .iter()
+            .find(|diagnostic| diagnostic["code"] == "correctness/unreachable-code")
+            .unwrap();
+        assert_eq!(unreachable["source"], "lilscript-lint");
+        assert_eq!(range_text(source, unreachable), "print(2)");
+        assert_eq!(
+            unreachable["data"]["fix"]["applicability"],
+            "machine-applicable"
+        );
     }
 }

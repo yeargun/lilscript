@@ -1,5 +1,7 @@
 # LilScript
 
+**One compiler.** The [migration plan](docs/migration/plan.md) owns the architecture and work order, the [checklist](docs/migration/index.md) owns progress, and [current status](docs/current-status.md) reports verified evidence. Previous designs and batch records are in [old-history](docs/old-history/README.md).
+
 **LilScript is built to make correct web programs smaller than equivalent JavaScript.**
 
 Site: [lilscript.eddocu.com](https://lilscript.eddocu.com/)
@@ -19,15 +21,18 @@ port already wins.
 
 ## Evidence Status
 
-The canonical paired corpus is green, while current real-library measurements are
-mixed: some artifacts improve, some are unchanged, and some regress. Read
+Mixed, and stated per boundary and objective. The accepted Y5 ratchet wins
+against Closure ADVANCED on application totals under raw, gzip and Brotli,
+while algorithm totals and some individual applications still lose. Full
+compiler-written delivery and runtime qualification remain open. Read
 [current status](docs/current-status.md) before quoting a result. Measurement
 meaning and eligible comparisons are defined by the
 [verification contract](docs/knowledge/verification/README.md); tracked reports
 and scoped interpretations are indexed under
 [evidence](docs/knowledge/evidence/README.md).
-The standing optimization loop — the contract handed to every agent, the fleet standings,
-and the hypothesis log — lives in [finer/](finer/README.md).
+The compiler follows the [active design and plan](docs/migration/plan.md)
+([progress](docs/migration/index.md)). Open language decisions remain explicit. Former migration plans are retired;
+[finer/](finer/README.md) retains measurement tools and historical experiments.
 
 ## How it compresses JS finer than Vite / Oxc / Terser / esbuild
 
@@ -60,23 +65,25 @@ if (vector.lengthSquared() == 25.0) {
 }
 ```
 
-That compiles to:
+Keeping `print` (the repository's `lilscript.toml` then set `strip_console = false`; `print` is now a program effect that is never stripped), the compiler route deleted on 2026-09-23 compiled it to:
 
 ```js
-var b=[1,2,3,4].map(a=>a*2|0);
-var a=0,c=0;
-while(a<b.length){
-  c=c+b[a]|0;
-  a=a+1|0;
-}
-console.log(`sum=${c}`)
+for(var a=[1,2,3,4].map(n=>n*2|0),r=0,o=0;r<4;r++)o=o+(a[r]|0)|0;console.log(`sum=${o}`)
 ```
 
-This is not minification of the same program. The compiler **changed the app**. The class is gone. The method is gone. The vector never escaped, so it scalar-replaced into nothing.
+This is not minification of the same program. That compiler **changed the app**. The class is gone. The method is gone. The vector never escaped, so it scalar-replaced into nothing, and the known length folded into the loop.
+
+The one compiler does part of this today: the class and its method dissolve into a plain object and two free functions, but the vector is not yet scalar-replaced and the length is not folded:
+
+```js
+let e=(a,b,c)=>{a.x=b;a.y=c},f=a=>a.x*a.x+a.y*a.y,d=[1,2,3,4].map(a=>a*2|0),b=0;for(let a=0;a<(d.length|0);a=a+1|0)b=b+(d[a]|0)|0;let g={x:0,y:0};e(g,3,4);if(f(g)==25)console.log(`sum=${b}`);
+```
+
+The typed interprocedural rules that closed that gap on the old route (inlining, scalar replacement, constant folding) are being rebuilt as facts and rules on the one compiler's program model, for JavaScript and C alike: plan phases M6 and M7.
 
 Oxc / esbuild / Terser start from JavaScript and mostly keep the shape of the app. LilScript is designed so the compiler has extra knowledge before JS is spelled — the same idea as Google Closure Compiler Advanced mode, and beyond.
 
-### 2. Tryhard property mangling
+### 2. Tryhard property renaming
 
 Open a large web app (ChatGPT is a good example) and read the shipped JS. You will see a lot of framework properties that never got minified. They stay human-readable.
 
@@ -84,8 +91,8 @@ Those names stay because the toolchain cannot prove they are local. A property m
 
 LilScript does two things:
 
-- **(a) Eliminate the objects.** Convenience classes and bags become scalars, arrays, and tight loops — the `Vector` example, at library scale.
-- **(b) Rename for the codec.** Names are not just “make everything one letter.” gzip and Brotli win when the same short tokens repeat. The compiler picks high-frequency short names and **scores the finished file** against the compression algorithm you asked for (`raw`, `gzip`, or `brotli`). Different `cost_model` → different names → a different file that is smaller after *that* codec.
+- **(a) Eliminate the objects.** Convenience classes and bags become scalars, arrays, and tight loops — the `Vector` example, at library scale. The one compiler dissolves classes today; scalar replacement on an escape fact is plan M6.6 and M7.9.
+- **(b) Rename for the codec.** Private properties are renamed only where the checker proves who owns them; that typed property renaming is plan M9.6, and today every property keeps its name. Local names are chosen per artifact. Names are not just “make everything one letter.” gzip and Brotli win when the same short tokens repeat. The compiler picks high-frequency short names and **scores the finished file** against the compression algorithm you asked for (`raw`, `gzip`, or `brotli`). Different `cost_model` → different names → a different file that is smaller after *that* codec.
 
 That is how the same source can select different raw, gzip, and Brotli artifacts:
 the JavaScript is shaped and named for the configured objective, not for a local
@@ -93,15 +100,35 @@ character-count heuristic. Whether it wins is measured, never assumed.
 
 ## Try it
 
-Rust 1.85+ recommended. Native output needs a C11 compiler.
+Rust 1.85+ recommended. Native output needs a C11 compiler (`CC`, default `cc`).
 
 ```sh
 cargo build --release --bins
-target/release/lilscript examples/v01.lil
-target/release/lilscript examples/v01.lil --target all -o build/v01
+target/release/lilscript examples/v01.lil                      # JavaScript to stdout
+target/release/lilscript examples/v01.lil -o build/v01.js
+target/release/lilscript src/lib.lil --target js-module -o dist/lib.js
+target/release/lilscript --entry index=src/index.lil --entry extra=src/extra.lil \
+  --target js-module --delivery split --out-dir dist      # several entries, shared files, lilscript.manifest.json
+target/release/lilscript examples/v01.lil --target all -o build/v01   # .js, .c and a native executable
+target/release/lilscript examples/v01.lil --print-policy       # the resolved policy, then exit
 ```
 
-You pick the objective codec in `lilscript.toml` (`javascript.cost_model`: `raw`, `gzip`, or `brotli`), plus the usual size / performance / compile-time tradeoffs. Full schema: [docs/configuration.md](docs/configuration.md). Language contract: [docs/language-v0.1.md](docs/language-v0.1.md). Why the knobs exist: [docs/knowledge/README.md](docs/knowledge/README.md).
+| Flag | Meaning |
+|---|---|
+| `--target js \| js-module \| c \| native \| all` | A closed script, a library whose exports are the API, C11, a native executable, or all of them |
+| `-o, --output` | Output file (for a delivery of several files: the one entry's file, the others beside it), or the base path for `--target all` |
+| `--out-dir` | The directory a delivery's files and `lilscript.manifest.json` go to |
+| `--entry NAME=PATH` | An entry of the program (repeatable), besides `INPUT` and `[delivery.entries]` |
+| `--delivery single \| split \| preserve-modules` | How the program is placed in files; overrides `[delivery] mode` ([modules-and-delivery](docs/modules-and-delivery.md#delivery)) |
+| `--format esm` | The container of delivered files; overrides `[target.javascript] format` (`cjs` and the others arrive with plan M3.3b) |
+| `-j N` | Compiler threads, the one parallelism flag; no effect yet, and never on the output (`--codec-jobs` warns and has no effect) |
+| `--config` | An explicit `lilscript.toml`; otherwise it is discovered from the input's directory upward |
+| `--mode development` | Skip the candidate search (Lilpack's dev server uses it) |
+| `--explain human \| json` | The compiler's report on stderr |
+| `--print-policy` | The resolved policy (contract, objective, effort, tactic permissions, retired-key warnings) with its fingerprint |
+| `--write-lock` | Rewrite `lilscript.lock` from the declared dependency graph |
+
+There is one compiler: `--backend` is refused. In `lilscript.toml` you pick the objective codec (`javascript.cost_model`: `raw`, `gzip` or `brotli`) and the effort (`optimization_level`, 0–16, default 13); a key the old route read warns that it has no effect, or is refused. Full schema: [docs/configuration.md](docs/configuration.md). Language contract: [docs/language-v0.1.md](docs/language-v0.1.md). Checking a compiler binary: [docs/testing.md](docs/testing.md). Why the knobs exist: [docs/knowledge/README.md](docs/knowledge/README.md).
 
 Lilpack is the Vite-based delivery path (`lilpack dev` / `lilpack build`). VS Code + `lilscript-lsp` live in this repo.
 

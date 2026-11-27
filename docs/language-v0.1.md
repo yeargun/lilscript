@@ -2,11 +2,16 @@
 
 Reasoning (types vs glue, closed world, escape, delivery): [knowledge/language](knowledge/language/README.md). This page is the syntax/semantics contract.
 
+This page is what the compiler accepts today. The target contract is
+[language.md](language.md) (version 1, rules R1–R18): each of its clauses names
+the v0.1 text it replaces and the task that implements it. When that task lands,
+the clause here is deleted; when none is left, this page is retired.
+
 ## Identity and compilation model
 
 LilScript is an independent statically typed language. LilScript source is never
 parsed as JavaScript or TypeScript, and neither language defines LilScript
-semantics. JavaScript and native object code are backend targets of the same
+semantics. JavaScript and native object code are targets of the same checked,
 typed whole-program IR.
 
 Every executable program is analyzed as a closed world. An explicit `extern`
@@ -17,8 +22,16 @@ Values that reach either boundary are considered escaping and must use the
 boundary ABI representation.
 
 The entry `.lil` file and every transitive static import form one compilation
-unit. Module boundaries are resolved before semantic analysis and erased before
-SSA optimization; they are not JavaScript wrappers in the generated bundle.
+unit. One module-graph checker resolves every module boundary, and the unit is
+compiled as one program; a source module is not a JavaScript wrapper in the
+generated bundle.
+
+### Status markers
+
+This page is the language contract. Where the compiler does not yet implement a
+clause, the clause says **Until M…**, naming the task in the
+[migration plan](migration/index.md) that implements it, and states what the
+compiler does meanwhile.
 
 ## Lexical grammar
 
@@ -31,17 +44,40 @@ SSA optimization; they are not JavaScript wrappers in the generated bundle.
   as `async`, `generator`, or `catch` without aliases.
 - `//` line comments and `/* ... */` block comments are ignored.
 - Statements end with `;`, except blocks and declarations ending in `}`.
-- Decimal integer and IEEE-754 decimal float literals are supported.
+- Decimal and hexadecimal (`0x1F`) integer literals and IEEE-754 decimal
+  float literals are supported. A float literal has a decimal point or an
+  exponent and may start with its point: `1.5`, `.5`, `1e3`, `.25e-2`, `15e-5`,
+  each read as JavaScript reads it (the nearest double). An integer literal,
+  decimal or hexadecimal, must fit the signed 32-bit range.
 - Strings use double quotes. Template strings use backticks and `${expr}`.
 
+### Explicit field-initialization contract
+
+`[language] field_initialization = "explicit"` enables the checked R3 contract:
+class fields have declared initializers or are assigned on every normal
+constructor path before `this` is read or captured. The default `"legacy"` keeps
+implicit field defaults during migration. The migration lint and strict mode
+share one checker fact, including branches, early returns and `finally`.
+Exception and loop proofs are conservative. This setting applies equally to
+JavaScript and native and is independent of effort.
+
 ## Types
+
+The migration contract `[language] absence = "unified"` selects R2's single
+internal absent value. `T | null` and `T | undefined` retain explicit boundary
+pins, and `T??` collapses to `T?`. Optional values must be narrowed before
+operations that distinguish absent spellings. Defaults apply to either absent
+spelling internally; public defaults retain JavaScript's undefined/omission
+contract. See [R2](language.md#4-absence-r2) and the
+[configuration tradeoffs](configuration.md#absence-during-migration). The
+compatibility default remains `legacy` during port migration.
 
 | LilScript type      | Meaning                                                       | JavaScript representation                         | Native representation                       |
 | ------------------- | ------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------- |
 | `int`               | signed 32-bit integer with operator-defined overflow behavior | number with i32 normalization                     | `i32`                                       |
 | `number` / `float`  | IEEE-754 binary64 web number                                  | number                                            | `f64`                                       |
 | `bool`              | `true` or `false`                                             | boolean                                           | C11 `bool`                                  |
-| `string`            | immutable UTF-8 text                                          | string                                            | runtime string handle                       |
+| `string`            | immutable sequence of UTF-16 code units                       | string                                            | length plus UTF-16 code units (`ls_string`) |
 | `T[]`               | mutable homogeneous array                                     | optimized array representation                    | runtime array handle                        |
 | `Record<T>`         | mutable open string-keyed homogeneous record                  | null-prototype object                             | tagged-value string map handle              |
 | `Map<K, V>`         | mutable insertion-ordered key/value collection                | native `Map`                                      | tagged-value map handle                     |
@@ -59,15 +95,14 @@ SSA optimization; they are not JavaScript wrappers in the generated bundle.
 | `Float64Array`      | IEEE-754 double-precision view                                | native `Float64Array`                             | typed-array view handle                     |
 | `Symbol`            | unique opaque identity value                                  | native `Symbol`                                   | unique symbol handle                        |
 | `Regex`             | exact ECMAScript regular expression                           | native `RegExp`                                   | unsupported                                 |
-| `Task<T>`           | typed asynchronous result                                     | native `Promise`                                  | unsupported                                 |
-| `Generator<T>`      | typed synchronous iterable yielding `T`                       | native generator object                           | unsupported                                 |
+| `Task<T>`           | typed asynchronous result                                     | native `Promise`                                  | owned task and FIFO microtask queue          |
+| `Generator<T>`      | typed synchronous iterable yielding `T`                       | native generator object                           | owned typed region frame                    |
 | `JsValue`           | raw dynamically typed JavaScript boundary value               | unchanged host value                              | unsupported                                 |
 | `T?`                | either a `T` value or `null`                                  | `T` or raw `null`                                 | tagged `LilScriptOptional`                  |
 | `A \| B`            | value belonging to either member type                         | raw member value                                  | tagged `LilScriptValue` at union boundaries |
 | `enum E`            | one value from a closed named variant set                     | zero-based integer discriminant                   | `int32_t` discriminant                      |
 | `struct S`          | positional value aggregate                                    | scalars, tuple, or boundary object                | positional C value record                   |
 | `class C`           | nominal reference value with methods                          | dissolved record or class at an escaping boundary | pointer to a C record                       |
-| `object O`          | closed public object; ABI keys, private method bodies         | named object literal or clustered assigns         | unsupported                                 |
 | `extern class C`    | typed JavaScript host object interface                        | existing host object with exact member names      | unsupported without an explicit user ABI    |
 | `func(T...)->R`     | callable value                                                | function/closure                                  | function plus environment                   |
 | `C<T...>`           | applied generic class                                         | same nominal class layout                         | pointer with boxed polymorphic fields       |
@@ -86,8 +121,8 @@ itself applies i32 coercion to those operations. Other conversions require an
 explicit standard conversion function. Arrays and nominal types do not
 implicitly coerce.
 
-Closed enums use declaration-order discriminants and do not emit a JavaScript
-metadata object:
+Plain closed enums use declaration-order discriminants and do not emit a
+JavaScript metadata object:
 
 ```lilscript
 enum Status { Draft, Active, Sold }
@@ -106,15 +141,40 @@ Duplicate variants, unknown variants, and arms after `_` are rejected. Without
 `_`, all declared variants must be covered; `_` may occur only once and last.
 The scrutinee is evaluated exactly once and only the selected arm is evaluated.
 All arms must have a common assignable result type. Enum values are nominal:
-they do not implicitly convert to `int` or to another enum. The numeric ABI is
-intended for closed LilScript code; string-valued external protocols require an
-explicit conversion such as the exhaustive `match` above.
+they do not implicitly convert to `int` or to another enum. Declare an external
+ABI with `enum Kind: string { Text = "text" }` or `enum Code: int { A = 65 }`.
+ABI values are unique; integer values fit int32 and omitted values increment the
+previous value. Every string variant declares a string literal. `Kind.from(s)`
+returns the matching `Kind?`, `kind.abi` its ABI value, and `kind.ordinal` its
+zero-based declaration index. Fields, collections and both targets retain the
+ABI value as canonical storage.
+
+`flags enum Access: int { Read = 1, Write = 4 }` declares independent bits.
+`|`, `&` and `^` combine the same flag type; `value.has(bits)` tests containment.
+Zero is valid, `.from` rejects undeclared bits, and a flag match needs a final
+`_` to cover combinations. Implicit bits use declaration order; explicit bits
+must remain distinct. There is no flag ordinal. Development crossings check
+enum/flag domains without invoking host coercion hooks.
+
+The migration setting `[language] enum_abi = "explicit"` refuses observation of
+a plain enum through host, printing, JSON or conversion operations; use a
+declared ABI or `.ordinal`. The default `legacy` preserves the old ordinal
+observations until qualified port migration. The setting is independent of
+target, effort and optimization permissions.
 
 `match` also accepts `int`, `string`, and `bool` literal patterns. Integer and
 string matches require a final `_` arm; booleans are exhaustive when both
 `true` and `false` are present. Duplicate or mixed-type patterns are rejected.
 Negative integer patterns are written directly (`-1 => value`). Scrutinee and
 arm evaluation retain the same exact-once and lazy semantics as enum matches.
+
+Payload patterns name a member of a closed nominal union and bind that value:
+`match(value) { Text(item) => item.text.length, Count(item) => item.count }`.
+Each arm has its own binding, including when a returned closure captures it.
+Class identities must be disjoint; tagged shapes must use distinct values of
+the same tag field. Cover every member or use a final `_` arm. Generic runtime
+distinctions and direct `await` inside payload arms currently receive source
+diagnostics; an arm may return an async function's task.
 
 `Record<T>` is an open structural record whose values all have the same static
 type. A record literal uses `record { key: value, "quoted-key": value }` and
@@ -149,15 +209,20 @@ The portable static record operations are:
 - `Object.assign(target, source)` mutates and returns `target`; both records
   must have the exact same invariant `Record<T>` type.
 
-`JSON.stringify(value)` returns `string` for `int`, enum, `string`, `bool`,
+`JSON.stringify(value)` returns `string` for `int`, `float`, enum, `string`, `bool`,
 `null`, nullable forms of those scalars, and homogeneous arrays or records of
-those scalars. Floats are currently rejected: the native runtime does not yet
-implement ECMAScript's shortest binary64-to-decimal algorithm, so accepting
-them would make output target-dependent. `JSON.parse(string)` returns
-`JsValue` and is therefore JavaScript-only; native compilation rejects it
-instead of substituting a different dynamic representation.
+those scalars. Native uses ECMAScript shortest binary64 decimal spelling;
+nonfinite numbers stringify as `null`, and negative zero as `0`.
+`JSON.parse(string)` returns `JsValue` on either target. Native stores parsed
+arrays, ordered records and scalars in its owned tagged representation and
+throws a catchable syntax error for invalid JSON. Nested parsing uses an
+explicit heap stack. Escapes preserve UTF-16 units, duplicate object keys
+replace the prior value, and decimal rounding does not depend on locale.
+`JS.assume` can expose a known typed representation with its existing source
+precondition; it does not validate an arbitrary schema. This portable transport
+does not implement the JavaScript host's object/prototype APIs.
 
-`Regex` is the exact JavaScript-target ECMAScript regular-expression type:
+`Regex` uses ECMAScript regular-expression semantics:
 
 ```lilscript
 Regex sale = new Regex("sale", "gi");
@@ -172,8 +237,12 @@ preserves JavaScript's stateful `global` and `sticky` behavior. The typed
 metadata surface is `source`, `flags`, `global`, `ignoreCase`, `multiline`,
 `dotAll`, `sticky`, and `unicode`. Construction and testing remain effectful in
 the optimizer because invalid patterns can throw and stateful tests update the
-regular expression. Native compilation rejects `Regex` rather than
-approximating ECMAScript syntax or Unicode behavior.
+regular expression. Native uses pinned QuickJS libregexp and Unicode 17 for
+these typed operations, string search/replacement and mutable `lastIndex`.
+Native case conversion uses the same Unicode version. Older JavaScript runtimes
+may have older Unicode data. Regex `exec` results and JS callback replacements
+remain JavaScript host facilities. Native stack/work resource limits are documented
+under `target.native`; exhaustion throws rather than reporting no match.
 
 With the `regex-literals` compression decision enabled **and**
 `javascript.assume_pristine_builtins = true`, the JavaScript emitter may
@@ -192,7 +261,7 @@ diagnostics and may regress.
 
 ## Async tasks and exceptions
 
-JavaScript-target functions and methods may be declared `async`; their body
+Functions and methods may be declared `async`; their body
 retains the declared inner return type while calls have type `Task<T>`:
 
 ```lilscript
@@ -211,10 +280,22 @@ async int loadCount() {
 `await` is legal only inside an async body and accepts only `Task<T>`.
 `Task.resolve(value)` returns `Task<T>`, `Task.reject(reason)` obtains `T` from
 its expected task context, and `Task.all(Task<T>[])` returns `Task<T[]>`.
-Tasks expose typed `then`, `catch`, and `finally` chains and lower directly to
-native promises without a Lilscript scheduler or wrapper. General rejection
+Tasks expose typed `then`, `catch`, and `finally` chains. JavaScript uses native
+promises; native C uses owned region frames and a FIFO microtask queue. The async
+body runs immediately until its first await. Every await continuation is queued,
+even for an already fulfilled task. Native applications drain the queue after
+module initialization and before releasing globals. Unhandled rejections fail
+that checkpoint and give the application a nonzero exit status. General rejection
 reasons are `JsValue`, not assumed error records; their `message` and
 `specifier` reads are nullable and use null-safe JavaScript access.
+
+Task resolution adopts another task. `Task.resolve(task)` preserves its identity;
+`Task<Task<T>>` denotes the same settled task type as `Task<T>`, including after
+generic substitution. Adoption also applies to task-valued union/optional members.
+An async declaration still checks body returns against its declared inner type;
+its callable result reflects the settled type. A `Task<void>.then` continuation
+has no parameter. Finally waits for its callback's returned task, then preserves
+the original completion unless the callback throws or rejects.
 
 `throw` accepts any non-`void` value. A try statement requires `catch`,
 `finally`, or both. Catch may use `catch (auto error)`,
@@ -223,16 +304,17 @@ lexically scoped. JavaScript's native completion rules are preserved: finally
 runs on normal completion, throw, return, break, and continue, and a completion
 from finally overrides the earlier one.
 
-Exception regions are emitted as native structured JavaScript. Their mutable
-locals deliberately remain native mutable bindings instead of being promoted
-to exception-insensitive SSA, so a catch observes every assignment completed
-before the exact operation that threw. Exception-bearing functions are also
-excluded from CFG rewrites that cannot preserve structured regions. The
-`unused-catch-binding-elision` compression decision removes `(error)` only when
-the checked binding has zero uses; codec-specific release fixtures require a
-strict gzip/Brotli win and guard output, runtime, and retained heap. Async,
-tasks, and exceptions are rejected by the native backend rather than
-approximated.
+Exception regions are emitted as structured JavaScript `try` statements. Locals
+assigned inside them stay mutable bindings, so a catch observes every
+assignment completed before the exact operation that threw. A catch binding
+with no use is omitted (`catch{…}`) when the syntax floor is ES2019 or later.
+Native preserves these completions using owned status propagation and lexical
+cleanup. Catch values carry portable tagged payloads; JavaScript host operations
+on them still require JavaScript. C providers use the documented
+[pending/take/raise protocol](native-support.md).
+
+Async and tasks are rejected by the native target rather than
+approximated (**until M11.6**).
 
 ## Generators
 
@@ -258,9 +340,13 @@ for (int value of values()) {
 }
 ```
 
-Generator methods use the same modifier. JavaScript emission is direct
-`function*`, `yield`, `yield*`, and `for...of`; there is no iterator helper or
-state-machine runtime. Native compilation rejects generator functions. A
+Generator methods use the same modifier. Defaults run when the generator is
+called, after supplied arguments, even if the iterator is never advanced. A
+throwing default throws from that call. The body starts at the first iteration.
+JavaScript uses `function*`, `yield`, `yield*`, and `for...of`. A generator with
+defaults has an eager call frame around its suspended iterator body; captured
+parameters, `this`, `arguments` and reflected arity retain their call semantics.
+There is no iterator helper or state-machine runtime. Native compilation uses owned typed region frames. A
 regular or arrow-function boundary blocks `yield`, so a nested callback cannot
 accidentally suspend its containing generator. Async generators are not yet in
 the portable core.
@@ -310,12 +396,19 @@ because JavaScript string iteration uses Unicode code points while the native
 string indexing contract is UTF-16-oriented, and silently combining those
 semantics would be target-dependent.
 
-`inline for (T value of [/* const list */])` unrolls at compile time. The
-iterable must be an array literal of `int`, `float`, `string`, or `bool`
-values. `break` and `continue` are rejected because there is no runtime loop.
-A closed program uses this when the table is in the compilation unit. When
-`optimization.for_of_specialize_family` is set, a residual `for` over a
-function's first array parameter also gets unrolled clones plus a picker.
+`inline for (T value of [/* const list */])` asks for the loop to be unrolled
+at compile time. The iterable must be an array literal of `int`, `float`,
+`string`, `bool`, or `null` values. A `break` or `continue` targeting this loop
+is rejected; nested ordinary loops retain their own control flow. Shared source
+conversion expands the list in order for both targets, with fresh mutable cells
+for the element and body declarations in each iteration. Closures retain that
+iteration's cells; `return`, exceptions and outer captures keep their meaning.
+`policy.tactics.loop-unrolling = "auto"` (the default) and `"on"` honor this pin
+at every effort level. `"off"` diagnoses a conflicting pin. Ordinary loops are
+unchanged and function inlining is independent. Expansion consumes work and
+memory proportional to the expanded body and can increase raw or compressed
+size. The old `optimization.for_of_specialize_family` key is refused unless
+it is `0`.
 
 `Map<K, V>` and `Set<T>` are mutable and invariant. `Map.get(key)` returns
 `V?`; missing keys and stored `null` values therefore have the same result, as
@@ -366,9 +459,8 @@ extern Document document;
 
 External globals are read-only bindings, external classes cannot be constructed,
 and declared member accesses emit direct JavaScript property operations. Their
-global and member names are exact by default. The current explicitly configured
-closed-key mode assumes every producer and consumer shares the renamed ABI; it
-must not be used for ordinary browser/host objects. Host property reads and methods are
+global and member names are exact; no configuration renames them (the old
+`mangle.extern_fields` switch is retired). Host property reads and methods are
 effectful unless a method has a trusted `pure` contract. The C and native targets
 reject host-object access because the Web platform has no portable C ABI. See
 [web-platform.md](web-platform.md) for the complete implemented boundary and
@@ -399,24 +491,42 @@ functions without weakening the callback's static signature:
 - `JS.staticRest(func(JsValue) -> JsValue)` passes only that `arguments`
   object.
 
-Each evaluation returns a fresh anonymous, constructible ordinary function.
-Each `methodN` wrapper has JavaScript `length == N`; both rest wrappers have
-`length == 0`, and every callback is invoked as a plain function. Semantic analysis
-resolves these operations by builtin identity and checks the exact callback
-arity and types; an unrelated extern with the same spelling has no special
-behavior. The JavaScript backend may fuse a private callback with its wrapper
-only after proving its identity and lexical bindings do not escape; where
-JavaScript would infer a function name, the fused spelling explicitly
-preserves the wrapper's anonymous reflection. Otherwise it emits a
-compiler-private shared factory. C/native targets reject all thirteen adapters.
+Each evaluation returns a fresh constructible ordinary function. Each
+`methodN` wrapper has JavaScript `length == N`; both rest wrappers have
+`length == 0`. The checker resolves these operations by builtin identity and
+checks the exact callback arity and types; an unrelated extern with the same
+spelling has no special behavior. C/native targets reject all thirteen
+adapters.
+
+A callback private to its adapter (a lambda whose one use is the adapter's
+argument, or a lambda or function in a cell whose one read is, in the same
+region) is the wrapper itself: one ordinary function per callback, never a
+body shared by several (plan M8.2 A1, law P1). Its receiver parameter reads
+`this`, or an alias of it where a nested function with its own `this` reads
+it or the program assigns it; a rest list read only as `list[k]` for constant
+`k` is named parameters whose declared `length` stays 0 (`p=void 0`), and any
+other rest list reads `arguments`. It is anonymous where the contract observes
+names (`keep_function_names`, or a published value under
+`keep_published_function_names`); otherwise its name, like any internal
+function's, is unobservable and may be the one JavaScript infers from its
+binding or key (language R6). A callback that reads the enclosing `this` or
+`arguments`, suspends, or is not private keeps a compiler-private shared
+factory, until R7's receivers retire the adapters (plan M10.4).
 
 String concatenation may consume a guarded `JsValue` and uses JavaScript's
 ordinary coercion. An unguarded Symbol therefore throws exactly as it would in
 JavaScript. A declared `extern JsValue arguments;` refers to the current
-function's JavaScript `arguments` object; the emitter forces that function to
-ordinary-function syntax even when public arrows are requested. Every
-`JsValue` operation is rejected by the C/native backend rather than receiving a
-different approximation.
+function's JavaScript `arguments` object; the compiler spells that function
+as an ordinary function, never an arrow. Every `JsValue` operation is rejected
+by the C/native target rather than receiving a different approximation.
+
+Equality with a `JsValue` operand is JavaScript's dynamic equality: `a == b`
+and `a != b` are JavaScript's `==` and `!=`, with their coercions, and an
+operand that is not `null` and not a proved primitive makes the comparison an
+observable evaluation point (below). `JS.strictEqual(a, b)` and
+`JS.strictNotEqual(a, b)` are the strict forms, `===` and `!==`. Plan task M10.9
+may change the default by owner ruling (strict against primitive literals, an
+explicit loose form otherwise).
 
 `JsValue` does not carry a blanket purity assumption. An operation that can run
 user-controlled JavaScript coercion (`Symbol.toPrimitive`, `valueOf`, or
@@ -425,7 +535,8 @@ dynamic conversion is an observable evaluation point. This includes applicable
 dynamic arithmetic/equality/string conversion, dynamic indexing and property
 inspection, and `isArray()` on an unknown host value. Such an evaluation is not
 deleted merely because its result is unused, is not merged with an equal-looking
-evaluation, stays in source order, and makes a declared `pure` function invalid.
+evaluation, stays in source order, and makes a declared `pure` function invalid
+(checked since M6.3; see Purity below).
 Non-coercive operations such as truthiness, `typeof`-based narrowing, and nullish
 tests remain pure when their operands need no observable access.
 
@@ -456,7 +567,7 @@ both branches. `!` swaps the branch narrowings. Guards are deliberately limited
 to runtime categories that have identical JavaScript and native semantics:
 `int`/`float` numbers, `string`, `bool`, arrays, and functions. A guard is
 rejected when another member has the same runtime category, so `int | float`
-cannot be distinguished with `is`; no backend-dependent reflection is exposed.
+cannot be distinguished with `is`; no target-dependent reflection is exposed.
 JavaScript lowers guards to `typeof` or `Array.isArray`, while native code tests
 the union tag and unboxes the narrowed member.
 For `(A | B)?`, a preceding `value != null` guard first narrows to `A | B`;
@@ -511,14 +622,12 @@ explicit `Math.imul` into ordinary multiplication. The two operations agree
 when the binary64 product is exact but can differ for large operands.
 
 Integer division truncates toward zero; division or remainder by zero produces
-`0` on every backend. These are language guarantees shared by JavaScript and
+`0` on every target. These are language guarantees shared by JavaScript and
 native output. A source-written live `value | 0` is an explicit JavaScript
 lowering obligation and remains `|0` under every objective; dead enclosing code
 may still disappear. JavaScript may drop compiler-generated, proven-redundant
-signed-i32 normalization for `size-first` and `balanced`.
-`performance-first`, `realistic-performance-first`, and
-`javascript.integer_coercions = true` keep generated normalization too.
-Overflow-capable operations still wrap. Float arithmetic follows IEEE-754 binary64 behavior.
+signed-i32 normalization; no configuration changes that (the old priorities and
+`javascript.integer_coercions` are retired). Overflow-capable operations still wrap. Float arithmetic follows IEEE-754 binary64 behavior.
 
 ## Declarations
 
@@ -560,18 +669,141 @@ export constructor Coordinate;
 export constructor InternalWidget as Widget;
 ```
 
-Only explicitly exported top-level functions, variables, structs, classes, objects, and
-externs can be imported. Imported names may be aliased with `as`. Module-private
-bindings are namespaced by the linker, so equal private names in different files
-cannot collide.
+Only explicitly exported top-level functions, variables, structs, classes, and
+externs can be imported. Imported names may be aliased with `as`, types
+included (`import { Node as TreeNode } from "./tree";`). Every top-level name
+belongs to its module's scope: module-private functions, variables, structs,
+classes, extern classes and enums with equal names in different files do not
+collide, and each is its own declaration. A type is in scope only where its
+module declares or imports it; a value of another module's class may still
+flow in through a function's type, and its members are that class's. One scope
+still refuses two declarations of one name ("duplicate type declaration").
+Two declarations of one spelling are different types: a value of one is not a
+value of the other, and the diagnostic names both declarations.
+
+An `extern` function or global is one host binding, whichever modules declare
+it, so its declarations must state one contract. A contract that mentions an
+extern class names one declaration of it: import the class rather than
+redeclaring it in a second module.
 
 `export constructor Name [as PublicName];` is the runtime constructor-value
-form. It preserves a named ES class, constructor arity/name/constructibility,
-prototype methods, and the public export alias. It requires a non-`object`,
-non-extern class. A zero-arity constructor is synthesized when a published base
-class omits `init`; inherited exports require explicit `init` with `super(...)`.
-Internal inheritance is preserved as named base classes plus `extends`/`super`. Ordinary `export class`
+form. It publishes a named ES class: the constructor's name (the class's own,
+not the alias), arity (parameters before the first default) and
+constructibility, the prototype methods and their arity, and the public export
+alias. It requires a non-`object`, non-extern class in the module's scope. A
+zero-arity constructor is synthesized when a published class omits `init`;
+a published class that inherits must state `init` with `super(...)`. One
+external name may export both a class's type and its constructor
+(`export class Box …` with `export constructor Box;`). Ordinary `export class`
 continues to export only the instance type and may dissolve completely.
+Importing that dual name binds both the nominal type and the canonical
+constructor, including under an alias. A barrel forwards the type with
+`export {Box};` and the value with `export constructor Box;`; a type-only
+import does not authorize a constructor re-export. Dynamic namespaces expose
+the runtime constructor under its exported name.
+
+Declared shapes are plain reference objects with checked fields:
+
+```lil
+shape Token {
+    tag string kind = "text";
+    data int start;
+    data int? end;
+    accessor int width;
+}
+Token token = Token{start: 2, width: 5};
+Token copy = Token{...token, end: 8};
+```
+
+`data` fields promise own data properties at a host crossing. `accessor` reads
+and writes may call host getters and setters, including when a read's result is
+unused. A shape has no constructor value, prototype methods or `new` operation.
+Assignment aliases its reference. Private shapes use the ordinary property
+mangling permission; reflected shapes preserve their declared keys.
+
+A keyed literal must supply every non-optional field without an initializer.
+Spread evaluates its operand once and reads only the fields of its declared
+shape, in declaration order. Extra host keys are ignored. The result owns data
+properties, including `__proto__`; inherited setters do not receive them.
+An absent optional spread field leaves an earlier entry intact, or selects the
+destination's initializer if no earlier entry supplied that field. Explicit
+absence overrides the initializer. Initializers run only where needed.
+Optional keys are omitted on construction, deleted on an absent write and
+created as own data properties on a present data-field write.
+
+`A & B` joins declared shape views. Shared keys must agree in type and
+`data`/`accessor` kind, including forward declarations. Use a contextual joined
+type for bare spread literals: `A & B joined = {...a, ...b};`. Generic named
+literals receive their arguments from the contextual type, as in
+`Box<int> box = Box{value: 1};`. An erased public field of type `T` needs
+concrete type arguments: `T = int?` omits absent keys, whereas `T = JsValue`
+keeps a present `null`. The checker refuses that unresolved storage contract;
+S4's generic transport work owns its completion.
+
+A shape may declare one immutable `tag` with a string, int or bool literal.
+Construction supplies it automatically; an explicit override must be the same
+literal, and spread must preserve it. `value is Token` and `value as? Token`
+check this declared tag. Tests do not invent constructor identity or inspect
+other fields. A dynamic tag getter is evaluated once per test; development
+checks validate the resulting shape when a checked cast admits it.
+
+Public shape/class fields containing concrete value structs use named public
+objects. Reads decode value snapshots, and writes encode them without changing
+reference identity or value-copy behavior. Nested updates read the current
+root after their RHS, so callback changes to sibling fields survive.
+`checks = "development"` validates shape data descriptors and nested shape or
+struct data at crossings, handles recursive shape graphs, and checks accessor
+results where they are read. Production trusts these contracts. Native shape
+storage is currently refused at checking; N2 owns its implementation.
+
+A published class's identity is observed, so it stays a JavaScript class, and
+so does every class sharing its internal inheritance chain: its bases, which
+stay named classes linked by `extends`/`super`, and every class that extends
+it. Each such construction is `new`, and each instance is a real instance, so
+`instanceof` holds for instances LilScript creates as well. A JavaScript caller
+reaches the prototype methods of a published class and of the classes it
+extends; they call the same statically dispatched bodies LilScript code calls,
+and apply the source's parameter defaults to omitted arguments. A prototype
+method whose body nothing else calls is that body, with its receiver as
+`this`; a body other code also calls stays shared behind a forwarding method.
+Under `--target js` (a classic script) a body moves into the class, whose code
+is strict, only when strictness cannot change what it does: it makes no host
+member, index or global write, `JS.set` or `JS.delete`, and reads no ambient
+`this` or `arguments`. A root class whose constructor takes no parameters and
+does nothing is printed without one: JavaScript's implicit constructor, with
+`length` 0 either way. A class's name
+read as a value is its constructor, which only such a class has; reading a
+dissolved class's name as a value, or calling any class without `new`, is
+refused. A generic class cannot be kept as a JavaScript class yet. Native
+targets construct these classes like any other class.
+
+An internal class may extend a host (`extern`) class. That is how a typed class
+becomes a real `Error` subclass — native prototype chain, `instanceof`, `stack`
+and `message` — without `JsValue` prototype ceremony:
+
+```lilscript
+extern class Error {
+  string message;
+  init(string message);   // the host constructor, for `super(...)` only
+}
+
+class VFileMessage extends Error {
+  string reason;
+  init(string reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+export constructor VFileMessage;
+```
+
+This emits `class VFileMessage extends Error{…constructor(e){super(e);…}}`. A
+class with a host ancestor always stays a real named class, exported or not,
+because its instances are host objects; it is never dissolved into flat data.
+An extern class may declare its host constructor with `init(params);` at most
+once and without parameter defaults; it is still never constructed with `new`
+from LilScript. An extern class cannot extend an internal class. Host-class
+inheritance is JavaScript-only: native targets refuse it with a diagnostic.
 
 Relative imports must begin with `./` or `../` and resolve to `.lil` files.
 Bare imports resolve only through a verified `lilscript.lock`. Static imports
@@ -617,21 +849,28 @@ initializers remain eligible for whole-program elimination, and static module
 syntax does not appear in the generated bundle.
 
 The `js-module` target instead creates a reusable ESM boundary. Runtime exports
-from the root module are retention roots, their internal bindings remain
+from each entry module are retention roots, their internal bindings remain
 mangleable, and a compact named export clause maps them back to stable public
 names. Struct and class names are compile-time type exports and therefore do not
-produce JavaScript bindings. The default bundle policy emits one optimized
-application artifact. A project can opt into static ESM chunks with
-`bundle.mode = "preserve-modules"` or `"split"`; partitioning occurs after
-whole-program optimization and produces a manifest. These imports are eager.
+produce JavaScript bindings. A program may have several entries
+(`[delivery.entries]`, `--entry NAME=PATH`), checked as one module graph; one
+cell exported by several entries is one identity. The default delivery writes
+one optimized file per entry. A project can opt into static ESM files with
+`delivery.mode = "preserve-modules"` or `"split"`; placement occurs after
+whole-program optimization and writes a manifest. These imports are eager.
 The dynamic expression `import("./feature")` returns a typed `Task<module>`.
 `then`, `catch`, and `finally` are statically checked; contextual `auto` arrow
 parameters receive the module namespace or a general `JsValue` rejection.
 Split builds normalize loader-created failures to objects with stable
 `specifier` and `message` fields, while user-created task rejections may carry
-any non-void JavaScript value. Lazy chunks tree-shake unreferenced namespace exports. Lazy-only modules must be
-initialization-free. Dynamic module tasks are JavaScript-only. The complete
-delivery and package contract is in `docs/modules-and-delivery.md`.
+any non-void JavaScript value. Lazily loaded files tree-shake unreferenced
+namespace exports. Lazy modules may have effects: initialization runs once, in
+source dependency order, and failures remain cached. Static cycles preserve
+hoisted functions and lexical initialization errors. Single-file output keeps
+lazy execution inside the artifact; split and preserved output use separate
+files. Dynamic module tasks are JavaScript-only. The complete delivery contract
+is in
+[modules-and-delivery.md](modules-and-delivery.md).
 
 ## Aggregates and classes
 
@@ -645,6 +884,40 @@ struct Point {
 
 Point point = Point{10, 20};
 ```
+
+A struct is a value, so the compiler may store it however it likes inside a
+program. An exported function that takes or returns a struct shows JavaScript
+callers a plain object, `{x: 10, y: 20}`, with the fields as own properties in
+declaration order. Each call returns a fresh object. An incoming object is read
+once per field when the call starts, so changing it afterwards changes nothing.
+The function keeps its source name, arity and constructibility. Concrete generic
+structs use their instantiated field types, including nested structs and
+nullable values. `JS.assume` uses those decoders too, including nullable
+struct array elements; a value snapshot reads each public field once.
+Defaults preserve omission and explicit `undefined`; a rest
+parameter receives copies in a fresh array. Ordinary arrays of structs are
+accepted only for parameters whose body provably reads the array without
+exposing its identity, changing its elements, reentering host code, suspending
+or writing through another alias. Mutable collections and opaque union crossings
+remain rejected where adaptation would break host sharing. These public
+interface refusals are shared by build and check routes before optimization;
+see the [public ABI contract](migration/s4-public-abi.md).
+
+Concrete struct-bearing callbacks received by exported functions are adapted
+when all uses only invoke them. Local aliases and nested or returned closures
+may capture the callback; its wrapper remains private. Defaults, reassignment,
+exceptions and development checks keep their ordinary call-time behavior.
+Exposing the callback itself, observing its properties or identity, or passing
+it to an unproved callee still requires a compatible public callable boundary.
+
+Published constructors decode struct parameters in the constructor itself,
+preserving class identity, `instanceof`, defaults and public arity. Prototype
+methods decode incoming structs and encode returned structs. Calls from
+LilScript into those constructors use the same public shapes, including
+`super` calls. These are required ABI conversions, independent of optimization
+effort and tactic flags. Function values crossing to host code also preserve
+optional parameters, rest arrays and explicit receivers. A receiver adapter is
+strict even in a classic script, so a primitive receiver is not boxed.
 
 Classes may define fields, one `init` constructor, and methods. `this` is
 available in constructor and method bodies.
@@ -667,7 +940,7 @@ class Vector {
 Vector vector = new Vector(3.0, 4.0);
 ```
 
-Classes also support sound, non-virtual single inheritance:
+Classes support single inheritance with static dispatch by default:
 
 ```lilscript
 class Priced {
@@ -689,24 +962,9 @@ Priced priced = listing;
 print(priced.total(2));
 ```
 
-A closed `object` is a singleton with ABI keys. Method bodies are ordinary
-private functions: they nest, mangle, and fold like other helpers. Keys stay
-stable unless `[mangle].exports` is enabled. Multiple files may contribute
-methods to the same exported object; the compiler owns one identity.
-
-```lilscript
-object Api {
-  int add(int left, int right) {
-    return left + right;
-  }
-}
-
-print(Api.add(1, 2));
-```
-
-`object` is distinct from `Record<T>` (open data keys), positional `struct`,
-and `extern class` (host names). Objects cannot declare type parameters, fields,
-`init`, or `extends`, and cannot be constructed with `new`.
+`object Name { ... }` singleton declarations have been removed (R16). Use
+ordinary module exports for named operations and records for stored data.
+The `object {key: value}` expression remains a JavaScript object literal.
 
 Base fields are flattened first and inherited methods call their original
 statically known function. Generic base applications such as
@@ -714,16 +972,29 @@ statically known function. Generic base applications such as
 values may upcast through the full base chain, and internal/extern inheritance
 chains remain separate. A derived `init` must put `super(...)` first and call it
 exactly once when the base declares a constructor. Inherited member shadowing
-and method overriding are rejected: silently static-dispatching an override
-would be unsound, while per-instance vtables would add the size and memory cost
-this representation is designed to avoid. The optimized C backend rejects
-inheritance until its subtype pointer ABI is fixed rather than emitting
-incompatible C pointer calls.
+is rejected. A `sealed class` may introduce `virtual` methods, and a descendant
+implements them with `override`. Overrides preserve parameter/result types,
+default/rest/ref positions and purity; their default expressions may differ.
+Dispatch evaluates the receiver and arguments once, then executes the selected
+implementation and its defaults. Later subclass declarations need not have run
+before a base instance is used. Published constructor and prototype identities
+remain intact. Generic receivers and methods erase type arguments while retaining
+the checked base substitution and override signature. Method binders compare by
+position, so their names may differ. The native target adapts concrete and boxed
+callable slots when a concrete override implements a generic base contract,
+including calls through a base-typed reference.
+
+Payload matches accept applied generic classes and tagged shapes when every
+alternative has a distinct nominal identity. They cannot distinguish `Box<int>`
+from `Box<string>` at run time. An arm may await and capture its payload binding;
+escaping closures from one evaluation share that binding, and subsequent loop
+iterations receive fresh bindings. Suspension stays in the original async frame.
 
 Structs and classes that do not escape are eligible for scalar replacement.
 Class calls are statically devirtualized, including inherited calls. Crossing
-`extern` materializes the boundary representation. JavaScript may use SSA
-scalars, positional arrays, owned named objects, or a proof-required named class;
+`extern` materializes the boundary representation. JavaScript may use plain
+locals, positional arrays, owned named objects, or a named class where identity
+requires one;
 the declared public/host ABI constrains boundary shape. Native C uses generated
 positional value records for structs and pointer records for classes.
 
@@ -746,10 +1017,10 @@ capture remain mutable as usual. Top-level bindings are shared globals rather
 than closure captures.
 All paths of a non-`void` function must return a value.
 
-Trailing parameters can provide scalar, typed array, struct, class-construction,
-or typed arrow defaults. Omitted arguments are materialized before SSA lowering,
-so JavaScript and native calls use the same full-arity ABI. Reference defaults
-allocate a fresh value for every omitted call:
+Trailing parameters can provide checked expressions as defaults. The selected
+callee evaluates an omitted parameter's expression in its declaration scope,
+after evaluating the supplied arguments. Defaults can use earlier parameters
+and captured bindings. Reference defaults allocate a fresh value on each call:
 
 ```lilscript
 int scale(int value, int factor = 2) {
@@ -772,18 +1043,57 @@ int apply(
 }
 ```
 
-Defaults currently accept integer, float, string, boolean, `null`, and negative
-numeric literals, recursively typed array literals, and arrows assignable to the
-declared callable type, plus typed struct literals and `new` class expressions
-whose arguments are themselves supported defaults. Default arrows are
-declaration-scoped: they may read globals but cannot capture caller locals or
-`this`. A nullable callback can also use `null` as an omitted sentinel and
-narrow it before invocation. Required parameters cannot follow defaulted
-parameters.
+Defaults cannot refer to their own parameter or a later parameter. A nullable
+callback can use `null` as an omitted sentinel and narrow it before invocation.
+Required parameters cannot follow defaulted parameters; a trailing rest
+parameter may follow them. Default expressions are declaration metadata, not
+part of function-type identity: assigning a function to another callable value
+does not replace the selected function's default.
 
-Exported JavaScript functions retain declared parameters and scalar defaults in
-their public signature, preserving omitted-call behavior and `Function.length`
-across the ESM boundary.
+Exported JavaScript functions preserve omitted-call behavior and
+`Function.length`, including the position of the first default. Native calls
+carry the supplied argument count and per-argument presence when omission is
+possible. Under unified absence, an absent optional argument takes the default
+even when followed by another supplied argument. Native callback ABI 3 carries
+that metadata without boxing ordinary scalar parameters.
+
+Receiver literals use `(this T self, A value) => ...`; their function type is
+`func(this: T, A)->R`. Invoke them as object members or with
+`callback.call(receiver, value)`. A receiver is excluded from `Function.length`.
+Rest parameters use `T... values` and their callable type uses `T...`; the body
+receives a fresh `T[]`. Rest parameters are also excluded from `length`. Calls
+to a rest parameter accept typed array spread, consumed before later arguments
+are evaluated. The legacy `JS.methodN`, `JS.methodRest` and `JS.staticRest`
+adapters retain their existing contracts.
+
+### Mutable references (`ref`)
+
+Structs are values (owner decision D1): assigning or passing one copies it.
+Mutating the caller's storage takes an explicit mutable reference, marked on
+both sides:
+
+```lilscript
+void bump(ref int value) {
+  value += 1;
+}
+
+int count = 1;
+bump(ref count);   // count is now 2
+```
+
+- The argument must be an explicit `ref` place whose type is exactly the
+  parameter's: a local or top-level variable, or a field path through
+  non-nullable, non-generic value structs rooted in one (`ref point.x`). Indexed
+  and host-backed locations and class fields are rejected.
+- A `ref` parameter has no default, cannot be captured by a closure (copy it
+  into a local first), and is rejected on constructors, `async` and generator
+  functions, and foreign callable contracts. Generic calls, class methods and
+  union-callable boundaries also currently require value parameters.
+- JavaScript needs a strict module frame: a program that passes a reference
+  builds with `--target js-module` and is refused as a script (`--target js`).
+  A binding exported from the root module cannot be passed by reference.
+  **Until M4.5** these two refusals come from formation, without a source span.
+- Native C supports references to the same places.
 
 Parentheses disambiguate compound callable types. For example, the following
 declares an array of callbacks rather than a callback returning an array:
@@ -793,7 +1103,13 @@ declares an array of callbacks rather than a callback returning an array:
 ```
 
 Purity is inferred for every function by interprocedural effect analysis. The
-optional `pure` modifier turns that inference into a checked contract:
+optional `pure` modifier turns that inference into a checked contract: a
+declared `pure` function whose effect summary shows an observable side effect
+is rejected while checking (M6.3). A declared `pure` function may still throw
+or allocate. An unused call is removed (M7.2) only when it is discardable: no
+observable effect, it cannot throw, and it provably terminates (D3.6). Whether
+a declared `pure` asserts termination instead of needing a proof is owner
+question Y4 (rule R15 in [language.md](language.md)).
 
 ```lilscript
 pure int square(int value) {
@@ -805,11 +1121,87 @@ pure extern int stableHostHash(int value);
 
 A declared-pure LilScript function is rejected if it can print, mutate a global,
 array, struct, or class, or call code with observable effects. Calls whose result
-is unused can be removed when their target is inferred or declared pure.
+is unused can be removed when the call has no observable effect, cannot throw
+and provably terminates; a declared or inferred `pure` target alone is not
+enough, because a pure function may throw.
 `pure extern` is a trusted host ABI promise; violating it is a host integration
 error. Dynamic `JsValue` coercions, proxy-sensitive operations, and operations
 that may throw through the explicit JavaScript boundary are observable effects;
 writing `pure` cannot override that analysis.
+
+`@pool` before a function or method admits its authored string literals and
+template chunks to shared constant storage, including defaults and nested
+closures. Surviving equal string values share a pool entry even after inlining,
+folding or removal of the original function. Dead or proved-away values need no
+storage. String-array packing and data encodings cannot absorb a pinned literal.
+An unknown, repeated or misplaced attribute is an error.
+
+JavaScript honors this pin at every effort and under raw, gzip and Brotli,
+including a single short literal whose sharing grows the output. It does not
+require optional target compaction. `policy.tactics.string-pooling = "off"`
+diagnoses a source conflict and rejects replayed pooled artifacts. Sharing adds
+bindings and reads; neither raw nor compressed savings are guaranteed. Native
+constant strings already use shared immutable payloads, so the same pin requires
+no additional native transformation.
+
+`@choose(family = 0)` keeps a surviving legal site's canonical JavaScript
+spelling; `@choose(family = 1)` selects its proved alternative, independently of
+raw/gzip/Brotli savings. Attributes precede a function or method and include its
+nested closures. Source inlining and target renumbering retain the originating
+pin; neighboring functions can choose differently. Dead or constant-folded-away
+sites need no representation. A pin never supplies a legality proof, enables a
+new ECMAScript feature in an older edition, or makes an unavailable alternative
+legal. `--explain json` marks delivered pinned sites, and search does not vary
+them. Explicit conflicting target assignments are rejected.
+
+The supported regional family names are:
+
+| Family | Alternative 1 |
+|---|---|
+| `conditional_values` | Assignment branches as a conditional value |
+| `exit_points` | Legal early-exit statement spelling |
+| `loop_fusion` | Move the proved loop tail into its update |
+| `conditional_returns` | Conditional return expression |
+| `logical_branches` | Logical expression/branch spelling |
+| `loop_heads` | Declaration in a loop head |
+| `logical_statements` | Guarded expression as a logical statement |
+| `compound_assignments` | Compound assignment where the place is evaluated once |
+| `quote_delimiter` | Single quotes for a string literal, even if longer |
+| `receiver_alias` | Local alias for repeated reads of an initialized receiver |
+| `optional_chain` | Proved optional-chain spelling, when the edition permits |
+| `logical_assignment` | Proved logical assignment, when the edition permits |
+
+All require resolved `statement-spellings` permission except `receiver_alias`,
+which requires `receiver-aliases` (automatic from effort 13; explicit `on` allows
+earlier use). Positive pins also require `target-compaction`. A conflicting
+permission is a source diagnostic; use explicit TOML `on` to enable an otherwise
+gated tactic. Canonical pins work with the tactic off. Duplicate family pins,
+invalid alternatives and attributes on other declaration kinds are errors.
+Native ignores these JavaScript syntax preferences.
+
+Regional pins can increase file size and retain less compact forms; they are a
+local author tradeoff, not a compression-level setting. Whole-program naming,
+property allocation, declaration ordering and cross-region storage/helper
+families use their existing TOML controls and are not regional family names.
+
+```lil
+@choose(conditional_returns = 0)
+@choose(quote_delimiter = 1)
+string label(bool enabled) {
+    if (enabled) { return "yes"; }
+    return "no";
+}
+```
+
+```lilscript
+@pool
+string label(int kind) {
+  if (kind == 0) {
+    return "paragraph";
+  }
+  return "heading";
+}
+```
 
 Untyped host calls must be declared explicitly:
 
@@ -875,7 +1267,10 @@ Arrays provide typed `length`, `map`, `filter`, `reduce`, `forEach`, `push`,
 elements appended by a callback are not visited by that call. Reads of existing
 future elements remain live, matching JavaScript's dense-array iteration
 behavior. `indexOf` uses strict equality; `includes` uses SameValueZero, so it
-finds `NaN`. Both accept a normalized negative starting index. `some` and
+finds `NaN`. As with Map keys and Set elements, their element type must have a
+portable identity contract: value structs and unconstrained type parameters
+are rejected. Use `findIndex` with an explicit field comparison for structs.
+`includes` accepts a normalized negative starting index. `some` and
 `every` short circuit, while `findIndex` returns the first matching index or
 `-1`. `join(separator = ",")` is portable for integer, string, boolean, null,
 nullable, and matching union elements; float and nominal-element joins are
@@ -890,14 +1285,20 @@ same-element-type array. Strings provide UTF-16 code-unit `length`,
 `indexOf`, `lastIndexOf`, `repeat`, `toUpperCase`, `toLowerCase`, `trim`,
 `trimStart`, `trimEnd`, `search(regex)`, `slice(start, end?)`,
 `replace(regex, replacement)`, `split(separator)`, and `codePointLength()`
-(Unicode scalar count; JavaScript emits `[...s].length`). This
-matches JavaScript string indexing while native storage uses UTF-8 plus WTF-8
-for lone surrogate code units produced by `charAt`.
-`charCodeAt` returns `0` for an out-of-range index. `charAt` returns an empty
-string out of range, otherwise a one-code-unit string.
+(Unicode scalar count; JavaScript emits `[...s].length`). Both targets
+implement a string as UTF-16 code units: JavaScript natively, and native C as a
+length plus a `uint16_t` array. Indexing, `length`, comparison and lone
+surrogates therefore agree across targets. `print` writes UTF-8 and replaces a
+lone surrogate with U+FFFD, as Node does.
+Under the compatibility default `[language] char_code_at = "legacy"`,
+`charCodeAt` returns `0` for an out-of-range index. Selecting `"number"` gives
+its number/NaN result on JavaScript and native; `| 0` explicitly retains the old
+integer result. `codeUnitAt` retains its in-range precondition. `charAt` returns
+an empty string out of range, otherwise a one-code-unit string. Qualified port
+adoption precedes changing the compatibility default.
 `Regex` provides `test`, `exec`, readable flag/source metadata, and mutable
 `lastIndex`. Calls are statically checked
-and are intrinsic optimization candidates; they are not untyped JavaScript
+and are intrinsic operations; they are not untyped JavaScript
 dispatch.
 
 Non-mutating typed array, string, and `Math` operations are pure LilScript
@@ -909,7 +1310,7 @@ receiver-mutation effect, and effectful callbacks remain effectful.
 Every core typed-array view provides checked same-kind `set(source, offset =
 0)`, plus fluent `fill(value, start = 0, end = length)` and
 `copyWithin(target, start, end = length)`. Overlapping source and destination
-ranges use snapshot/memmove semantics on every backend. Cross-kind `set` is
+ranges use snapshot/memmove semantics on every target. Cross-kind `set` is
 rejected until an element-wise conversion contract is implemented.
 
 Integers provide `toString(radix = 10)` for signed output and
@@ -931,18 +1332,23 @@ String `+` accepts strings, numbers, and booleans. Template strings evaluate
 embedded expressions left to right and apply the same string conversion rules.
 
 The `print(value)` intrinsic is the portable observable-output operation used
-by examples and backend equivalence tests.
+by examples and cross-target equivalence tests. It is a program effect: no
+configuration strips it (`strip_debug` and `strip_console_calls` strip only
+host logging calls; see [configuration](configuration.md)).
 
 ## Compiler conformance
 
-This contract defines behavior, not a required optimization pass list. Optimized
-and optimizer-disabled paths must preserve these semantics. Backend-specific
+This contract defines behavior, not a required optimization pass list. Every
+effort level, and the formation-only lane with every optional transformation
+vetoed, must preserve these semantics. Target-specific
 representations and target contractions may differ only where this contract and
 the selected boundary permit them.
 
 The implemented pipeline is documented in
-[current architecture](knowledge/compilation/current-architecture.md). The
-Closure responsibility comparison is
-[optimization-coverage.md](optimization-coverage.md). Project-wide completion
-criteria and current state live in [roadmap](roadmap.md) and
-[current status](current-status.md), not in the language semantics contract.
+[current architecture](knowledge/compilation/current-architecture.md), and the
+architecture it is moving to, including what the compiler learns from Closure
+ADVANCED, in [future-architecture.md](migration/plan.md). Project-wide
+completion criteria and current state live in the
+[migration plan](migration/index.md) and [current status](current-status.md),
+not in the language semantics contract. The clauses marked **Until M…** are the
+ones the compiler does not yet implement.

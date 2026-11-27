@@ -102,7 +102,9 @@ test("an explicit compiler/scorer pair fails closed when one path is missing", (
 });
 
 function runnerFiles(root) {
+  // `.claude` holds agent worktrees: whole checkouts that are not this tree.
   const ignoredDirectories = new Set([
+    ".claude",
     ".git",
     "artifacts",
     "build",
@@ -114,7 +116,11 @@ function runnerFiles(root) {
   const files = [];
   const visit = (directory) => {
     const relativeDirectory = relative(root, directory);
+    // Research and the historical finer/ experiments are not size evidence
+    // for current claims.
     if (
+      relativeDirectory === "finer" ||
+      relativeDirectory.startsWith(`finer${sep}`) ||
       relativeDirectory === join("docs", "knowledge", "research") ||
       relativeDirectory.startsWith(
         `${join("docs", "knowledge", "research")}${sep}`,

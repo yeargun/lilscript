@@ -1,84 +1,27 @@
 # Current status
 
-Authority: current source/tests for behavior; generated fingerprinted reports for
-numbers. Updated: 2026-08-29 after compiler commit `2d2268a`.
+Updated 2026-09-30. The latest qualified source here is `aa1a3783`; implementation in progress is tracked in the checklist below.
 
-This page is the single prose snapshot of current state. It is not a language
-contract or a plan. When it disagrees with source/tests or a generated report,
-those authorities win.
+There is one compiler. The [migration plan](migration/plan.md) owns the target architecture and acceptance rules; the [checklist](migration/index.md) owns live progress. This page reports evidence, not a second task list.
 
-## Implemented
+## Implemented foundation
 
-- Typed parse, link, semantic, CFG/SSA lowering, optimization, and JavaScript
-  emission are the production path. C/native uses a separately optimized copy of
-  the same lowered IR.
-- `JavaScriptCompilationContract`, `JavaScriptOptimizationObjective`, and
-  `JavaScriptAbiManifest` separate much of legality/ABI from profitability. The
-  manifest is not yet a complete observed-final-artifact ABI validator.
-- Source/generated operation provenance exists. A live source `value | 0` has a
-  lowering obligation that objective search may not erase.
-- All 77 `IrJsOptions` fields are classified. The current registry exposes 48
-  scored emission families plus scored IR variants, reversible priors, retained
-  incumbents, reserved work, and starvation reporting.
-- Named constructor-value class emission, `export constructor`, expression
-  `if`, scalar literal `match`, ordinary `object{...}`, owned property identity,
-  and immutable closure-snapshot alternatives are implemented.
-- Final JavaScript still passes through generated-text parsing and contraction.
-  A hygienic identity-bearing target-JS representation is the active
-  architecture gap.
+The compiler checks into a typed Program IR with shared facts and edit machinery, applies program rules, forms target code, allocates names and judges JavaScript alternatives with the requested codec. Native has its own formation and remaining coverage gaps. See the [source map](knowledge/compilation/current-architecture.md).
 
-Details: [current architecture](knowledge/compilation/current-architecture.md).
-Live task rows: [ledger](knowledge/migration/board/LEDGER.md).
+Application output now defaults to a private IIFE, with classic-script strictness preserved. Qualified batches also cover bounded primitive evaluation, typed record spread, private-field naming, lexical naming refinements and several forms of analysis/measurement reuse. Their exact scopes and remaining work are in the [live checklist](migration/index.md), rather than a second milestone list here.
 
-## Last verified gates
+## Evidence
 
-| Gate | Result |
-|---|---:|
-| Rust release library tests | 1,543 passed |
-| Rust release all-targets | passed |
-| Canonical paired cases | 54/54 passed |
-| Codec contract | 10/10 passed |
-| MotionLil | 9/9 passed |
-| MarkedLil | 29/29 passed |
-| MobXLil | 769 enabled passed, 11 skipped |
-| jQueryLil | 6/6 passed |
+The [Q2 mention-reuse record](../benchmarks/migration-results/2026-09-30-q2-statement-mentions/README.md) passes all 1,747 active library tests, including the large table oracle, with four existing ignores. All 642 generic programs pass under each objective. It preserves all 1,926 generic outputs and all 20 measured reference-port artifacts from the preceding Q3 release; Marked/Zod/PostHog suites pass 29/1,353/21. Paired measurements show lower Marked/Zod compilation CPU with unchanged peak accounted memory; this is not a runtime-performance claim.
 
-These counts describe only their tested boundaries. A skipped or untested API is
-not proven compatible.
+The [D3 independent-objective record](../benchmarks/migration-results/2026-09-30-d3-independent-objectives/README.md) qualifies the Rust build API's separate policies, portfolios and winners over one checked program. All 1,753 active library tests and nine CLI tests pass; all generic and reference-port outputs remain identical. TOML/CLI objective-set delivery is in progress.
 
-## Size state
+The [Q3 higher-effort record](../benchmarks/migration-results/2026-09-30-q3-level14/README.md) documents why expensive deferred naming starts default to effort 14+, with an explicit level-13 opt-in and veto. Core gains and external-wrapper regressions are both reported. [Configuration](configuration.md) describes each control's situation, default, effort gate and tradeoffs.
 
-The latest local comparison against the frozen pre-change compiler is mixed, not
-an overall win. Brotli deltas (`after - before`) were:
+The accepted [ratchet baseline](../tests/ratchet/baseline.json) is current through that qualification. [History](migration/history.md) owns earlier Y5 and subsequent measurements. The broader maintained/held-out competitor contract, runtime qualification, compiler-written final formats, native coverage and release work remain open. None of these bounded results establishes blanket Closure ADVANCED superiority or complete migration.
 
-| Artifact | Delta |
-|---|---:|
-| Motion `mini` | +136 B |
-| Motion `animateMini` | -2 B |
-| Motion `animate` | +221 B |
-| Motion `animate+stagger` | +193 B |
-| Motion lab | +338 B |
-| Motion `export*` | +257 B |
-| Marked package | +38 B |
-| MobX regular | -23 B |
-| MobX `production-min` | +1,230 B |
-| jQuery | unchanged |
+## Verification tools
 
-These are triage measurements until regenerated by the tracked large-library
-evidence contract with source, compiler, config, artifact, scorer, and harness
-fingerprints. They must not be copied into product claims. The evidence migration
-is specified in [planned migration](knowledge/migration/planned-migration.md).
+[testing.md](testing.md) documents the current case runner, port runner, generic ratchet, expected-failure ledgers and output admission. Legacy M-task IDs in ledgers map to current owners through [coverage.md](migration/coverage.md). The revised [acceptance rules](migration/plan.md#9-verification-and-acceptance) distinguish correctness gates, per-objective totals, runtime evidence and compilation work.
 
-## Active direction
-
-1. Make evidence replayable and distinguish direct compiler output from a
-   downstream deployment pipeline.
-2. Strengthen expected-versus-observed ABI and final syntax/binding validation.
-3. Recover legal incumbent artifacts before expanding architecture or search.
-4. Finish the smallest hygienic target-JS representation needed to stop
-   rediscovering identity from generated text.
-5. Use reusable language proofs and measured decision families to close
-   maintained library losses without package-specific compiler logic.
-
-Target: [planned architecture](knowledge/compilation/planned-architecture.md).
-Execution order: [planned migration](knowledge/migration/planned-migration.md).
+The previous status page is [archived](old-history/current-status.md). Its measurements and descriptions are historical.
