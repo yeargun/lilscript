@@ -771,6 +771,7 @@ struct CachedTail {
     choices: OutputTactics,
     admission: crate::admission_replay::Receipt,
     charge: crate::output_budget::RetainedCharge<RevisionId>,
+    last_used: u64,
 }
 impl CachedTail {
     fn matches(&self, choices: &OutputTactics) -> bool {
@@ -792,6 +793,7 @@ impl CachedTail {
             choices,
             admission,
             charge,
+            last_used: _,
         } = self;
         drop((module, choices, admission));
         charge
@@ -1106,8 +1108,8 @@ pub(super) struct Formations<'scope, 'src> {
         super::javascript::FormedHead,
         crate::output_budget::RetainedCharge<RevisionId>,
     )>; 4],
-    tails: [Option<CachedTail>; 2],
-    next_tail: usize,
+    tails: [Option<CachedTail>; 6],
+    tail_tick: u64,
     /// What forming the other head reads.
     demand: &'scope super::demand::DemandPlan<'scope, 'src>,
     language: &'scope crate::compilation_contract::JavaScriptCompilationContract,
@@ -1246,13 +1248,26 @@ impl Formations<'_, '_> {
                 })
             })
             .flatten();
-        let slot = hit.or(structure).unwrap_or(self.next_tail);
-        if hit.is_none() && structure.is_none() {
-            if let Some(tail) = self.tails[slot].take() {
+        let slot = if let Some(slot) = hit.or(structure) {
+            self.tail_tick = self.tail_tick.saturating_add(1);
+            if let Some(tail) = self.tails[slot].as_mut() {
+                tail.last_used = self.tail_tick;
+            }
+            slot
+        } else if let Some(empty) = self.tails.iter().position(Option::is_none) {
+            empty
+        } else {
+            let lru = self
+                .tails
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, tail)| tail.as_ref().map_or(0, |tail| tail.last_used))
+                .map_or(0, |(index, _)| index);
+            if let Some(tail) = self.tails[lru].take() {
                 tail.discard(self.store, self.ledger)?;
             }
-            self.next_tail = (slot + 1) % self.tails.len();
-        }
+            lru
+        };
         let mut budget = AllocationBudget::new(Some((&mut *self.ledger, self.domain)));
         let build =
             |budget: &mut AllocationBudget<'_>| -> Result<crate::js::Module, CandidateError> {
@@ -1380,11 +1395,13 @@ impl Formations<'_, '_> {
             debug_assert_eq!(bytes, admission.live_bytes());
             let charge = budget.detach_retained(self.store, bytes)?;
             drop(budget);
+            self.tail_tick = self.tail_tick.saturating_add(1);
             self.tails[slot] = Some(CachedTail {
                 module,
                 choices,
                 admission,
                 charge,
+                last_used: self.tail_tick,
             });
         }
         result
@@ -2886,7 +2903,7 @@ impl<'src> Compilation<'src> {
             preserved_properties: preserved_properties(policy),
             other_heads: std::array::from_fn(|_| None),
             tails: std::array::from_fn(|_| None),
-            next_tail: 0,
+            tail_tick: 0,
             demand: &demand,
             language: target.language(),
             dead_code_elimination,

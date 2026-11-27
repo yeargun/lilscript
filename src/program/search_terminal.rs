@@ -477,6 +477,7 @@ impl Judge<'_> {
         literals: crate::js::LiteralOutput,
         reference: &Incumbent,
         allow_pruning: bool,
+        skip_losing_qualify: bool,
     ) -> Result<
         (
             Result<(ArtifactId, usize, QualifiedArtifact), Judgement>,
@@ -569,8 +570,19 @@ impl Judge<'_> {
             Err(error) => return Ok((Err(refusal(error)?), None, false)),
         };
         let scored = formations.with_arena(|arena, contract, budget| {
-            let result = (|| -> Result<(usize, QualifiedArtifact), CandidateError> {
+            enum Measured {
+                Qualified(usize, QualifiedArtifact),
+                Losing(usize, usize),
+            }
+            let result = (|| -> Result<Measured, CandidateError> {
                 let size = arena.measure(challenged, codec, budget)?;
+                if skip_losing_qualify {
+                    let raw = arena.with_artifact(challenged, |v| v.sizes.raw)?;
+                    let held_raw = arena.with_artifact(reference.artifact, |v| v.sizes.raw)?;
+                    if (size, raw) >= (reference.size, held_raw) {
+                        return Ok(Measured::Losing(size, raw));
+                    }
+                }
                 let qualified = arena.qualify(
                     challenged,
                     contract,
@@ -580,18 +592,21 @@ impl Judge<'_> {
                     baseline.as_ref(),
                     budget,
                 )?;
-                Ok((size, qualified))
+                Ok(Measured::Qualified(size, qualified))
             })();
-            if result.is_err() {
+            if !matches!(result, Ok(Measured::Qualified(..))) {
                 arena
                     .discard(challenged, budget)
                     .expect("the walk owns its move's artifact");
             }
-            result
+            result.map(|measured| match measured {
+                Measured::Qualified(size, qualified) => Ok((challenged, size, qualified)),
+                Measured::Losing(size, raw) => Err(Judgement::Rejected { size, raw }),
+            })
         });
         let probed = codec != Objective::Raw;
         match scored {
-            Ok((size, qualified)) => Ok((Ok((challenged, size, qualified)), proxy, probed)),
+            Ok(measured) => Ok((measured, proxy, probed)),
             Err(error) => Ok((Err(refusal(error)?), proxy, probed)),
         }
     }
@@ -661,7 +676,7 @@ impl Judge<'_> {
         incumbent: &Incumbent,
     ) -> Result<(Judgement, Option<Proxy>, bool), SearchError> {
         let (measured, proxy, probed) = self.measure(
-            formations, spelling, choices, plan, literals, incumbent, true,
+            formations, spelling, choices, plan, literals, incumbent, true, true,
         )?;
         let (challenged, size, qualified) = match measured {
             Ok(measured) => measured,
@@ -1834,6 +1849,7 @@ impl Walker<'_, '_, '_> {
             origin.literals,
             origin,
             !deferred,
+            false,
         )?;
         self.report.codec_probes += usize::from(probed);
         record.proxy = proxy.map(|proxy| proxy.delta);
@@ -2376,6 +2392,7 @@ impl JavaScriptSearch<'_, '_> {
                         &decision.naming,
                         decision.output.literals,
                         &origin,
+                        false,
                         false,
                     )?;
                     report.codec_probes += usize::from(probed);

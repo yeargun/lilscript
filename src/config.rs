@@ -628,8 +628,12 @@ pub fn parse_project_config(source: &str) -> Result<ParsedConfig, String> {
         .map_err(|error| format!("invalid config: {error}"))?;
     let mut warnings = apply_retired_keys(&mut table)?;
     warnings.extend(translate_bundle_table(&mut table)?);
-    let config =
+    let explicit_effort = table.contains_key("effort");
+    let mut config =
         ProjectConfig::deserialize(table).map_err(|error| format!("invalid config: {error}"))?;
+    if let Some(profile) = config.profile {
+        config.apply_profile(profile, !explicit_effort);
+    }
     config.validate()?;
     Ok(ParsedConfig { config, warnings })
 }
@@ -768,9 +772,26 @@ impl serde::Serialize for DefineValue {
 }
 pub type Defines = BTreeMap<String, DefineValue>;
 
+/// High-level build preset collapsing effort, policy version, and tactic
+/// defaults into four clear profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BuildProfile {
+    /// Instant, readable development output: skips search and heavy compaction.
+    Dev,
+    /// Fast local production builds (Policy v3, effort 4).
+    Fast,
+    /// Single-pass all-move production builds (Policy v3, effort 12).
+    Balanced,
+    /// Full multi-start production size optimization (Policy v3, effort 13).
+    Max,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
+    /// Optional high-level preset (`dev`, `fast`, `balanced`, `max`).
+    pub profile: Option<BuildProfile>,
     /// Checked compile-time bindings; independent of effort and optimization flags.
     pub defines: Defines,
     pub language: LanguageConfig,
@@ -798,6 +819,115 @@ pub struct ProjectConfig {
     pub format: FormatConfig,
     #[serde(skip)]
     pub config_dir: Option<PathBuf>,
+}
+
+impl ProjectConfig {
+    /// Apply a high-level build profile. Explicit `[policy.tactics]` entries
+    /// always take precedence over profile defaults.
+    pub fn apply_profile(&mut self, profile: BuildProfile, set_effort: bool) {
+        use crate::compilation_policy::{
+            PolicyConfig, TacticId, TacticPermission, POLICY_SCHEMA_VERSION,
+        };
+        self.profile = Some(profile);
+        let policy = self.policy.get_or_insert_with(|| PolicyConfig {
+            version: POLICY_SCHEMA_VERSION,
+            ..PolicyConfig::default()
+        });
+        if policy.version < POLICY_SCHEMA_VERSION {
+            policy.version = POLICY_SCHEMA_VERSION;
+        }
+        match profile {
+            BuildProfile::Dev => {
+                if set_effort {
+                    self.effort.level = 0;
+                }
+                self.javascript.candidate_search = CandidateSearch::Off;
+                self.javascript.compression = None;
+                self.javascript.optimizations = None;
+                self.optimization.inlining = None;
+                self.optimization.scalar_replacement = None;
+                self.optimization.call_site_specialization = None;
+                self.optimization.parameterized_function_merging = None;
+                self.mangle.identifiers = None;
+                self.mangle.properties = None;
+                self.mangle.pool_strings = None;
+                for tactic in [
+                    TacticId::TargetCompaction,
+                    TacticId::Inlining,
+                    TacticId::LoopUnrolling,
+                    TacticId::ScalarReplacement,
+                    TacticId::CallSpecialization,
+                    TacticId::HelperSharing,
+                    TacticId::IdentifierMangling,
+                    TacticId::PropertyMangling,
+                    TacticId::StringPooling,
+                    TacticId::StringArrayPacking,
+                    TacticId::NamingSearch,
+                ] {
+                    policy
+                        .tactics
+                        .entry(tactic)
+                        .or_insert(TacticPermission::Off);
+                }
+            }
+            BuildProfile::Fast => {
+                if set_effort {
+                    self.effort.level = 4;
+                }
+                self.javascript.candidate_search = CandidateSearch::Production;
+            }
+            BuildProfile::Balanced => {
+                if set_effort {
+                    self.effort.level = 12;
+                }
+                self.javascript.candidate_search = CandidateSearch::Production;
+            }
+            BuildProfile::Max => {
+                if set_effort {
+                    self.effort.level = 13;
+                }
+                self.javascript.candidate_search = CandidateSearch::Production;
+            }
+        }
+    }
+
+    /// Accelerate `--mode development`: skip candidate search and optional heavy
+    /// optimization tactics unless explicitly enabled in `[policy.tactics]`.
+    pub fn apply_fast_development(&mut self) {
+        use crate::compilation_policy::{
+            PolicyConfig, TacticId, TacticPermission, POLICY_SCHEMA_VERSION,
+        };
+        self.javascript.candidate_search = CandidateSearch::Off;
+        self.javascript.compression = None;
+        self.javascript.optimizations = None;
+        self.optimization.inlining = None;
+        self.optimization.scalar_replacement = None;
+        self.optimization.call_site_specialization = None;
+        self.optimization.parameterized_function_merging = None;
+        self.mangle.properties = None;
+        self.mangle.pool_strings = None;
+        let policy = self.policy.get_or_insert_with(|| PolicyConfig {
+            version: POLICY_SCHEMA_VERSION,
+            ..PolicyConfig::default()
+        });
+        for tactic in [
+            TacticId::TargetCompaction,
+            TacticId::Inlining,
+            TacticId::LoopUnrolling,
+            TacticId::ScalarReplacement,
+            TacticId::CallSpecialization,
+            TacticId::HelperSharing,
+            TacticId::PropertyMangling,
+            TacticId::StringPooling,
+            TacticId::StringArrayPacking,
+            TacticId::NamingSearch,
+        ] {
+            policy
+                .tactics
+                .entry(tactic)
+                .or_insert(TacticPermission::Off);
+        }
+    }
 }
 
 /// Physical scoring workers. The deterministic batch width is fixed by the

@@ -71,6 +71,14 @@ enum SourceMapsArg {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProfileArg {
+    Dev,
+    Fast,
+    Balanced,
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum ExplainFormat {
     Human,
     Json,
@@ -118,6 +126,10 @@ struct Args {
     /// Optimization effort level (0-16); overrides `[effort] level`.
     #[arg(long, value_name = "LEVEL")]
     effort: Option<u8>,
+
+    /// High-level build profile (`dev`, `fast`, `balanced`, `max`).
+    #[arg(long, value_enum, value_name = "PROFILE")]
+    profile: Option<ProfileArg>,
 
     /// Emit JavaScript source maps; overrides `[delivery] source_maps`.
     #[arg(long, value_enum, value_name = "MODE")]
@@ -374,8 +386,25 @@ fn run() -> Result<(), String> {
             ObjectiveArg::Brotli => CompressionCostModel::Brotli,
         }];
     }
+    if let Some(profile) = args.profile {
+        let mapped = match profile {
+            ProfileArg::Dev => lilscript::config::BuildProfile::Dev,
+            ProfileArg::Fast => lilscript::config::BuildProfile::Fast,
+            ProfileArg::Balanced => lilscript::config::BuildProfile::Balanced,
+            ProfileArg::Max => lilscript::config::BuildProfile::Max,
+        };
+        loaded.config.apply_profile(mapped, args.effort.is_none());
+    }
     if let Some(effort) = args.effort {
         loaded.config.effort.level = effort;
+        if effort > 0
+            && matches!(
+                loaded.config.javascript.candidate_search,
+                CandidateSearch::Off
+            )
+        {
+            loaded.config.javascript.candidate_search = CandidateSearch::Production;
+        }
     }
     if let Some(source_maps) = args.source_maps {
         loaded.config.delivery.source_maps = match source_maps {
@@ -388,7 +417,11 @@ fn run() -> Result<(), String> {
         loaded.config.delivery.mode = DeliveryMode::Single;
     }
     if matches!(args.mode, BuildMode::Development) {
-        loaded.config.javascript.candidate_search = CandidateSearch::Off;
+        if args.profile.is_none() && args.effort.is_none() {
+            loaded.config.apply_fast_development();
+        } else {
+            loaded.config.javascript.candidate_search = CandidateSearch::Off;
+        }
     }
     let entries = if args.delegate_bundling {
         // The external bundler owns the other entries: build INPUT alone.

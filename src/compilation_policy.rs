@@ -660,7 +660,8 @@ pub struct OptimizationObjective {
 // Version10 refines live allocation after the completed naming tails.
 // Version11 judges private properties before local spelling enumeration.
 // Version12 bounds level-13/14 walk passes (3/6) to avoid runaway multi-pass cascades on large modules while keeping level 15+ unbounded.
-pub const WALK_SCHEDULE_VERSION: u32 = 12;
+// Version13 tightens the Brotli-5 proxy prune margin from 150 to 32 bytes to skip redundant Brotli-11 encodes on clearly losing moves.
+pub const WALK_SCHEDULE_VERSION: u32 = 13;
 
 /// The walk's budget at one effort level (architecture §9.6, §13.3–§13.4;
 /// plan M3.5): budgets are counts (AM1), never the clock.
@@ -714,7 +715,7 @@ impl WalkSchedule {
     /// wins. Generic audit and no-prune runs measure those separately.
     pub fn at(level: u8, codec: CompressionCostModel) -> Self {
         let margin = match codec {
-            CompressionCostModel::Brotli => 150,
+            CompressionCostModel::Brotli => 32,
             CompressionCostModel::Gzip | CompressionCostModel::Raw => 0,
         };
         let (prefix, exact, passes) = match level {

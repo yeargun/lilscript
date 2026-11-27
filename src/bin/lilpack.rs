@@ -20,6 +20,25 @@ impl ObjectiveArg {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ProfileArg {
+    Dev,
+    Fast,
+    Balanced,
+    Max,
+}
+
+impl ProfileArg {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Dev => "dev",
+            Self::Fast => "fast",
+            Self::Balanced => "balanced",
+            Self::Max => "max",
+        }
+    }
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "lilpack")]
 #[command(about = "Bundle and serve Lilscript applications with an integrated Vite engine.")]
@@ -98,6 +117,10 @@ struct BuildArgs {
     /// Primary LilScript size objective (raw, gzip, or brotli).
     #[arg(long, value_enum, value_name = "CODEC")]
     objective: Option<ObjectiveArg>,
+
+    /// High-level LilScript build profile (dev, fast, balanced, or max).
+    #[arg(long, value_enum, value_name = "PROFILE")]
+    profile: Option<ProfileArg>,
 
     /// Keep the final Vite output unminified.
     #[arg(long)]
@@ -187,6 +210,9 @@ fn run() -> Result<(), String> {
             }
             if let Some(objective) = args.objective {
                 command.arg("--objective").arg(objective.as_str());
+            }
+            if let Some(profile) = args.profile {
+                command.arg("--profile").arg(profile.as_str());
             }
             if args.no_minify {
                 command.arg("--no-minify");

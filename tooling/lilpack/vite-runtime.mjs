@@ -152,6 +152,9 @@ function compileLilscript(file, options) {
   if (options.objective && options.command === "build") {
     args.push("--objective", options.objective);
   }
+  if (options.profile && options.command === "build") {
+    args.push("--profile", options.profile);
+  }
   if (wantMap) {
     args.push("--source-maps", "inline");
   }
@@ -293,6 +296,7 @@ function parseArguments(argv) {
     vite: path.resolve(values.get("--vite")),
     config: values.get("--config"),
     objective: values.get("--objective") ?? null,
+    profile: values.get("--profile") ?? null,
     base: values.get("--base") ?? "/",
     host: values.get("--host") ?? "127.0.0.1",
     port: Number(values.get("--port") ?? (command === "preview" ? "4173" : "5173")),
