@@ -146,6 +146,22 @@ pub fn measure(bytes: &[u8], model: CompressionCostModel) -> Result<usize, Strin
     }
 }
 
+/// Explicit inspection route under custom codec settings (e.g. robustness probes).
+pub fn measure_with_settings(
+    bytes: &[u8],
+    model: CompressionCostModel,
+    settings: &CodecSettings,
+) -> Result<usize, String> {
+    settings.validate()?;
+    match model {
+        CompressionCostModel::Raw => Ok(bytes.len()),
+        CompressionCostModel::Gzip | CompressionCostModel::Brotli => {
+            measure_admitted_with(bytes, model, settings, &mut AllocationBudget::new(None))
+                .map_err(|error| format!("canonical candidate measurement failed: {error:?}"))
+        }
+    }
+}
+
 /// One artifact's delivered size under every canonical codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct JavaScriptTransferSizes {

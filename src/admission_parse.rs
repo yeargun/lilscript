@@ -586,13 +586,31 @@ pub(crate) fn canonical_program(program: &Program<'_>) -> (Vec<Canon>, Vec<(u32,
         ));
     }
     // The list folds (`if(c)return a;return b`) never apply at the top level,
-    // where `return` is not allowed; empty statements are dropped with spans.
+    // where `return` is not allowed; empty statements are dropped with spans,
+    // and top-level sequence expression statements flatten like `statement_list`.
     let mut kept = Vec::with_capacity(statements.len());
     let mut kept_spans = Vec::with_capacity(spans.len());
     for (statement, span) in statements.into_iter().zip(spans) {
-        if statement != Canon::Other("empty") {
-            kept.push(statement);
-            kept_spans.push(span);
+        if statement == Canon::Other("empty") {
+            continue;
+        }
+        match statement {
+            Canon::Expr(value) => match *value {
+                Canon::Sequence(items) => {
+                    for item in items {
+                        kept.push(Canon::Expr(boxed(item)));
+                        kept_spans.push(span);
+                    }
+                }
+                other => {
+                    kept.push(Canon::Expr(boxed(other)));
+                    kept_spans.push(span);
+                }
+            },
+            other => {
+                kept.push(other);
+                kept_spans.push(span);
+            }
         }
     }
     (kept, kept_spans)

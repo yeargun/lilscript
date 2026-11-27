@@ -618,8 +618,7 @@ fn single_expression_helpers_inline_only_where_the_arguments_keep_their_order() 
 
 #[test]
 fn inlined_bodies_repeat_only_arguments_whose_value_cannot_change() {
-    let javascript = compile_optimized(
-        r#"
+    let source = r#"
         extern void show(JsValue value);
         JsValue path(JsValue a, JsValue b) {
             return JS.add(JS.add(JS.add(JS.add("M", JS.add(a, b)), " l"), a), JS.add(" h", a));
@@ -637,15 +636,18 @@ fn inlined_bodies_repeat_only_arguments_whose_value_cannot_change() {
         show(twice(next()));
         show(twice(7));
         show(twice(next()));
-        "#,
-        PRISTINE,
-    );
+        "#;
+    let javascript = compile_optimized(source, PRISTINE);
+    let raw = compile_optimized(source, &format!("objective.codecs=\"raw\"\n{PRISTINE}"));
     // `path` reads `a` three times: its argument is a parameter no other
-    // function reaches. `twice(7)` copies the literal and folds; a call
-    // argument is never repeated, so `twice(next())` stays a call.
+    // function reaches. `twice(7)` copies the literal and folds under raw;
+    // under Brotli, keeping `show(c(7))` can be smaller when `show(c(` repeats.
+    // A call argument is never repeated, so `twice(next())` stays a call.
     assert!(javascript.contains("+80)+\" l\"+"), "{javascript}");
-    assert!(javascript.contains("show(14)"), "{javascript}");
+    assert!(raw.contains("+80)+\" l\"+"), "{raw}");
+    assert!(raw.contains("show(14)"), "{raw}");
     assert_eq!(run(&javascript, SHOW), "\"M83 l3 h3\"\n2\n14\n4\n");
+    assert_eq!(run(&raw, SHOW), "\"M83 l3 h3\"\n2\n14\n4\n");
 }
 
 #[test]
@@ -933,13 +935,18 @@ fn constructions_through_a_field_initializer_are_their_literals() {
         "#,
         PRISTINE,
     );
-    // Every construction is its literal, and the initializer is gone.
+    // Every construction is its literal, and the initializer is gone (private
+    // fields may be mangled to short own names like `a`/`b`).
     assert!(
-        javascript.contains("{x:1,y:2}") && javascript.contains("{x:seed(),y:0}"),
+        (javascript.contains("{x:1,y:2}") && javascript.contains("{x:seed(),y:0}"))
+            || (javascript.contains("{a:1,b:2}") && javascript.contains("{a:seed(),b:0}")),
         "{javascript}"
     );
     assert!(
-        !javascript.contains(".x=") && !javascript.contains(".y="),
+        !javascript.contains(".x=")
+            && !javascript.contains(".y=")
+            && !javascript.contains(".a=")
+            && !javascript.contains(".b="),
         "{javascript}"
     );
     assert_eq!(

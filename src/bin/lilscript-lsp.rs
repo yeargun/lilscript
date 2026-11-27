@@ -1428,7 +1428,7 @@ mod tests {
 
     #[test]
     fn reports_the_compilers_unsupported_refusals_with_spans() {
-        let source = "class Loader{async int load(){return 1;}}print(1);";
+        let source = "extern class Host{}class Loader extends Host{}print(1);";
         let saved = SavedFile::new("unsupported", source);
         for result in [
             diagnostics(Some(&saved.uri), source),
@@ -1438,9 +1438,9 @@ mod tests {
             assert_eq!(result[0]["source"], "lilscript");
             assert_eq!(
                 result[0]["message"],
-                "unsupported source: suspending method conversion"
+                "unsupported source: a class with a host ancestor needs an init"
             );
-            assert_eq!(range_text(source, &result[0]), "int load(){return 1;}");
+            assert_eq!(range_text(source, &result[0]), "class Loader extends Host{}");
         }
     }
 

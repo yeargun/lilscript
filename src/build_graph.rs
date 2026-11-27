@@ -168,6 +168,7 @@ mod tests {
                 std::env::temp_dir().join(format!("lilscript-d3-{label}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(&root).unwrap();
+            let root = root.canonicalize().unwrap_or(root);
             Self(root)
         }
         fn write(&self, name: &str, text: &str) -> PathBuf {

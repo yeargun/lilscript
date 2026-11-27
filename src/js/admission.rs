@@ -32,7 +32,7 @@ pub(crate) fn digest(
             vec![],
         ))])
     } else {
-        admission_parse::digest(&body)
+        admission_parse::digest(&admission_parse::statement_list(body))
     }
 }
 

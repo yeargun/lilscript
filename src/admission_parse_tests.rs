@@ -109,9 +109,9 @@ fn a_structure_mismatch_names_its_statements() {
     let expected = digest(&canonical("f();if(c){g();h()}k()", false));
     let refusal = admit(&expected, "f();if(c)g();h();k()", false).unwrap_err();
     assert!(refusal.0.contains("top-level statements"), "{}", refusal.0);
-    let refusal = admit(&expected, "f();if(c){g(),h()}k()", false).unwrap_err();
+    let refusal = admit(&expected, "f();if(!c){g();h()}k()", false).unwrap_err();
     assert!(refusal.0.contains("different structure"), "{}", refusal.0);
-    assert!(refusal.0.contains("if(c){g(),h()}"), "{}", refusal.0);
+    assert!(refusal.0.contains("if(!c){g();h()}"), "{}", refusal.0);
     assert!(admit(&expected, "f();c&&(g(),0);if(c){g();h()}k()", false).is_err());
     assert!(admit(&expected, "f();if(c){g();h()}k()", false).is_ok());
 }

@@ -1862,33 +1862,38 @@ impl<'a> Printer<'a, '_, '_> {
         if function.arrow {
             self.text("=>");
             // `=>(a,b,v)` is `=>{a;b;return v}` for plain expression
-            // statements (admission folds both into one sequence).
-            if let (false, [leading @ .., Statement::Return(Some(value))]) = (
-                function.strict,
-                &self.module.regions[function.body.index()].statements[absorbed..],
-            ) {
-                let module = self.module;
-                let plain = |statement: &Statement| match statement {
-                    Statement::Evaluate(value) => match &module.expressions[value.index()] {
-                        Expr::Binary { op: Binary::And | Binary::Or, .. } => false,
-                        Expr::Unary { op: Unary::Void, .. } => false,
-                        Expr::Assign { target, value } => !(matches!(module.expressions[target.index()], Expr::Binding(_))
-                            && matches!(module.expressions[value.index()], Expr::Conditional { .. })),
-                        Expr::Sequence(_) => false,
-                        _ => true,
-                    },
-                    _ => false,
-                };
-                if !leading.is_empty() && leading.iter().all(plain) {
-                    self.text("(");
-                    for statement in leading {
-                        let Statement::Evaluate(item) = statement else { unreachable!() };
-                        self.expression(*item, 2);
-                        self.text(",");
+            // statements (admission folds both into one sequence). Controlled
+            // by `logical_statements` so raw seeds it on while Brotli/gzip keep
+            // `return` when its dictionary encoding wins and challenge it on
+            // when the sequence form shrinks the whole artifact.
+            if self.module.logical_statements {
+                if let (false, [leading @ .., Statement::Return(Some(value))]) = (
+                    function.strict,
+                    &self.module.regions[function.body.index()].statements[absorbed..],
+                ) {
+                    let module = self.module;
+                    let plain = |statement: &Statement| match statement {
+                        Statement::Evaluate(value) => match &module.expressions[value.index()] {
+                            Expr::Binary { op: Binary::And | Binary::Or, .. } => false,
+                            Expr::Unary { op: Unary::Void, .. } => false,
+                            Expr::Assign { target, value } => !(matches!(module.expressions[target.index()], Expr::Binding(_))
+                                && matches!(module.expressions[value.index()], Expr::Conditional { .. })),
+                            Expr::Sequence(_) => false,
+                            _ => true,
+                        },
+                        _ => false,
+                    };
+                    if !leading.is_empty() && leading.iter().all(plain) {
+                        self.text("(");
+                        for statement in leading {
+                            let Statement::Evaluate(item) = statement else { unreachable!() };
+                            self.expression(*item, 2);
+                            self.text(",");
+                        }
+                        self.expression(*value, 2);
+                        self.text(")");
+                        return;
                     }
-                    self.expression(*value, 2);
-                    self.text(")");
-                    return;
                 }
             }
             // `=>value` is `=>{return value}`. Its body cannot begin with `{`.
@@ -2296,7 +2301,7 @@ impl<'a> Printer<'a, '_, '_> {
             },
             _ => false,
         };
-        if statements.len() >= 2 && statements.iter().all(plain) {
+        if self.module.logical_statements && statements.len() >= 2 && statements.iter().all(plain) {
             let Statement::Evaluate(first) = statements[0] else { unreachable!() };
             let group = self.statement_needs_group(first, 0);
             if group {

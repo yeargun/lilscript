@@ -157,8 +157,15 @@ fn execute_host_artifacts(
     std::fs::write(&interface, header).unwrap();
     std::fs::write(&host, HOST_C).unwrap();
     let mut executions = Vec::new();
-    for compiler in compilers() {
-        for (profile, optimization, instrumentation) in [
+    let active_compilers = compilers();
+    let mut expected_runs = 0usize;
+    let asan_flags: &[&str] = if cfg!(target_os = "macos") {
+        &["-fsanitize=address", "-fno-omit-frame-pointer"]
+    } else {
+        &["-fsanitize=address,leak", "-fno-omit-frame-pointer"]
+    };
+    for compiler in active_compilers {
+        let mut profiles: Vec<(&str, &str, &[&str])> = vec![
             ("O0", "-O0", &[][..]),
             ("O2", "-O2", &[][..]),
             (
@@ -166,12 +173,12 @@ fn execute_host_artifacts(
                 "-O2",
                 &["-fsanitize=undefined", "-fno-sanitize-recover=all"][..],
             ),
-            (
-                "asan-lsan",
-                "-O1",
-                &["-fsanitize=address,leak", "-fno-omit-frame-pointer"][..],
-            ),
-        ] {
+        ];
+        if asan_runnable(&compiler) {
+            profiles.push(("asan-lsan", "-O1", asan_flags));
+        }
+        expected_runs += profiles.len();
+        for (profile, optimization, instrumentation) in profiles {
             let stem = format!("{}-{profile}", compiler.family);
             let program_object = directory.0.join(format!("{stem}-program.o"));
             let host_object = directory.0.join(format!("{stem}-host.o"));
@@ -215,7 +222,7 @@ fn execute_host_artifacts(
             drop(bytes);
             let mut run = Command::new(&executable);
             run.env("UBSAN_OPTIONS", "halt_on_error=1")
-                .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
+                .env("ASAN_OPTIONS", asan_options())
                 .env("LSAN_OPTIONS", "exitcode=23");
             let invocation = format!("{run:?}");
             let started = Instant::now();
@@ -247,7 +254,7 @@ fn execute_host_artifacts(
             }));
         }
     }
-    assert_eq!(executions.len(), 8);
+    assert_eq!(executions.len(), expected_runs);
     executions
 }
 

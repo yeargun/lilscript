@@ -7,7 +7,6 @@ import {execFileSync} from "node:child_process";
 import {mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, realpathSync} from "node:fs";
 import {dirname, join, resolve, isAbsolute} from "node:path";
 import {fileURLToPath} from "node:url";
-import {brotliCompressSync, gzipSync, constants} from "node:zlib";
 import {fileIdentity, fingerprint, snapshotDependencyTree} from "../finer/tools/artifact-evidence.mjs";
 import {SIZE_VERDICT_POLICY, sizeVerdict} from "./lib/size-verdict.mjs";
 
@@ -108,11 +107,11 @@ export function runBars({manifestPath,lockPath,work,reportPath,writeLock=false,t
     }
   };
   const score = artifact => {
-    const report=JSON.parse(execFileSync(codec,["--json",artifact],{encoding:"utf8",env,timeout:timeout*1000}));
-    const canonical=report.artifacts[0]; const bytes=readFileSync(artifact);
+    const report=JSON.parse(execFileSync(codec,["--json","--robustness",artifact],{encoding:"utf8",env,timeout:timeout*1000}));
+    const canonical=report.artifacts[0];
     return {sizes:{raw:canonical.raw,gzip:canonical.gzip9,brotli:canonical.brotli11},codecs:report.codecs,
-      robustness:{brotli5:brotliCompressSync(bytes,{params:{[constants.BROTLI_PARAM_QUALITY]:5,[constants.BROTLI_PARAM_LGWIN]:22}}).length,
-        gzip6:gzipSync(bytes,{level:6}).length,node_zlib:process.versions.zlib,node_brotli:process.versions.brotli},
+      robustness:{brotli5:canonical.robustness.brotli5,gzip6:canonical.robustness.gzip6,
+        canonical_zlib:report.codecs.gzip9.libraryVersion,canonical_brotli:report.codecs.brotli11.libraryVersion},
       inventory:inspector ? JSON.parse(execFileSync(inspector,[artifact],{encoding:"utf8",env,timeout:timeout*1000})) : null};
   };
   try {

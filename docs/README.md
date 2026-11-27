@@ -35,6 +35,8 @@ If two pages disagree, use the higher authority and fix the lower one.
 |---|---|
 | Product intent and non-goals | [Why LilScript](../why-lilscript.md) → [mission](knowledge/mission.md) |
 | What exists and what is green | [Current status](current-status.md) |
+| Compiler design navigation pointer | [Compiler design](compiler-design.md) · [Future architecture](future-architecture.md) |
+| Flat, typed `lil2-*` library stack design | [lil2 design](lil2/design.md) |
 | The 2026-09-24 release: sizes against the last release and against Terser, Oxc/Rolldown and esbuild, plus compile times | [Release report](reports/2026-09-24-release.md) |
 | Syntax or semantics the compiler accepts today | [Language v0.1](language-v0.1.md) |
 | The target language contract (version 1: rules R1–R18, each clause tagged with its task and status) | [Language v1](language.md) |

@@ -254,17 +254,22 @@ impl<'a> GraphClient<'a> {
         else {
             return json!([]);
         };
+        let open_uris = document_uris(documents);
         self.inspect(request_uri(params).unwrap_or(""),documents,|checked,module| {
             let Some(symbol) = symbol_at(checked,module,span) else { return json!([]); };
             let mut locations = Vec::new();
             for (owner, syntax) in checked.syntax.iter().enumerate() {
                 let view = checked.semantics.view(owner).unwrap();
                 let input = &checked.modules.modules[owner];
+                let uri = open_uris
+                    .get(&input.path)
+                    .map(|uri| (*uri).to_owned())
+                    .unwrap_or_else(|| path_uri(&input.path));
                 let mut spans = BTreeSet::new();
                 lilscript::ast_walk::each_identifier(syntax,&mut |ident| {
                     if view.identifier_symbol(ident.id)==Some(symbol) {spans.insert((ident.span.start,ident.span.end));}
                 });
-                for (start,end) in spans {locations.push(json!({"uri":path_uri(&input.path),"range":span_range(input.source,Span::new(start,end))}));}
+                for (start,end) in spans {locations.push(json!({"uri":uri,"range":span_range(input.source,Span::new(start,end))}));}
             }
             Value::Array(locations)
         }).ok().flatten().unwrap_or_else(|| references_result(params,documents))
@@ -286,6 +291,7 @@ impl<'a> GraphClient<'a> {
         let (word, span) = byte_offset(&document.text, line, character)
             .and_then(|offset| word_at(&document.text, offset))
             .ok_or_else(|| failure("select an identifier"))?;
+        let open_uris = document_uris(documents);
         let result=self.inspect(request_uri(params).unwrap_or(""),documents,|checked,module| {
             let symbol=symbol_at(checked,module,span).ok_or_else(||failure("select a checked value binding"))?;
             let source = &checked.syntax[module];
@@ -327,7 +333,12 @@ impl<'a> GraphClient<'a> {
                         }
                     }
                 }
-                if !edits.is_empty() { changes.insert(path_uri(&input.path),Value::Array(edits.into_iter().map(|((start,end),name)|
+                if !edits.is_empty() {
+                    let uri = open_uris
+                        .get(&input.path)
+                        .map(|uri| (*uri).to_owned())
+                        .unwrap_or_else(|| path_uri(&input.path));
+                    changes.insert(uri,Value::Array(edits.into_iter().map(|((start,end),name)|
                     json!({"range":span_range(input.source,Span::new(start,end)),"newText":name})).collect())); }
             }
             Ok(json!({"changes":changes}))
@@ -336,6 +347,15 @@ impl<'a> GraphClient<'a> {
     }
 }
 
+fn document_uris(documents: &HashMap<String, Document>) -> BTreeMap<PathBuf, &str> {
+    documents
+        .keys()
+        .filter_map(|uri| {
+            let path = file_uri_path(uri)?.canonicalize().ok()?;
+            Some((path, uri.as_str()))
+        })
+        .collect()
+}
 fn buffers(documents: &HashMap<String, Document>) -> BTreeMap<PathBuf, &str> {
     documents
         .iter()

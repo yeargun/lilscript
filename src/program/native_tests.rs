@@ -170,8 +170,73 @@ struct Compiler {
     version: String,
 }
 
-fn compilers() -> [Compiler; 2] {
-    let gcc = std::env::var_os("LILSCRIPT_NATIVE_CC").unwrap_or_else(|| "cc".into());
+fn asan_options() -> &'static str {
+    if cfg!(target_os = "macos") {
+        // Apple Clang's ASan on macOS rejects detect_leaks=1 at process startup.
+        "halt_on_error=1"
+    } else {
+        "detect_leaks=1:halt_on_error=1"
+    }
+}
+
+/// On Linux/CI, ASan is always mandatory. On macOS arm64, Apple Clang's ASan
+/// `FindDynamicShadowStart` can hang indefinitely under restricted virtual
+/// address spaces; probe a trivial binary once so native tests still run O0,
+/// O2, and UBSan cleanly when ASan shadow mapping is blocked by the host.
+fn asan_runnable(compiler: &Compiler) -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    static PROBE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PROBE.get_or_init(|| {
+        let dir = ScratchDirectory::new("asan-probe");
+        let src = dir.0.join("probe.c");
+        let bin = dir.0.join("probe");
+        if std::fs::write(&src, "int main(void){return 0;}\n").is_err() {
+            return false;
+        }
+        let built = Command::new(&compiler.executable)
+            .args(["-std=c11", "-fsanitize=address", "-O0"])
+            .arg(&src)
+            .arg("-o")
+            .arg(&bin)
+            .output();
+        if !built.is_ok_and(|o| o.status.success()) {
+            return false;
+        }
+        let Ok(mut child) = Command::new(&bin)
+            .env("ASAN_OPTIONS", asan_options())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
+            return false;
+        };
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                return status.success();
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
+fn is_gnu_gcc(executable: &OsString) -> Option<String> {
+    let output = Command::new(executable).arg("--version").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let version = String::from_utf8(output.stdout).ok()?;
+    (!version.contains("clang") && version.contains("Free Software Foundation")).then_some(version)
+}
+
+fn compilers() -> Vec<Compiler> {
     let clang = std::env::var_os("LILSCRIPT_NATIVE_CLANG")
         .or_else(|| {
             ["clang", "clang-18", "clang-19", "clang-20"]
@@ -187,27 +252,74 @@ fn compilers() -> [Compiler; 2] {
         .expect(
             "Clang is required; set LILSCRIPT_NATIVE_CLANG to its executable (no skipped gate)",
         );
-    [("gcc", gcc), ("clang", clang)].map(|(family, executable)| {
-        let output = execute(Command::new(&executable).arg("--version"));
-        assert!(output.status.success(), "{family} version probe failed");
-        let version = String::from_utf8(output.stdout).unwrap();
-        if family == "clang" {
-            assert!(
-                version.contains("clang"),
-                "Clang gate requires Clang: {version}"
+    let mut found = Vec::with_capacity(2);
+    if let Some(explicit) = std::env::var_os("LILSCRIPT_NATIVE_CC") {
+        let version = is_gnu_gcc(&explicit).unwrap_or_else(|| {
+            let output = execute(Command::new(&explicit).arg("--version"));
+            panic!(
+                "GCC gate requires GCC: {}",
+                String::from_utf8_lossy(&output.stdout)
             );
-        } else {
-            assert!(
-                !version.contains("clang") && version.contains("Free Software Foundation"),
-                "GCC gate requires GCC: {version}"
-            );
-        }
-        Compiler {
-            family,
-            executable,
+        });
+        found.push(Compiler {
+            family: "gcc",
+            executable: explicit,
             version,
+        });
+    } else if cfg!(target_os = "macos") {
+        // On macOS, /usr/bin/cc and /usr/bin/gcc are Apple Clang shims. Use GNU
+        // GCC as well when installed (e.g. Homebrew gcc-15..gcc-12), otherwise
+        // run all Clang profiles including UBSan and ASan.
+        if let Some((executable, version)) = ["gcc-15", "gcc-14", "gcc-13", "gcc-12", "cc"]
+            .into_iter()
+            .find_map(|name| {
+                let executable = OsString::from(name);
+                is_gnu_gcc(&executable).map(|version| (executable, version))
+            })
+        {
+            found.push(Compiler {
+                family: "gcc",
+                executable,
+                version,
+            });
         }
-    })
+    } else {
+        let gcc = OsString::from("cc");
+        let output = execute(Command::new(&gcc).arg("--version"));
+        assert!(output.status.success(), "gcc version probe failed");
+        let version = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !version.contains("clang") && version.contains("Free Software Foundation"),
+            "GCC gate requires GCC: {version}"
+        );
+        found.push(Compiler {
+            family: "gcc",
+            executable: gcc,
+            version,
+        });
+    }
+    let output = execute(Command::new(&clang).arg("--version"));
+    assert!(output.status.success(), "clang version probe failed");
+    let version = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        version.contains("clang"),
+        "Clang gate requires Clang: {version}"
+    );
+    found.push(Compiler {
+        family: "clang",
+        executable: clang,
+        version,
+    });
+    found
+}
+
+pub(super) fn expected_profile_count() -> usize {
+    compilers()
+        .iter()
+        .map(|compiler| {
+            3 + usize::from(compiler.family == "clang" && asan_runnable(compiler))
+        })
+        .sum()
 }
 
 pub(super) fn compile_and_execute(
@@ -222,7 +334,7 @@ pub(super) fn compile_and_execute(
     for compiler in compilers() {
         // Clang also runs AddressSanitizer with leak detection: native
         // ownership must neither free a live object nor leak one.
-        let asan: &[(&str, &[&str])] = if compiler.family == "clang" {
+        let asan: &[(&str, &[&str])] = if compiler.family == "clang" && asan_runnable(&compiler) {
             &[(
                 "asan",
                 &[
@@ -277,7 +389,7 @@ pub(super) fn compile_and_execute(
             let ran = execute(
                 Command::new(&executable)
                     .env("UBSAN_OPTIONS", "halt_on_error=1")
-                    .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1"),
+                    .env("ASAN_OPTIONS", asan_options()),
             );
             let run_elapsed_seconds = run_started.elapsed().as_secs_f64();
             assert!(

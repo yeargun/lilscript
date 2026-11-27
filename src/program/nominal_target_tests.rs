@@ -218,8 +218,8 @@ fn qualify(
     let executions = compile_and_execute(&c, expected, case);
     assert_eq!(
         executions.len(),
-        7,
-        "two compilers, O0/O2/UBSan, and Clang ASan"
+        super::native_tests::expected_profile_count(),
+        "expected native compiler/sanitizer profiles"
     );
 
     let mut javascript = Vec::new();

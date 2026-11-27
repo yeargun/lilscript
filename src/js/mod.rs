@@ -3235,14 +3235,60 @@ impl Module {
         budget: &mut AllocationBudget<'_>,
     ) -> Result<usize, AllocationError> {
         let mut counts = budget.filled(AllocationClass::Scratch, self.bindings.len(), (0u32, 0u32))?;
-        self.walk_mentions(&mut vec![self.root], &mut Vec::new(), budget, |binding, write| {
-            let count = &mut counts[binding.index()];
-            if write {
-                count.1 = count.1.saturating_add(1);
-            } else {
-                count.0 = count.0.saturating_add(1);
+        let mut reachable = budget.filled(AllocationClass::Scratch, self.expressions.len(), false)?;
+        {
+            use crate::compilation_policy::WorkKind::Analysis;
+            let mut regions = vec![self.root];
+            let mut pending: Vec<ExprId> = Vec::new();
+            loop {
+                if let Some(id) = pending.pop() {
+                    budget.work(Analysis, 1)?;
+                    reachable[id.index()] = true;
+                    let expression = &self.expressions[id.index()];
+                    match expression {
+                        Expr::Binding(binding) => {
+                            let count = &mut counts[binding.index()];
+                            count.0 = count.0.saturating_add(1);
+                        }
+                        Expr::Assign { target, value } => {
+                            if let Expr::Binding(binding) = self.expressions[target.index()] {
+                                reachable[target.index()] = true;
+                                let count = &mut counts[binding.index()];
+                                count.1 = count.1.saturating_add(1);
+                                pending.push(*value);
+                                continue;
+                            }
+                        }
+                        _ => {}
+                    }
+                    for function in expression.created_functions() {
+                        regions.push(self.functions[function.index()].body);
+                    }
+                    let _ = expression.visit_children(|child| {
+                        pending.push(child);
+                        Ok::<_, ()>(())
+                    });
+                    continue;
+                }
+                let Some(region) = regions.pop() else {
+                    break;
+                };
+                for statement in &self.regions[region.index()].statements {
+                    budget.work(Analysis, 1)?;
+                    if let Statement::ForIn { binding, .. } | Statement::ForOf { binding, .. } =
+                        statement
+                    {
+                        let count = &mut counts[binding.index()];
+                        count.1 = count.1.saturating_add(1);
+                    }
+                    statement.visit_expressions(|root| pending.push(root));
+                    statement.visit_regions(|child| regions.push(child));
+                    if let Statement::Function { function, .. } = statement {
+                        regions.push(self.functions[function.index()].body);
+                    }
+                }
             }
-        })?;
+        }
         for export in &self.exports {
             counts[export.binding.index()] = (u32::MAX, u32::MAX);
         }
@@ -3254,6 +3300,9 @@ impl Module {
         // value in another such temporary: a struct update that snapshots
         // mutable locals (`Object.assign((s={},o=a,s),e,{c:o})`).
         for index in 0..self.expressions.len() {
+            if !reachable[index] {
+                continue;
+            }
             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
             let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) = &self.expressions[index] else {
                 continue;
@@ -3339,6 +3388,9 @@ impl Module {
             }
         }
         for index in 0..self.expressions.len() {
+            if !reachable[index] {
+                continue;
+            }
             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
             let Expr::Sequence(items) = &self.expressions[index] else {
                 continue;
@@ -3376,6 +3428,9 @@ impl Module {
         // `f((t=v,a),t)` is `f(a,v)` when that write and read are all of `t`
         // and evaluating `v` and `a` changes nothing the other could see.
         for index in 0..self.expressions.len() {
+            if !reachable[index] {
+                continue;
+            }
             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
             let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) = &self.expressions[index] else {
                 continue;

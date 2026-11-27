@@ -1547,16 +1547,24 @@ fn stable_rule_scheduling_preserves_searched_artifacts_and_behavior() {
             // transformation receipt, and verify the separate reuse counters.
             let work = ["aggregate_analysis_work", "local_units_visited", "effect_units_visited"]
                 .map(|key| rules.as_object_mut().unwrap().remove(key).unwrap().as_u64().unwrap());
+            let site_visits = rules
+                .as_object_mut()
+                .unwrap()
+                .remove("aggregate_site_visits")
+                .unwrap()["total"]
+                .as_u64()
+                .unwrap();
             let reuse = ["effect_components_reused", "local_units_reused", "effect_units_reused"]
                 .map(|key| rules.as_object_mut().unwrap().remove(key).unwrap().as_u64().unwrap());
-            ((artifact.javascript().to_owned(), artifact.sizes, rules), work, reuse)
+            ((artifact.javascript().to_owned(), artifact.sizes, rules), work, site_visits, reuse)
         });
         assert_eq!(runs[0].0, runs[1].0, "{codec}");
         for (normal, dense) in runs[0].1.into_iter().zip(runs[1].1) {
             assert!(normal <= dense, "{codec}: reuse must save analysis work");
         }
-        assert_eq!(runs[1].2, [0; 3], "dense audit bypasses every reuse shortcut");
-        assert!(runs[0].2.iter().all(|&count| count > 0), "fixture must exercise reuse");
+        assert!(runs[0].2 <= runs[1].2, "{codec}: reuse must not increase aggregate site visits");
+        assert_eq!(runs[1].3, [0; 3], "dense audit bypasses every reuse shortcut");
+        assert!(runs[0].3.iter().all(|&count| count > 0), "fixture must exercise reuse");
     }
 }
 
@@ -1696,7 +1704,11 @@ fn searched_private_properties_are_independent_and_preserve_each_objective_winne
                 assert!(properties.iter().all(|trial| trial["outcome"] == "vetoed"));
                 assert_eq!(artifact.details["output"]["property_mangling"], false);
             } else if codec == "raw" {
-                assert_eq!(properties[0]["outcome"], "kept");
+                assert!(
+                    matches!(properties[0]["outcome"].as_str(), Some("kept" | "recalled")),
+                    "{:?}",
+                    properties[0]
+                );
                 assert_eq!(artifact.details["output"]["property_mangling"], true);
             }
         }

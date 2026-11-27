@@ -30,11 +30,15 @@ fn original_product_module_composes_with_retained_factory_callbacks_in_one_progr
     }
     let modules = crate::module::discover_modules(&directory.0.join(ENTRY)).unwrap();
     assert_eq!(modules.modules.len(), FILES.len());
+    let canonical_root = directory
+        .0
+        .canonicalize()
+        .unwrap_or_else(|_| directory.0.clone());
     let mut source_rows = Vec::new();
     for module in &modules.modules {
         let name = module
             .path
-            .strip_prefix(&directory.0)
+            .strip_prefix(&canonical_root)
             .unwrap()
             .to_str()
             .unwrap();

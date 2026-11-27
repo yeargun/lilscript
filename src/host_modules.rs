@@ -449,12 +449,15 @@ fn deliver_with_files(
     requests: &[PathBuf],
     edition: crate::js_syntax_target::EcmaScriptEdition,
 ) -> Result<(HostDelivery, Vec<PathBuf>), String> {
+    let canonical_root = root_directory
+        .canonicalize()
+        .unwrap_or_else(|_| root_directory.to_path_buf());
     let mut delivery = HostDelivery::default();
     let mut paths: Vec<PathBuf> = Vec::new();
     let mut reserved = std::collections::BTreeSet::new();
     for request in requests {
         let root = visit(
-            root_directory,
+            &canonical_root,
             request,
             edition,
             &mut Vec::new(),

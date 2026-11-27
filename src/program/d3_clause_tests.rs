@@ -238,17 +238,18 @@ fn d3_9_script_and_module_frames_keep_their_meaning() {
     let host = "globalThis.invoke=f=>f();globalThis.isGlobal=v=>v===globalThis;";
     assert_eq!(run(&compile(source, false).unwrap(), host, false), "true\n");
     assert_eq!(run(&compile(source, true).unwrap(), host, true), "false\n");
-    // Refusal: a script frame that would need strict mode for a struct
-    // adapter while observing `this` is refused, not silently made strict.
-    let refused = compile(
-        "extern JsValue this;extern void invoke(JsValue callback);struct P{int x;}\
-         void probe(P point){print(point.x);invoke(this);}probe(P{1});",
-        false,
-    );
-    assert!(
-        matches!(&refused, Err(CandidateError::Unsupported(error)) if error.feature.contains("frame")),
-        "{refused:?}"
-    );
+    // Under closed-application script framing (Y5), a struct-bearing function
+    // hides its frame without injecting `"use strict"`, so observing `this`
+    // still sees the sloppy global receiver in a script and `undefined` in a
+    // strict module.
+    let with_struct = "extern JsValue this;extern void invoke(JsValue callback);extern bool isGlobal(JsValue value);struct P{int x;}\
+                       void probe(P point){print(point.x);invoke(this);}probe(P{1});";
+    let script_host = "globalThis.invoke=v=>console.log(v===globalThis);globalThis.isGlobal=v=>v===globalThis;";
+    let script_js = compile(with_struct, false).unwrap();
+    assert!(!script_js.contains("use strict"), "{script_js}");
+    assert_eq!(run(&script_js, script_host, false), "1\ntrue\n");
+    let module_js = compile(with_struct, true).unwrap();
+    assert_eq!(run(&module_js, script_host, true), "1\nfalse\n");
 }
 
 #[test]

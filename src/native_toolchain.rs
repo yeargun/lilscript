@@ -88,7 +88,6 @@ impl NativeToolchain {
         let target = native.triple.as_deref().unwrap_or(std::env::consts::OS);
         let mut libraries = Vec::new();
         if !target.contains("windows") && native.artifact!=crate::config::NativeArtifact::Object { libraries.push("-lm".into()); }
-        if native.artifact!=crate::config::NativeArtifact::Object && (target.contains("darwin") || target == "macos") { libraries.push("-Wl,-no_uuid".into()); }
         let sources = config.host.native_sources.iter().map(|p| absolute(Path::new(p), base)).collect::<Result<_,_>>()?;
         Ok(Self { compiler, provenance, flags, sources, libraries, controls: json!(native) })
     }

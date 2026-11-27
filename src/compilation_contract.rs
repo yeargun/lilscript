@@ -43,7 +43,7 @@ pub struct JavaScriptUnsafeAssumptions {
     pub unconstructed_callbacks: bool,
     /// A property whose name matches `^_(?!_)` and is not preserved is private
     /// to the program wherever it occurs, so one program-wide map may rename
-    /// it (Terser's `mangle.properties.regex`, as posthog-js builds with it).
+    /// it (matching Terser's `mangle.properties.regex` convention).
     pub private_underscore_properties: bool,
     /// No value is `document.all`, the one object that is `== null`: a loose
     /// null test is exactly a test for `null` or `undefined` (Terser's compress

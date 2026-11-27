@@ -910,7 +910,10 @@ fn checked_integer_folds_preserve_native_overflow_division_and_binary64_multipli
                 let (c, header) = compiler.take_qualified_native_artifact(receipt).unwrap();
                 assert!(header.is_empty());
                 let observations = crate::program::native_tests::compile_and_execute(&c, expected, name);
-                assert_eq!(observations.len(), 7);
+                assert_eq!(
+                    observations.len(),
+                    crate::program::native_tests::expected_profile_count()
+                );
             }
             assert_eq!(compiler.finish().retained_bytes(), 0);
         },

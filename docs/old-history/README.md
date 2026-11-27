@@ -17,6 +17,7 @@ The [active checklist](../migration/index.md) and [active plan](../migration/pla
 | [Architecture snapshot](knowledge/compilation/current-architecture.md) | The superseded 2026-09-24 description of the code |
 | [Finer status](finer/status.md) | The historical 2026-09-02 standings and leads |
 | [Previous objective pointer](finer/objective.md) | How the previous documents defined authority |
+| [jQuery differential harness](port-migrations/jquerylil-harness/README.md) | Archived differential jsdom harness for jquerylil |
 
 [manifest.json](manifest.json) records each original path, its source revision/hash and its archived hash. Archive edits are limited to the historical banner and navigation links; code examples are preserved. Local links are rebased, and a link to removed source code uses its pinned Git revision. Existing inaccurate dates or stale claims are retained as evidence, not silently corrected.
 

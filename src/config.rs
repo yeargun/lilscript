@@ -1801,10 +1801,10 @@ pub struct JavaScriptConfig {
     /// not in `mangle.preserve_properties` is private to the program: member
     /// reads and writes on any value, object-literal keys and class members are
     /// renamed through one program-wide map, the way Terser's
-    /// `mangle.properties.regex` treats them (posthog-js's own build relies on
-    /// it). Dynamic keys (`o[k]`, `"_x" in o`, strings passed to host functions)
-    /// are not renamed. False by default: it is a naming contract the port
-    /// states, never something the compiler can prove.
+    /// `mangle.properties.regex` treats them. Dynamic keys (`o[k]`, `"_x" in o`,
+    /// strings passed to host functions) are not renamed. False by default: it
+    /// is a naming contract the port states, never something the compiler can
+    /// prove.
     pub assume_private_underscore_properties: bool,
     /// No value the program meets is `document.all`, the one host object
     /// that is `== null` (HTMLDDA). A loose null test is then exactly a test

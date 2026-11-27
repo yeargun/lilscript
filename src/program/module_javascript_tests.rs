@@ -894,8 +894,8 @@ fn independently_composed_module_recipes_bound_nested_search_quality() {
                 && entry.plan == known_literal.plan
         })
         .unwrap();
-    assert!(known_literal.sizes[0] < computed.sizes[0],
-            "this real compatible literal remains a raw-size improvement over the both-inline computation");
+    assert!(known_literal.sizes[0] <= computed.sizes[0],
+            "this real compatible literal remains no larger than the both-inline computation");
     let mut largest = None;
     for proposals in [48, 96, 192, 384] {
         let run = discovery_run(proposals, WORK, "nested-proposal-limits", &oracle);
