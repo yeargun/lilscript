@@ -7,8 +7,8 @@ use clap::{Parser, ValueEnum};
 use serde_json::{json, Value};
 
 use lilscript::config::{
-    load_project_config, CandidateSearch, DeliveryMode, JavaScriptFormat, LoadedConfig,
-    ProjectConfig, CompressionCostModel,
+    load_project_config, CandidateSearch, CompressionCostModel, DeliveryMode, JavaScriptFormat,
+    LoadedConfig, ProjectConfig, SourceMaps,
 };
 use lilscript::module::EntrySource;
 use lilscript::package::write_lockfile;
@@ -57,6 +57,20 @@ enum FormatArg {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+enum ObjectiveArg {
+    Raw,
+    Gzip,
+    Brotli,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum SourceMapsArg {
+    Off,
+    Inline,
+    External,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum ExplainFormat {
     Human,
     Json,
@@ -96,6 +110,18 @@ struct Args {
     /// `[target.javascript] format`.
     #[arg(long, value_enum, value_name = "FORMAT")]
     format: Option<FormatArg>,
+
+    /// Primary JavaScript size objective; overrides `[objective] codecs`.
+    #[arg(long, value_enum, value_name = "CODEC")]
+    objective: Option<ObjectiveArg>,
+
+    /// Optimization effort level (0-16); overrides `[effort] level`.
+    #[arg(long, value_name = "LEVEL")]
+    effort: Option<u8>,
+
+    /// Emit JavaScript source maps; overrides `[delivery] source_maps`.
+    #[arg(long, value_enum, value_name = "MODE")]
+    source_maps: Option<SourceMapsArg>,
 
     /// Check the requested target without searching, writing files or running a C compiler.
     #[arg(long = "check")]
@@ -301,6 +327,23 @@ fn run() -> Result<(), String> {
             FormatArg::Iife => JavaScriptFormat::Iife,
             FormatArg::Umd => JavaScriptFormat::Umd,
             FormatArg::Bare => JavaScriptFormat::Bare,
+        };
+    }
+    if let Some(objective) = args.objective {
+        loaded.config.objective.codecs = vec![match objective {
+            ObjectiveArg::Raw => CompressionCostModel::Raw,
+            ObjectiveArg::Gzip => CompressionCostModel::Gzip,
+            ObjectiveArg::Brotli => CompressionCostModel::Brotli,
+        }];
+    }
+    if let Some(effort) = args.effort {
+        loaded.config.effort.level = effort;
+    }
+    if let Some(source_maps) = args.source_maps {
+        loaded.config.delivery.source_maps = match source_maps {
+            SourceMapsArg::Off => SourceMaps::Off,
+            SourceMapsArg::Inline => SourceMaps::Inline,
+            SourceMapsArg::External => SourceMaps::External,
         };
     }
     if args.delegate_bundling {
@@ -551,8 +594,16 @@ fn build(
                 return write_objective_deliveries(args, entries, config, &result, requested);
             }
             let selected = javascript()?;
-            if selected.layout().is_none() && args.out_dir.is_none() {
-                write_or_print(args.output.as_deref(), selected.javascript())
+            if (selected.layout().is_none()
+                || (args.delegate_bundling && selected.files().len() == 1))
+                && args.out_dir.is_none()
+            {
+                let code = if selected.files().len() == 1 {
+                    selected.files()[0].code.as_str()
+                } else {
+                    selected.javascript()
+                };
+                write_or_print(args.output.as_deref(), code)
             } else {
                 write_delivery(args, entries, config, &result, selected, primary)
             }
@@ -1704,6 +1755,24 @@ mod tests {
         );
         assert!(summary.contains("951.6 ms total"), "{summary}");
         assert!(!summary.contains("raw winner"), "{summary}");
+    }
+
+    #[test]
+    fn cli_objective_effort_and_source_maps_flags_parse() {
+        let args = Args::try_parse_from([
+            "lilscript",
+            "input.lil",
+            "--objective",
+            "gzip",
+            "--effort",
+            "12",
+            "--source-maps",
+            "inline",
+        ])
+        .unwrap();
+        assert!(matches!(args.objective, Some(ObjectiveArg::Gzip)));
+        assert_eq!(args.effort, Some(12));
+        assert!(matches!(args.source_maps, Some(SourceMapsArg::Inline)));
     }
 }
 

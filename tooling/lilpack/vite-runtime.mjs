@@ -4,9 +4,27 @@ import { pathToFileURL } from "node:url";
 
 const options = parseArguments(process.argv.slice(2));
 const vite = await import(pathToFileURL(options.vite).href);
-const plugin = lilscriptPlugin(options);
 
-if (options.command === "dev") {
+if (options.command === "preview") {
+  const server = await vite.preview({
+    root: options.root,
+    base: options.base,
+    configFile: false,
+    clearScreen: false,
+    build: {
+      outDir: options.outDir,
+    },
+    preview: {
+      host: options.host,
+      port: options.port,
+      strictPort: true,
+      open: options.open,
+    },
+  });
+  console.log("\n  Lilpack preview server");
+  server.printUrls();
+} else if (options.command === "dev") {
+  const plugin = lilscriptPlugin(options);
   const server = await vite.createServer({
     root: options.root,
     base: options.base,
@@ -26,6 +44,7 @@ if (options.command === "dev") {
   console.log("\n  Lilpack dev server");
   server.printUrls();
 } else {
+  const plugin = lilscriptPlugin(options);
   await vite.build({
     root: options.root,
     base: options.base,
@@ -91,9 +110,9 @@ function lilscriptPlugin(options) {
       trackDependencies(file, dependencies, ownerDependencies, dependencyOwners);
       for (const dependency of dependencies) this.addWatchFile(dependency);
 
-      let code = compileLilscript(file, options);
+      let { code, map } = compileLilscript(file, options);
       if (options.command === "dev") code = addHotBoundary(code);
-      return { code, map: null };
+      return { code, map };
     },
 
     handleHotUpdate(context) {
@@ -122,18 +141,36 @@ function lilscriptPlugin(options) {
 }
 
 function compileLilscript(file, options) {
-  const result = invokeCompiler(
-    file,
-    [
-      "--target",
-      "js-module",
-      "--mode",
-      options.command === "dev" ? "development" : "production",
-      "--delegate-bundling",
-    ],
-    options,
+  const wantMap = options.command === "dev" || options.sourcemap;
+  const args = [
+    "--target",
+    "js-module",
+    "--mode",
+    options.command === "dev" ? "development" : "production",
+    "--delegate-bundling",
+  ];
+  if (options.objective && options.command === "build") {
+    args.push("--objective", options.objective);
+  }
+  if (wantMap) {
+    args.push("--source-maps", "inline");
+  }
+  const result = invokeCompiler(file, args, options);
+  return wantMap ? extractInlineSourceMap(result.stdout) : { code: result.stdout, map: null };
+}
+
+function extractInlineSourceMap(output) {
+  const match = output.match(
+    /\r?\n\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z0-9+/=]+)\s*$/u,
   );
-  return result.stdout;
+  if (!match || match.index === undefined) return { code: output, map: null };
+  const code = output.slice(0, match.index);
+  try {
+    const map = JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
+    return { code, map };
+  } catch {
+    return { code: output, map: null };
+  }
 }
 
 function compilerDependencies(file, options) {
@@ -227,7 +264,7 @@ function parseArguments(argv) {
   let command;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
-    if (argument === "dev" || argument === "build") {
+    if (argument === "dev" || argument === "build" || argument === "preview") {
       command = argument;
     } else if (["--open", "--sourcemap", "--no-minify"].includes(argument)) {
       flags.add(argument);
@@ -241,19 +278,24 @@ function parseArguments(argv) {
     }
   }
   if (!command) throw new Error("missing Lilpack command");
-  for (const required of ["--entry", "--root", "--compiler", "--vite"]) {
-    if (!values.has(required)) throw new Error(`missing ${required}`);
+  const required =
+    command === "preview"
+      ? ["--root", "--out-dir", "--vite"]
+      : ["--entry", "--root", "--compiler", "--vite"];
+  for (const key of required) {
+    if (!values.has(key)) throw new Error(`missing ${key}`);
   }
   return {
     command,
-    entry: path.resolve(values.get("--entry")),
+    entry: values.has("--entry") ? path.resolve(values.get("--entry")) : null,
     root: path.resolve(values.get("--root")),
-    compiler: path.resolve(values.get("--compiler")),
+    compiler: values.has("--compiler") ? path.resolve(values.get("--compiler")) : null,
     vite: path.resolve(values.get("--vite")),
     config: values.get("--config"),
+    objective: values.get("--objective") ?? null,
     base: values.get("--base") ?? "/",
     host: values.get("--host") ?? "127.0.0.1",
-    port: Number(values.get("--port") ?? "5173"),
+    port: Number(values.get("--port") ?? (command === "preview" ? "4173" : "5173")),
     outDir: values.get("--out-dir"),
     open: flags.has("--open"),
     sourcemap: flags.has("--sourcemap"),

@@ -54,6 +54,71 @@ assert.doesNotMatch(bundle, /:\s*number/u);
 assert.doesNotMatch(bundle, /\.ts["']/u);
 assert.doesNotMatch(bundle, /modulepreload|MutationObserver/u);
 
+const distMap = path.join(verification, "dist-map");
+execFileSync(
+  lilpack,
+  [
+    "build",
+    path.join(app, "main.lil"),
+    "--root",
+    app,
+    "--out-dir",
+    distMap,
+    "--sourcemap",
+    "--objective",
+    "brotli",
+  ],
+  {
+    cwd: root,
+    env: { ...process.env, LILSCRIPT_COMPILER: compiler },
+    stdio: "inherit",
+  },
+);
+const mapManifest = JSON.parse(
+  await readFile(path.join(distMap, "lilpack.manifest.json"), "utf8"),
+);
+const sourceMap = JSON.parse(
+  await readFile(path.join(distMap, `${mapManifest["index.html"].file}.map`), "utf8"),
+);
+assert.equal(sourceMap.version, 3);
+assert.ok(
+  Array.isArray(sourceMap.sources) &&
+    sourceMap.sources.some((source) => source.endsWith("main.lil")),
+  `expected Lilscript source map to preserve main.lil, got ${JSON.stringify(sourceMap.sources)}`,
+);
+
+const previewPort = await freePort();
+const preview = spawn(
+  lilpack,
+  ["preview", "--root", app, "--out-dir", dist, "--port", String(previewPort)],
+  {
+    cwd: root,
+    env: { ...process.env, LILSCRIPT_COMPILER: compiler },
+    stdio: ["ignore", "pipe", "pipe"],
+  },
+);
+let previewOutput = "";
+preview.stdout.on("data", (chunk) => (previewOutput += chunk));
+preview.stderr.on("data", (chunk) => (previewOutput += chunk));
+try {
+  const previewBase = `http://127.0.0.1:${previewPort}`;
+  await waitFor(async () => (await fetch(previewBase)).ok, 15_000);
+  const previewHtml = await fetchText(`${previewBase}/`);
+  assert.match(previewHtml, /assets\/index-/u);
+  const previewJs = await fetchText(`${previewBase}/${manifest["index.html"].file}`);
+  assert.equal(previewJs, bundle);
+} catch (error) {
+  throw new Error(`${error.message}\nLilpack preview output:\n${previewOutput}`, {
+    cause: error,
+  });
+} finally {
+  preview.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => preview.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 2_000)),
+  ]);
+}
+
 const port = await freePort();
 const server = spawn(
   lilpack,

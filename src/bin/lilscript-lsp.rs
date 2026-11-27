@@ -188,23 +188,6 @@ fn handle_request(request: Request, documents: &HashMap<String, Document>, graph
     }
 }
 
-fn publish_diagnostics(
-    connection: &Connection,
-    uri: &str,
-    source: &str,
-    version: Option<i64>,
-) -> Result<(), Box<dyn Error + Send + Sync>> {
-    send_notification(
-        connection,
-        "textDocument/publishDiagnostics",
-        json!({
-            "uri": uri,
-            "version": version,
-            "diagnostics": diagnostics(Some(uri), source)
-        }),
-    )
-}
-
 fn send_notification(
     connection: &Connection,
     method: &str,
