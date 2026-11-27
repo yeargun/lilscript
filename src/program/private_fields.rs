@@ -443,15 +443,12 @@ export int run(int k) {
         let mut budget = AllocationBudget::new(None);
         let plan = Plan::new(&program, &[], true, &mut budget).unwrap();
 
-        let class_id = |name: &str| {
-            program
-                .classes
-                .iter()
-                .find(|c| c.name == name)
-                .unwrap()
-                .identity
-        };
-        let wide = class_id("Wide");
+        assert_eq!(program.classes.len(), 4);
+        assert_eq!(program.classes[0].name, "Wide");
+        assert_eq!(program.classes[1].name, "Base");
+        assert_eq!(program.classes[2].name, "SubA");
+        assert_eq!(program.classes[3].name, "SubB");
+        let wide = program.classes[0].identity;
         let slot59 = plan
             .slot(
                 FieldRef {
@@ -468,9 +465,9 @@ export int run(int k) {
 
         // Inherited field must get the exact same color on Base, SubA, and SubB,
         // and sibling subclasses SubA and SubB may reuse the same short color for their own fields.
-        let base = class_id("Base");
-        let sub_a = class_id("SubA");
-        let sub_b = class_id("SubB");
+        let base = program.classes[1].identity;
+        let sub_a = program.classes[2].identity;
+        let sub_b = program.classes[3].identity;
         let base_c0 = plan
             .slot(
                 FieldRef {
