@@ -741,3 +741,88 @@ fn an_exported_function_may_take_a_struct_array_it_only_reads() {
         );
     }
 }
+
+#[test]
+fn unique_struct_in_array_mutates_in_place_while_aliased_snapshots_stay_copy_on_write() {
+    let unique_source = r#"
+        struct Item { int id; bool active; int score; }
+        export int run(int n, int idx) {
+            Item[] items = [Item { 1, true, 10 }, Item { 2, true, 20 }];
+            items[idx].active = false;
+            items[1].score = items[1].score + n;
+            int bonus = if (items[0].active) { 100 } else { 0 };
+            return bonus + items[1].score;
+        }
+    "#;
+    let unique_js = output(unique_source, true, true).unwrap();
+    assert!(
+        unique_js.contains("[1]=!1") || unique_js.contains("[1]=false"),
+        "expected direct in-place tuple field store, got:\n{unique_js}"
+    );
+    assert_eq!(
+        execute(&unique_js, "", "console.log(library.run(5, 0));"),
+        json!([25])
+    );
+
+    // Taking a snapshot into a local must preserve copy-on-write semantics.
+    let aliased_source = r#"
+        struct Item { int id; bool active; }
+        export int run(int idx) {
+            Item[] items = [Item { 1, true }];
+            Item snap = items[idx];
+            items[idx].active = false;
+            int a = if (snap.active) { 10 } else { 0 };
+            int b = if (items[idx].active) { 1 } else { 0 };
+            return a + b;
+        }
+    "#;
+    let aliased_js = output(aliased_source, true, true).unwrap();
+    assert_eq!(
+        execute(&aliased_js, "", "console.log(library.run(0));"),
+        json!([10])
+    );
+
+    // Spreading an array of structs creates shallow aliases and must also keep copy-on-write.
+    let spread_source = r#"
+        struct Item { int id; bool active; }
+        export int run() {
+            Item[] items = [Item { 1, true }];
+            Item[] copy = [...items];
+            items[0].active = false;
+            int a = if (copy[0].active) { 10 } else { 0 };
+            int b = if (items[0].active) { 1 } else { 0 };
+            return a + b;
+        }
+    "#;
+    let spread_js = output(spread_source, true, true).unwrap();
+    assert_eq!(
+        execute(&spread_js, "", "console.log(library.run());"),
+        json!([10])
+    );
+}
+
+#[test]
+fn typed_array_spread_skips_snapshot_when_trailing_elements_are_mutation_free() {
+    let pure_source = "export int[] append(int[] xs, int y) { return [...xs, y]; }";
+    let pure_js = output(pure_source, true, true).unwrap();
+    assert_eq!(
+        pure_js.matches("...").count(),
+        1,
+        "expected a single direct spread without snapshot copy, got:\n{pure_js}"
+    );
+    assert_eq!(
+        execute(&pure_js, "", "console.log(library.append([1, 2], 3));"),
+        json!([[1, 2, 3]])
+    );
+
+    // Mutating `xs` in a later element must still snapshot `xs` first.
+    let mutating_source = r#"
+        int bump(int[] xs) { xs.push(99); return 7; }
+        export int[] appendMut(int[] xs) { return [...xs, bump(xs)]; }
+    "#;
+    let mutating_js = output(mutating_source, true, true).unwrap();
+    assert_eq!(
+        execute(&mutating_js, "", "console.log(library.appendMut([1, 2]));"),
+        json!([[1, 2, 7]])
+    );
+}

@@ -900,7 +900,10 @@ fn prepare_delivery_in(
     if let Some(contract) = policy.delivery() {
         module.consumer_annotations = contract.container.annotations;
         if contract.container.lazy_functions
-            && crate::js::delivery::spell_lazy_functions(module)
+            && crate::js::delivery::spell_lazy_functions(
+                module,
+                contract.container.lazy_functions_min_bytes,
+            )
             && module.print_forms.is_some()
         {
             module.refresh_print_choices(

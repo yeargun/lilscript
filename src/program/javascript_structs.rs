@@ -496,6 +496,25 @@ impl Formation<'_, '_, '_, '_, '_> {
             let target = self.place(context, root)?;
             return self.expression(js::Expr::Assign { target, value });
         }
+        // When every struct along the projection path is globally uniquely
+        // owned (never snapshotted, copied, spread, or exposed across a host
+        // boundary), mutate the leaf slot directly instead of rebuilding the
+        // enclosing tuple array on every write.
+        if path
+            .iter()
+            .all(|recipe| self.storage.unique_schema(recipe.schema))
+        {
+            let mut target = self.place(context, root)?;
+            for recipe in path.iter().rev() {
+                self.work(1)?;
+                target = self.slot(target, recipe.slot)?;
+            }
+            self.drop_scratch(path)?;
+            return self.expression(js::Expr::Assign {
+                target,
+                value: replacement,
+            });
+        }
         let mut checked_place = self.place(context, root)?;
         for recipe in path.iter().rev() {
             self.work(1)?;

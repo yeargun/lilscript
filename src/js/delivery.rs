@@ -4639,7 +4639,10 @@ fn verify(
 /// that reads a frame (`this`, `arguments`, `super`, direct `eval`) keeps its
 /// arrow, and the functions its body creates are the root frame's. Returns
 /// whether the tree changed.
-pub(crate) fn spell_lazy_functions(module: &mut Module) -> bool {
+pub(crate) fn spell_lazy_functions(module: &mut Module, min_bytes: usize) -> bool {
+    let eligible = |module: &Module, function: FunctionId| {
+        min_bytes == 0 || estimated_function_body_bytes(module, function) >= min_bytes
+    };
     let mut changed = false;
     let root = module.root.index();
     for index in 0..module.regions[root].statements.len() {
@@ -4656,6 +4659,7 @@ pub(crate) fn spell_lazy_functions(module: &mut Module) -> bool {
         if !module.functions[function.index()].arrow
             || module.settled.get(binding.index()).copied().flatten() != Some(0)
             || !module.frame_free(function)
+            || !eligible(module, function)
         {
             continue;
         }
@@ -4676,7 +4680,9 @@ pub(crate) fn spell_lazy_functions(module: &mut Module) -> bool {
             if let Expr::Function(function) = *expression {
                 if module.functions[function.index()].arrow {
                     if module.frame_free(function) {
-                        arrows.push(function);
+                        if eligible(module, function) {
+                            arrows.push(function);
+                        }
                     } else {
                         regions.push(module.functions[function.index()].body);
                     }
@@ -4693,6 +4699,43 @@ pub(crate) fn spell_lazy_functions(module: &mut Module) -> bool {
         changed = true;
     }
     changed
+}
+
+/// Fast deterministic body-weight estimate (in approximate minified JS bytes)
+/// used by `[delivery] lazy_functions_min_bytes` to keep tiny helpers as arrows
+/// while converting large cold function bodies to `function` for deferred parsing.
+fn estimated_function_body_bytes(module: &Module, function: FunctionId) -> usize {
+    let mut bytes = 0usize;
+    let mut regions = vec![module.functions[function.index()].body];
+    let mut expressions = Vec::new();
+    while let Some(region) = regions.pop() {
+        let statements = &module.regions[region.index()].statements;
+        bytes = bytes.saturating_add(statements.len().saturating_mul(6));
+        for statement in statements {
+            statement.visit_expressions(|root| expressions.push(root));
+            statement.visit_regions(|child| regions.push(child));
+        }
+        while let Some(id) = expressions.pop() {
+            let expr = &module.expressions[id.index()];
+            bytes = bytes.saturating_add(match expr {
+                Expr::Literal(Literal::String(text)) => text.storage_bytes().saturating_add(2),
+                Expr::Template(parts) => parts
+                    .iter()
+                    .map(|part| match part {
+                        TemplatePart::String(text) => text.storage_bytes(),
+                        TemplatePart::Expression(_) => 4,
+                    })
+                    .sum::<usize>()
+                    .saturating_add(2),
+                _ => 4,
+            });
+            let _ = expr.visit_children(|child| {
+                expressions.push(child);
+                Ok::<_, ()>(())
+            });
+        }
+    }
+    bytes
 }
 
 #[cfg(test)]

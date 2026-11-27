@@ -236,6 +236,10 @@ impl DeliveryContract {
     }
 }
 
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
 /// Container metadata owns no semantic program; every emitted byte is scored.
 #[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
 pub struct ContainerContract {
@@ -243,6 +247,10 @@ pub struct ContainerContract {
     /// Functions created while a file loads are spelled `function`, which
     /// engines parse on first call (`[delivery] lazy_functions`).
     pub lazy_functions: bool,
+    /// Minimum estimated body weight (bytes) when `lazy_functions` is enabled.
+    /// `0` converts every load-time arrow (preserving byte-identical default).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub lazy_functions_min_bytes: usize,
     pub source_maps: crate::config::SourceMaps,
     pub sources_content: bool,
     pub source_root: Option<String>,
@@ -306,6 +314,7 @@ impl ContainerContract {
                 .transpose()?,
             annotations: self.annotations,
             lazy_functions: self.lazy_functions,
+            lazy_functions_min_bytes: self.lazy_functions_min_bytes,
             global_binding: self.global_binding,
             es_module_marker: self.es_module_marker,
             exports: self.exports,

@@ -18,6 +18,7 @@ pub(super) enum StorageDemand {
 #[derive(Default)]
 pub(super) struct StorageProofs {
     unique: Vec<CellId>,
+    unique_schemas: Vec<usize>,
     transfers: Vec<(UnitId, OpId, ValueId)>,
     borrowed: Vec<UnitId>,
     stack_cells: Vec<CellId>,
@@ -104,6 +105,9 @@ impl StorageProofs {
     }
     pub fn unique(&self, cell: CellId) -> bool {
         self.unique.binary_search(&cell).is_ok()
+    }
+    pub fn unique_schema(&self, schema: usize) -> bool {
+        self.unique_schemas.binary_search(&schema).is_ok()
     }
     pub fn transfers(&self, unit: UnitId, op: OpId, value: ValueId) -> bool {
         self.transfers.binary_search(&(unit, op, value)).is_ok()
@@ -263,6 +267,7 @@ impl StorageProofs {
                 budget.push(AllocationClass::Scratch, &mut result.unique, id)?;
             }
         }
+        prove_unique_schemas(program, uses, seal, &mut result.unique_schemas, budget)?;
         Ok(result)
     }
 }
@@ -461,4 +466,412 @@ fn fresh(
         }
         _ => Ok(false),
     }
+}
+
+/// Prove which closed private value-struct schemas are globally uniquely owned
+/// (every instance is born fresh, stored into at most one container/cell slot,
+/// never snapshotted, shallow-copied via array spread/slice, or exposed across
+/// an export/foreign/dynamic boundary). When every schema on a field path is
+/// uniquely owned, aggregate field writes (`arr[i].f = v`) can update the leaf
+/// tuple slot in place (`arr[i][slot] = v`) without rebuilding the tuple.
+fn prove_unique_schemas(
+    program: &Program<'_>,
+    uses: &UseIndex,
+    seal: Seal,
+    out: &mut Vec<usize>,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), AllocationError> {
+    use crate::check::Type;
+    use crate::primitive::Intrinsic;
+
+    let count = program.structs.len();
+    if count == 0 || seal != Seal::Module {
+        return Ok(());
+    }
+    let mut eligible = budget.filled(AllocationClass::Scratch, count, true)?;
+    let mut by_nominal = budget.vector(AllocationClass::Scratch, count)?;
+    for (index, def) in program.structs.iter().enumerate() {
+        budget.work(WorkKind::Analysis, 1)?;
+        by_nominal.push((def.identity, index));
+        if !def.type_parameters.is_empty() {
+            eligible[index] = false;
+        }
+    }
+    by_nominal.sort_unstable_by_key(|(id, _)| *id);
+
+    let schema_of = |id: NominalId| -> Option<usize> {
+        by_nominal
+            .binary_search_by_key(&id, |(known, _)| *known)
+            .ok()
+            .map(|pos| by_nominal[pos].1)
+    };
+    let direct_schema = |ty: &Type<'_>| -> Option<usize> {
+        match ty {
+            Type::Struct(decl) => schema_of(decl.identity),
+            Type::Nullable(inner) => match inner.as_ref() {
+                Type::Struct(decl) => schema_of(decl.identity),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    fn disqualify_type(
+        ty: &Type<'_>,
+        by_nominal: &[(NominalId, usize)],
+        eligible: &mut [bool],
+        depth: usize,
+    ) {
+        if depth >= 32 {
+            for flag in eligible.iter_mut() {
+                *flag = false;
+            }
+            return;
+        }
+        match ty {
+            Type::Struct(decl) => {
+                if let Ok(pos) = by_nominal.binary_search_by_key(&decl.identity, |(id, _)| *id) {
+                    eligible[by_nominal[pos].1] = false;
+                }
+            }
+            Type::StructInstance { declaration, args } => {
+                if let Ok(pos) =
+                    by_nominal.binary_search_by_key(&declaration.identity, |(id, _)| *id)
+                {
+                    eligible[by_nominal[pos].1] = false;
+                }
+                for arg in args {
+                    disqualify_type(arg, by_nominal, eligible, depth + 1);
+                }
+            }
+            Type::Array(inner)
+            | Type::Record(inner)
+            | Type::Set(inner)
+            | Type::Task(inner)
+            | Type::Generator(inner) => {
+                disqualify_type(inner, by_nominal, eligible, depth + 1);
+            }
+            Type::Map(k, v) => {
+                disqualify_type(k, by_nominal, eligible, depth + 1);
+                disqualify_type(v, by_nominal, eligible, depth + 1);
+            }
+            Type::Nullable(inner) => {
+                disqualify_type(inner.as_ref(), by_nominal, eligible, depth + 1);
+            }
+            Type::Union(items) | Type::Intersection(items) => {
+                for item in items {
+                    disqualify_type(item, by_nominal, eligible, depth + 1);
+                }
+            }
+            Type::ClassInstance { args, .. } => {
+                for arg in args {
+                    disqualify_type(arg, by_nominal, eligible, depth + 1);
+                }
+            }
+            Type::Function(sig) => {
+                for param in &sig.params {
+                    disqualify_type(&param.ty, by_nominal, eligible, depth + 1);
+                }
+                disqualify_type(&sig.return_type, by_nominal, eligible, depth + 1);
+            }
+            _ => {}
+        }
+    }
+    fn contains_struct(ty: &Type<'_>, depth: usize) -> bool {
+        if depth >= 32 {
+            return true;
+        }
+        match ty {
+            Type::Struct(_) | Type::StructInstance { .. } => true,
+            Type::Nullable(inner) => contains_struct(inner.as_ref(), depth + 1),
+            Type::Array(inner)
+            | Type::Record(inner)
+            | Type::Set(inner)
+            | Type::Task(inner)
+            | Type::Generator(inner) => contains_struct(inner, depth + 1),
+            Type::Map(k, v) => contains_struct(k, depth + 1) || contains_struct(v, depth + 1),
+            Type::Union(items) | Type::Intersection(items) => {
+                items.iter().any(|item| contains_struct(item, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    // Disqualify any struct exposed via exports, foreign bindings, or public classes.
+    for export in program.exports.iter() {
+        budget.work(WorkKind::Analysis, 1)?;
+        match export.target {
+            InterfaceTarget::Value(cell) => {
+                disqualify_type(
+                    &program.types[program.cells[cell.index()].ty.index()],
+                    &by_nominal,
+                    &mut eligible,
+                    0,
+                );
+            }
+            InterfaceTarget::Type(nominal) => {
+                if let Some(idx) = schema_of(nominal) {
+                    eligible[idx] = false;
+                }
+            }
+        }
+    }
+    for cell in program.cells.iter() {
+        budget.work(WorkKind::Analysis, 1)?;
+        if cell.binding == CellBinding::Foreign {
+            disqualify_type(
+                &program.types[cell.ty.index()],
+                &by_nominal,
+                &mut eligible,
+                0,
+            );
+        }
+    }
+    for class in program.classes.iter() {
+        budget.work(WorkKind::Analysis, 1)?;
+        if class.published || class.reflected || class.external {
+            for &(_, field_ty) in &class.fields {
+                disqualify_type(
+                    &program.types[field_ty.index()],
+                    &by_nominal,
+                    &mut eligible,
+                    0,
+                );
+            }
+        }
+    }
+
+    let intrinsic_op = |resolved: crate::primitive::ResolvedIntrinsic| match resolved {
+        crate::primitive::ResolvedIntrinsic::Property(op)
+        | crate::primitive::ResolvedIntrinsic::Method(op)
+        | crate::primitive::ResolvedIntrinsic::Constructor(op) => op,
+    };
+
+    // Inspect every operation in every unit for aliasing, shallow container
+    // copies, whole-struct escapes, or dynamic crossings.
+    for unit in &program.units {
+        let uid = unit.id();
+        let data = unit.data();
+        let unit_uses = uses.unit(uid).unwrap();
+        for (op_index, op) in data.operations.iter().enumerate() {
+            budget.work(WorkKind::Analysis, 1)?;
+            let operands = data.operands(op.operands).unwrap_or(&[]);
+
+            // Any dynamic conversion touching a struct disqualifies it.
+            if let Some(res) = op.result {
+                if matches!(
+                    program.types[data.values[res.index()].ty.index()],
+                    Type::Dynamic
+                ) {
+                    for &arg in operands {
+                        disqualify_type(
+                            &program.types[data.values[arg.index()].ty.index()],
+                            &by_nominal,
+                            &mut eligible,
+                            0,
+                        );
+                    }
+                }
+            }
+
+            // Spreading a container of structs creates shallow element aliases.
+            if matches!(
+                op.kind,
+                OperationKind::Allocate {
+                    kind: AllocationKind::SpreadArray(_),
+                    ..
+                }
+            ) {
+                for &arg in operands {
+                    disqualify_type(
+                        &program.types[data.values[arg.index()].ty.index()],
+                        &by_nominal,
+                        &mut eligible,
+                        0,
+                    );
+                }
+            }
+
+            // Disqualify structs inside containers passed to element-copying
+            // intrinsics (slice, concat, filter, etc.) or opaque/builtin calls.
+            match &op.kind {
+                OperationKind::Intrinsic(resolved) => {
+                    let safe = matches!(
+                        intrinsic_op(*resolved),
+                        Intrinsic::ArrayLength | Intrinsic::ArrayPush | Intrinsic::ArrayGet
+                    );
+                    if !safe {
+                        for &arg in operands {
+                            disqualify_type(
+                                &program.types[data.values[arg.index()].ty.index()],
+                                &by_nominal,
+                                &mut eligible,
+                                0,
+                            );
+                        }
+                    }
+                }
+                OperationKind::Call(call_id) => {
+                    let call = &data.calls[call_id.index()];
+                    let opaque_callee = match call.target {
+                        CallTarget::Intrinsic {
+                            operation,
+                            receiver,
+                        } => {
+                            let safe = matches!(
+                                intrinsic_op(operation),
+                                Intrinsic::ArrayLength | Intrinsic::ArrayPush | Intrinsic::ArrayGet
+                            );
+                            if !safe {
+                                if let Some(recv) = receiver {
+                                    disqualify_type(
+                                        &program.types[data.values[recv.index()].ty.index()],
+                                        &by_nominal,
+                                        &mut eligible,
+                                        0,
+                                    );
+                                }
+                            }
+                            !safe
+                        }
+                        CallTarget::Value { callee, .. } => matches!(
+                            program.types[data.values[callee.index()].ty.index()],
+                            Type::Dynamic
+                        ),
+                        CallTarget::Builtin(_) | CallTarget::Reference { .. } => true,
+                    };
+                    for arg in data.arguments(call.arguments).unwrap_or(&[]) {
+                        match *arg {
+                            CallArgument::Reference(place) => {
+                                let root_place = root(data, place);
+                                match data.places[root_place.index()] {
+                                    Place::Cell(cell) => disqualify_type(
+                                        &program.types[program.cells[cell.index()].ty.index()],
+                                        &by_nominal,
+                                        &mut eligible,
+                                        0,
+                                    ),
+                                    Place::Value(val) => disqualify_type(
+                                        &program.types[data.values[val.index()].ty.index()],
+                                        &by_nominal,
+                                        &mut eligible,
+                                        0,
+                                    ),
+                                    _ => {
+                                        for flag in eligible.iter_mut() {
+                                            *flag = false;
+                                        }
+                                    }
+                                }
+                            }
+                            CallArgument::Spread(val) => {
+                                disqualify_type(
+                                    &program.types[data.values[val.index()].ty.index()],
+                                    &by_nominal,
+                                    &mut eligible,
+                                    0,
+                                );
+                            }
+                            CallArgument::Value(val) if opaque_callee => {
+                                disqualify_type(
+                                    &program.types[data.values[val.index()].ty.index()],
+                                    &by_nominal,
+                                    &mut eligible,
+                                    0,
+                                );
+                            }
+                            CallArgument::Value(_) => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            // Check every operation producing a direct struct (or nullable struct) value.
+            let Some(res) = op.result else { continue };
+            let Some(schema) = direct_schema(&program.types[data.values[res.index()].ty.index()])
+            else {
+                continue;
+            };
+            if !eligible[schema] {
+                continue;
+            }
+            let res_uses = unit_uses.value_uses(res).unwrap_or(&[]);
+            match &op.kind {
+                OperationKind::Allocate {
+                    kind: AllocationKind::Struct(_),
+                    ..
+                } => {
+                    // Must have at most one consumer so two slots never alias one tuple.
+                    if res_uses.len() > 1 {
+                        eligible[schema] = false;
+                    }
+                }
+                OperationKind::Constant(Constant::Null) => {}
+                OperationKind::CopyValue => {
+                    if !fresh(program, uses, uid, res, 0, budget)? {
+                        eligible[schema] = false;
+                    }
+                }
+                OperationKind::Load(_) => {
+                    // Whole-struct loads may ONLY feed non-struct field reads or null checks.
+                    let mut ok = true;
+                    for usage in res_uses {
+                        match *usage {
+                            ValueUse::PlaceReceiver { operation, place } => {
+                                let user = &data.operations[operation.index()];
+                                let is_field_read =
+                                    matches!(
+                                        user.kind,
+                                        OperationKind::Load(_) | OperationKind::CheckPlace(_)
+                                    ) && matches!(data.places[place.index()], Place::Field { .. })
+                                        && user.result.is_none_or(|v| {
+                                            !contains_struct(
+                                                &program.types[data.values[v.index()].ty.index()],
+                                                0,
+                                            )
+                                        });
+                                if !is_field_read {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            ValueUse::Operand { operation, .. } => {
+                                let user = &data.operations[operation.index()];
+                                if !matches!(
+                                    user.kind,
+                                    OperationKind::Binary(
+                                        crate::ast::BinaryOp::Eq | crate::ast::BinaryOp::NotEq
+                                    ) | OperationKind::Unary {
+                                        op: crate::ast::UnaryOp::Not,
+                                        ..
+                                    }
+                                ) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            _ => {
+                                ok = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !ok {
+                        eligible[schema] = false;
+                    }
+                }
+                _ => {
+                    let _ = op_index;
+                    eligible[schema] = false;
+                }
+            }
+        }
+    }
+
+    for (index, &ok) in eligible.iter().enumerate() {
+        if ok {
+            budget.push(AllocationClass::Scratch, out, index)?;
+        }
+    }
+    Ok(())
 }

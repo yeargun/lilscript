@@ -1298,3 +1298,42 @@ fn d2_source_maps_keep_copied_class_field_initializer_origins() {
         work.execute(&built, "import{readFileSync}from'node:fs';import{SourceMap}from'node:module';const code=readFileSync(new URL('./main.js',import.meta.url),'utf8');const map=new SourceMap(JSON.parse(readFileSync(new URL('./main.js.map',import.meta.url),'utf8')));const offset=code.indexOf('fieldwire(');if(offset<0)throw Error('fixture');const lines=code.slice(0,offset).split('\\n');const origin=map.findEntry(lines.length-1,lines.at(-1).length);if(origin.originalSource!=='box.lil'||origin.originalLine!==2||origin.originalColumn!==10)throw Error(JSON.stringify(origin));globalThis.fieldwire=n=>n+5;const m=await import('./main.js');if(m.run()!==8)throw Error('execution');console.log('ok');");
     }
 }
+
+#[test]
+fn d2_lazy_functions_min_bytes_keeps_small_arrows_and_defers_large_bodies() {
+    let source = r#"
+        class Handler { func(int)->int run; init(func(int)->int run) { this.run = run; } }
+        Handler[] handlers = [
+            new Handler((int x) => x + 1),
+            new Handler((int x) => {
+                int a = x + 1; int b = a * 2; int c = b - 3; int d = c + 4;
+                int e = d * 5; int f = e - 6; int g = f + 7; int h = g * 8;
+                return a + b + c + d + e + f + g + h;
+            })
+        ];
+        export int run(int idx, int x) { return handlers[idx].run(x); }
+    "#;
+    let mut cfg = config("single", "esm", 13);
+    cfg.objective.codecs = vec![crate::config::CompressionCostModel::Raw];
+    cfg.optimization.inlining = Some(false);
+    cfg.delivery.lazy_functions = true;
+    cfg.delivery.lazy_functions_min_bytes = 80;
+    let built = compile_source(source, &cfg, ServiceOptions::default()).unwrap();
+    let js = built.javascript(Objective::Raw).unwrap().javascript();
+    assert!(
+        js.contains("=>"),
+        "expected tiny handler to stay an arrow under lazy_functions_min_bytes, got:\n{js}"
+    );
+    assert!(
+        js.contains("function("),
+        "expected large handler to become a lazy function under lazy_functions_min_bytes, got:\n{js}"
+    );
+
+    cfg.delivery.lazy_functions_min_bytes = 0;
+    let all_lazy = compile_source(source, &cfg, ServiceOptions::default()).unwrap();
+    let all_js = all_lazy.javascript(Objective::Raw).unwrap().javascript();
+    assert!(
+        !all_js.contains("=>"),
+        "expected min_bytes = 0 to convert all root handlers, got:\n{all_js}"
+    );
+}

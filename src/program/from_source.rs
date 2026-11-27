@@ -5684,11 +5684,19 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                     };
                     let result = self.expression(unit, region, value)?;
                     let value = if spreads {
+                        let is_typed_array = matches!(
+                            self.program.types
+                                [self.units[unit.index()].values[result.index()].ty.index()],
+                            Type::Array(_)
+                        );
+                        let trailing_may_mutate = elements[index + 1..].iter().any(|next| {
+                            !matches!(next, ArrayElement::Value(expr) if expr_is_array_mutation_free(expr))
+                        });
                         self.snapshot_spread(
                             unit,
                             region,
                             result,
-                            index + 1 < elements.len(),
+                            !is_typed_array || trailing_may_mutate,
                             value.span(),
                         )?
                     } else {
@@ -6832,11 +6840,18 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         for (index, argument) in arguments.iter().enumerate() {
             let result = self.expression(unit, region, &argument.expression)?;
             let value = if argument.spread {
+                let is_typed_array = matches!(
+                    self.program.types[self.units[unit.index()].values[result.index()].ty.index()],
+                    Type::Array(_)
+                );
+                let trailing_may_mutate = arguments[index + 1..]
+                    .iter()
+                    .any(|next| next.spread || !expr_is_array_mutation_free(&next.expression));
                 self.snapshot_spread(
                     unit,
                     region,
                     result,
-                    index + 1 < arguments.len(),
+                    !is_typed_array || trailing_may_mutate,
                     argument.span,
                 )?
             } else {
@@ -6998,4 +7013,37 @@ fn declares(statement: &Stmt<'_, '_>) -> bool {
         statement,
         Stmt::VarDecl(_, ..) | Stmt::ArrayDestructure { .. } | Stmt::RecordDestructure { .. }
     )
+}
+
+/// Conservatively prove that evaluating `expr` cannot mutate any array
+/// reference (no calls, assignments, updates, `new`, member/index getters,
+/// `await`, or spread iteration).
+fn expr_is_array_mutation_free(expr: &crate::ast::Expr<'_, '_>) -> bool {
+    match &expr.kind {
+        ExprKind::Int(..)
+        | ExprKind::Float(..)
+        | ExprKind::String(..)
+        | ExprKind::Bool(..)
+        | ExprKind::Null(..)
+        | ExprKind::Ident(_) => true,
+        ExprKind::Unary { expr, .. } => expr_is_array_mutation_free(expr),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            expr_is_array_mutation_free(lhs) && expr_is_array_mutation_free(rhs)
+        }
+        ExprKind::If {
+            condition,
+            then_value,
+            else_value,
+            ..
+        } => {
+            expr_is_array_mutation_free(condition)
+                && expr_is_array_mutation_free(then_value)
+                && expr_is_array_mutation_free(else_value)
+        }
+        ExprKind::ArrayLiteral { elements, .. } => elements.iter().all(|element| {
+            matches!(element, ArrayElement::Value(value) if expr_is_array_mutation_free(value))
+        }),
+        ExprKind::StructLiteral { values, .. } => values.iter().all(expr_is_array_mutation_free),
+        _ => false,
+    }
 }

@@ -1463,6 +1463,7 @@ impl ProjectConfig {
                 strict: library,
                 annotations: delivery.annotations,
                 lazy_functions: delivery.lazy_functions,
+                lazy_functions_min_bytes: delivery.lazy_functions_min_bytes,
                 source_maps: delivery.source_maps,
                 sources_content: delivery.sources_content,
                 source_root: delivery.source_root.clone(),
@@ -2512,6 +2513,10 @@ pub struct DeliveryConfig {
     /// V8 parses an arrow's body together with the code that creates it.
     /// Costs bytes (`function` against `=>`); off by default.
     pub lazy_functions: bool,
+    /// Minimum estimated function body weight (in bytes) when `lazy_functions`
+    /// is enabled. `0` (default) converts every load-time arrow; positive
+    /// values keep tiny hot helpers as arrows while deferring large cold bodies.
+    pub lazy_functions_min_bytes: usize,
     pub export_placement: ExportPlacement,
     pub source_maps: SourceMaps,
     pub sources_content: bool,
@@ -2561,6 +2566,7 @@ impl Default for DeliveryConfig {
             also: Vec::new(),
             annotations: ConsumerAnnotations::Off,
             lazy_functions: false,
+            lazy_functions_min_bytes: 0,
             export_placement: ExportPlacement::Auto,
             source_maps: SourceMaps::Off,
             sources_content: true,
@@ -2614,6 +2620,7 @@ pub struct AdditionalOutput {
     pub default_interop: Option<DefaultInterop>,
     pub annotations: Option<ConsumerAnnotations>,
     pub lazy_functions: Option<bool>,
+    pub lazy_functions_min_bytes: Option<usize>,
     pub export_placement: Option<ExportPlacement>,
     pub source_maps: Option<SourceMaps>,
     pub sources_content: Option<bool>,
@@ -2650,6 +2657,7 @@ impl AdditionalOutput {
             default_interop,
             annotations,
             lazy_functions,
+            lazy_functions_min_bytes,
             export_placement,
             source_maps,
             sources_content,
