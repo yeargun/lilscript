@@ -136,14 +136,22 @@ impl Rule {
             // These rewrites remove syntax while retaining operand order.
             // Source behaviour stamps and physical initialization facts are
             // consumed by placement/folding, never guessed from printed code.
-            Self::SelfMethodCalls | Self::ArrayReceiverCalls
-            | Self::EliminateAliases | Self::ForwardSingleUses
+            Self::SelfMethodCalls
+            | Self::ArrayReceiverCalls
+            | Self::EliminateAliases
+            | Self::ForwardSingleUses
             | Self::MergeDeclarations
-            | Self::TruthyNullTests | Self::FoldLiteralOperations
-            | Self::ElideUndefined | Self::DropUnreachable
-            | Self::DropBareBlocks | Self::DropDoubleNegations
-            | Self::FoldLogicalAssignments | Self::FoldLogicalReturns
-            | Self::FlattenBlocks | Self::DropRedundantInitStores | Self::FoldObjectStores
+            | Self::TruthyNullTests
+            | Self::FoldLiteralOperations
+            | Self::ElideUndefined
+            | Self::DropUnreachable
+            | Self::DropBareBlocks
+            | Self::DropDoubleNegations
+            | Self::FoldLogicalAssignments
+            | Self::FoldLogicalReturns
+            | Self::FlattenBlocks
+            | Self::DropRedundantInitStores
+            | Self::FoldObjectStores
             | Self::GroupPrototypeStores => Progress::Nodes,
             // A literal replaces a binding read without necessarily removing
             // a node. Pooling runs after this fixed point, so cannot reverse it.
@@ -159,18 +167,22 @@ impl Rule {
             Self::JoinEmptyDeclarations => Progress::DeclarationOrder,
             // Inlining admits bounded templates and nesting, forbids recursive
             // substitution, and never delivers a tree before fixed point.
-            Self::InlineExpressionFunctions | Self::InlineStatementFunctions
-            | Self::InlineSingleCalls | Self::PlaceSingleCalls => Progress::BoundedExpansion,
+            Self::InlineExpressionFunctions
+            | Self::InlineStatementFunctions
+            | Self::InlineSingleCalls
+            | Self::PlaceSingleCalls => Progress::BoundedExpansion,
             // Q1 site assignments are one-way in each fresh candidate. They
             // may increase nodes; exact final bytes decide admission afterward.
-            Self::DuplicateExpressionFunctions | Self::PrivateCallRepresentations
+            Self::DuplicateExpressionFunctions
+            | Self::PrivateCallRepresentations
             | Self::CompressStatements => Progress::SelectedRepresentation,
             // One rooted use closure removes entire dead recursive groups.
             Self::PruneDeclarations => Progress::Nodes,
-            Self::EncodeTables | Self::PackStringArrays | Self::PoolStrings => Progress::SelectedRepresentation,
+            Self::EncodeTables | Self::PackStringArrays | Self::PoolStrings => {
+                Progress::SelectedRepresentation
+            }
         }
     }
-
 }
 
 #[derive(Clone, Copy)]
@@ -219,16 +231,26 @@ pub(crate) struct Context<'a> {
 
 impl Context<'_> {
     fn folds_literals(&self) -> bool {
-        self.choices.is_none() || self.families.expression_inlining
-            || self.families.call_specialization || self.choices.is_some_and(|choices| {
-                choices.iter().any(|(key, alt)| alt != AltId(0) && matches!(key.family,
-                    ChoiceFamily::ExpressionInlining | ChoiceFamily::ConstantArguments))
+        self.choices.is_none()
+            || self.families.expression_inlining
+            || self.families.call_specialization
+            || self.choices.is_some_and(|choices| {
+                choices.iter().any(|(key, alt)| {
+                    alt != AltId(0)
+                        && matches!(
+                            key.family,
+                            ChoiceFamily::ExpressionInlining | ChoiceFamily::ConstantArguments
+                        )
+                })
             })
     }
 }
 
 #[derive(Default)]
-struct Change { edited: bool, domains: u8 }
+struct Change {
+    edited: bool,
+    domains: u8,
+}
 
 /// Complete dependency epochs for every target rule. The six local rules
 /// have narrower proved masks; all other producers conservatively depend on
@@ -240,7 +262,14 @@ struct StableRules {
     shapes: [[usize; 5]; RULE_TIMINGS.len()],
 }
 impl StableRules {
-    fn new() -> Self { Self { epochs: [0; 5], seen: [None; RULE_TIMINGS.len()], admissions: [None; RULE_TIMINGS.len()], shapes: [[0; 5]; RULE_TIMINGS.len()] } }
+    fn new() -> Self {
+        Self {
+            epochs: [0; 5],
+            seen: [None; RULE_TIMINGS.len()],
+            admissions: [None; RULE_TIMINGS.len()],
+            shapes: [[0; 5]; RULE_TIMINGS.len()],
+        }
+    }
     fn dependencies(rule: Rule) -> u8 {
         match rule {
             Rule::FoldLiteralOperations => 1 | 16, // nodes and observed-literal tables
@@ -252,28 +281,50 @@ impl StableRules {
     }
     fn stamp(&self, rule: Rule) -> Option<[u64; 5]> {
         let mask = Self::dependencies(rule);
-        Some(std::array::from_fn(|index| if mask & (1 << index) != 0 { self.epochs[index] } else { 0 }))
+        Some(std::array::from_fn(|index| {
+            if mask & (1 << index) != 0 {
+                self.epochs[index]
+            } else {
+                0
+            }
+        }))
     }
     fn stable(&self, rule: Rule) -> bool {
-        self.stamp(rule).is_some_and(|stamp| self.seen[rule as usize] == Some(stamp))
+        self.stamp(rule)
+            .is_some_and(|stamp| self.seen[rule as usize] == Some(stamp))
     }
     fn shape(module: &Module) -> [usize; 5] {
-        [module.expressions.len(), module.regions.len(), module.bindings.len(),
-            module.functions.len(), module.scopes.len()]
+        [
+            module.expressions.len(),
+            module.regions.len(),
+            module.bindings.len(),
+            module.functions.len(),
+            module.scopes.len(),
+        ]
     }
     fn admission(&self, rule: Rule, module: &Module) -> Option<crate::admission_replay::Receipt> {
         // Even a narrower semantic proof owns a journal sized from all arenas.
         (self.stable(rule) && self.shapes[rule as usize] == Self::shape(module))
-            .then(|| self.admissions[rule as usize]).flatten()
+            .then(|| self.admissions[rule as usize])
+            .flatten()
     }
     fn record(&mut self, rule: Rule, change: &Change) {
         for index in 0..5 {
             if change.domains & (1 << index) != 0 {
-                if let Some(next) = self.epochs[index].checked_add(1) { self.epochs[index] = next; }
-                else { self.epochs = [0; 5]; self.seen.fill(None); break; }
+                if let Some(next) = self.epochs[index].checked_add(1) {
+                    self.epochs[index] = next;
+                } else {
+                    self.epochs = [0; 5];
+                    self.seen.fill(None);
+                    break;
+                }
             }
         }
-        self.seen[rule as usize] = if change.edited { None } else { self.stamp(rule) };
+        self.seen[rule as usize] = if change.edited {
+            None
+        } else {
+            self.stamp(rule)
+        };
     }
 }
 
@@ -325,18 +376,27 @@ pub(crate) struct RuleSet {
     len: usize,
 }
 impl RuleSet {
-    fn new() -> Self { Self { rules: [Rule::PoolStrings; 24], len: 0 } }
+    fn new() -> Self {
+        Self {
+            rules: [Rule::PoolStrings; 24],
+            len: 0,
+        }
+    }
     fn push(&mut self, rule: Rule) {
         self.rules[self.len] = rule;
         self.len += 1;
     }
     fn extend(&mut self, rules: impl IntoIterator<Item = Rule>) {
-        for rule in rules { self.push(rule); }
+        for rule in rules {
+            self.push(rule);
+        }
     }
 }
 impl std::ops::Deref for RuleSet {
     type Target = [Rule];
-    fn deref(&self) -> &Self::Target { &self.rules[..self.len] }
+    fn deref(&self) -> &Self::Target {
+        &self.rules[..self.len]
+    }
 }
 
 pub(crate) fn tail(families: &OutputFamilies, prunes: bool) -> RuleSet {
@@ -401,8 +461,12 @@ pub(crate) fn tail(families: &OutputFamilies, prunes: bool) -> RuleSet {
 /// then root constants.
 pub(crate) fn pooling(families: &OutputFamilies) -> RuleSet {
     let mut rules = RuleSet::new();
-    if families.string_array_packing { rules.push(Rule::PackStringArrays); }
-    if families.string_pooling { rules.push(Rule::PoolStrings); }
+    if families.string_array_packing {
+        rules.push(Rule::PackStringArrays);
+    }
+    if families.string_pooling {
+        rules.push(Rule::PoolStrings);
+    }
     rules
 }
 
@@ -499,8 +563,8 @@ impl Module {
                     last_edited.set(Some(rule));
                 }
                 stable.record(rule, &change);
-                stable.admissions[rule as usize] = admission.filter(|stage|
-                    !change.edited && stage.live_bytes() == 0);
+                stable.admissions[rule as usize] =
+                    admission.filter(|stage| !change.edited && stage.live_bytes() == 0);
                 stable.shapes[rule as usize] = StableRules::shape(module);
                 head_unchanged &= !change.edited;
                 Ok(change.edited)
@@ -532,7 +596,13 @@ impl Module {
         }
         let _timing = crate::timing::JS_RULE.scope(0);
         let _rule_timing = RULE_TIMINGS[rule as usize].scope(0);
-        let lengths = [self.expressions.len(), self.regions.len(), self.bindings.len(), self.functions.len(), self.scopes.len()];
+        let lengths = [
+            self.expressions.len(),
+            self.regions.len(),
+            self.bindings.len(),
+            self.functions.len(),
+            self.scopes.len(),
+        ];
         #[cfg(any(test, debug_assertions))]
         let before = (self.clone(), self.measure(rule.progress()));
         self.open_journal_admitted(budget)?;
@@ -561,10 +631,23 @@ impl Module {
                     )));
                 }
             }
-            let next = [self.expressions.len(), self.regions.len(), self.bindings.len(), self.functions.len(), self.scopes.len()];
+            let next = [
+                self.expressions.len(),
+                self.regions.len(),
+                self.bindings.len(),
+                self.functions.len(),
+                self.scopes.len(),
+            ];
             let mut domains = journal.changed_domains();
-            for index in 0..5 { if lengths[index] != next[index] { domains |= 1 << index; } }
-            Ok(Change { edited: journal.edits() > 0, domains })
+            for index in 0..5 {
+                if lengths[index] != next[index] {
+                    domains |= 1 << index;
+                }
+            }
+            Ok(Change {
+                edited: journal.edits() > 0,
+                domains,
+            })
         })();
         journal.release(budget)?;
         outcome
@@ -587,13 +670,22 @@ impl Module {
             }
             for (index, statement) in self.regions[region.index()].statements.iter().enumerate() {
                 nodes += 1;
-                if matches!(progress, Progress::DeclarationOrder) && matches!(statement, Statement::Let { value: None, .. }) {
+                if matches!(progress, Progress::DeclarationOrder)
+                    && matches!(statement, Statement::Let { value: None, .. })
+                {
                     observations += index;
                 }
                 statement.visit_regions(|child| regions.push(child));
                 if let Statement::Function { function, .. } = statement {
                     functions += 1;
-                    if matches!(progress, Progress::Names) && !matches!(self.functions[function.index()].name, FunctionName::Unobserved) { observations += 1; }
+                    if matches!(progress, Progress::Names)
+                        && !matches!(
+                            self.functions[function.index()].name,
+                            FunctionName::Unobserved
+                        )
+                    {
+                        observations += 1;
+                    }
                     regions.push(self.functions[function.index()].body);
                 }
                 statement.visit_expressions(|root| pending.push(root));
@@ -602,7 +694,13 @@ impl Module {
                     let node = &self.expressions[id.index()];
                     observations += usize::from(match progress {
                         Progress::BindingReads => matches!(node, Expr::Binding(_)),
-                        Progress::Operators => matches!(node, Expr::Binary { op: Binary::StrictEqual | Binary::StrictNotEqual, .. }),
+                        Progress::Operators => matches!(
+                            node,
+                            Expr::Binary {
+                                op: Binary::StrictEqual | Binary::StrictNotEqual,
+                                ..
+                            }
+                        ),
                         Progress::MemberReads => matches!(node, Expr::Member { .. }),
                         Progress::Objects => matches!(node, Expr::Object(_)),
                         Progress::Calls => matches!(node, Expr::Call { .. }),
@@ -610,7 +708,14 @@ impl Module {
                     });
                     for function in node.created_functions() {
                         functions += 1;
-                        if matches!(progress, Progress::Names) && !matches!(self.functions[function.index()].name, FunctionName::Unobserved) { observations += 1; }
+                        if matches!(progress, Progress::Names)
+                            && !matches!(
+                                self.functions[function.index()].name,
+                                FunctionName::Unobserved
+                            )
+                        {
+                            observations += 1;
+                        }
                         regions.push(self.functions[function.index()].body);
                     }
                     let _ = node.visit_children(|child| {
@@ -620,8 +725,18 @@ impl Module {
                 }
             }
         }
-        if matches!(progress, Progress::Operators) { (nodes, observations) }
-        else { (if matches!(progress, Progress::Nodes) { functions } else { observations }, nodes) }
+        if matches!(progress, Progress::Operators) {
+            (nodes, observations)
+        } else {
+            (
+                if matches!(progress, Progress::Nodes) {
+                    functions
+                } else {
+                    observations
+                },
+                nodes,
+            )
+        }
     }
 
     fn run_rule(
@@ -787,7 +902,8 @@ impl Module {
             }
             Rule::EncodeTables => {
                 if let Some(choices) = choices {
-                    let _ = self.encode_tables_with_laziness(choices, context.rules.lazy_data, budget)?;
+                    let _ =
+                        self.encode_tables_with_laziness(choices, context.rules.lazy_data, budget)?;
                 }
             }
         }
@@ -800,9 +916,19 @@ mod contract_tests {
     use super::*;
 
     fn local_context() -> Context<'static> {
-        Context { reuse_normalization: true, rules: TargetRules::SEMANTIC, frames_hidden: true,
-            strict: true, pristine: false, prunes: true, numeric_lengths: false, year: 2022,
-            statements: StatementSpellings::NONE, choices: None, families: OutputFamilies::NONE }
+        Context {
+            reuse_normalization: true,
+            rules: TargetRules::SEMANTIC,
+            frames_hidden: true,
+            strict: true,
+            pristine: false,
+            prunes: true,
+            numeric_lengths: false,
+            year: 2022,
+            statements: StatementSpellings::NONE,
+            choices: None,
+            families: OutputFamilies::NONE,
+        }
     }
 
     #[test]
@@ -813,7 +939,13 @@ mod contract_tests {
                 assert!(!stable.stable(rule));
                 stable.record(rule, &Change::default());
                 assert!(stable.stable(rule));
-                stable.record(Rule::InlineSingleCalls, &Change { edited: true, domains: 1 << domain });
+                stable.record(
+                    Rule::InlineSingleCalls,
+                    &Change {
+                        edited: true,
+                        domains: 1 << domain,
+                    },
+                );
                 let invalidated = match rule {
                     Rule::FoldLiteralOperations => matches!(domain, 0 | 4),
                     Rule::ElideUndefined | Rule::DropUnreachable => matches!(domain, 0 | 1 | 3),
@@ -821,13 +953,19 @@ mod contract_tests {
                     Rule::DropBareBlocks => matches!(domain, 1 | 2 | 4),
                     _ => true,
                 };
-                assert_eq!(stable.stable(rule), !invalidated, "{rule:?}, domain {domain}");
+                assert_eq!(
+                    stable.stable(rule),
+                    !invalidated,
+                    "{rule:?}, domain {domain}"
+                );
                 assert!(!stable.stable(Rule::InlineSingleCalls));
             }
         }
         let mut module = Module::default();
         let value = module.expression(Expr::Literal(Literal::Number(1.0)), None);
-        module.regions[0].statements.push(Statement::Evaluate(value));
+        module.regions[0]
+            .statements
+            .push(Statement::Evaluate(value));
         let mut budget = AllocationBudget::new(None);
         module.open_journal_admitted(&mut budget).unwrap();
         module.renumber(&mut budget).unwrap();
@@ -837,21 +975,37 @@ mod contract_tests {
     #[test]
     fn q2_stable_target_work_replay_matches_cold_success_and_partial_refusals() {
         use crate::compilation_policy::{BudgetLedger, BudgetPlan, ResourceLimits, WorkDomain};
-        let ledger = |work, bytes| BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-            baseline_work: work, optional_work: 0, baseline_retained_bytes: 0, retained_bytes: bytes,
-        }).unwrap();
-        for rule in Rule::ALL.into_iter().filter(|&rule| StableRules::dependencies(rule) != 31) {
+        let ledger = |work, bytes| {
+            BudgetLedger::new(
+                ResourceLimits::default(),
+                BudgetPlan {
+                    baseline_work: work,
+                    optional_work: 0,
+                    baseline_retained_bytes: 0,
+                    retained_bytes: bytes,
+                },
+            )
+            .unwrap()
+        };
+        for rule in Rule::ALL
+            .into_iter()
+            .filter(|&rule| StableRules::dependencies(rule) != 31)
+        {
             let mut source = Module::default();
             for value in 0..8 {
                 let id = source.expression(Expr::Literal(Literal::Number(value as f64)), None);
                 source.regions[0].statements.push(Statement::Evaluate(id));
             }
-            source.run_rules(&[rule], &local_context(), &mut AllocationBudget::new(None)).unwrap();
+            source
+                .run_rules(&[rule], &local_context(), &mut AllocationBudget::new(None))
+                .unwrap();
             let mut measuring = ledger(1_000_000, 1_000_000);
             let receipt = {
-                let mut budget = AllocationBudget::new(Some((&mut measuring, WorkDomain::Baseline)));
-                let (change, receipt) = budget.record(|budget|
-                    source.apply_rule(rule, &local_context(), budget)).unwrap();
+                let mut budget =
+                    AllocationBudget::new(Some((&mut measuring, WorkDomain::Baseline)));
+                let (change, receipt) = budget
+                    .record(|budget| source.apply_rule(rule, &local_context(), budget))
+                    .unwrap();
                 assert!(!change.edited);
                 let receipt = receipt.unwrap();
                 assert_eq!(receipt.live_bytes(), 0);
@@ -877,18 +1031,30 @@ mod contract_tests {
                         let mut owner = ledger(work, bytes);
                         let mut executed = false;
                         let result: Result<Change, RuleError> = {
-                            let mut budget = AllocationBudget::new(Some((&mut owner, WorkDomain::Baseline)));
+                            let mut budget =
+                                AllocationBudget::new(Some((&mut owner, WorkDomain::Baseline)));
                             budget.replay(&receipt, || {
                                 executed = true;
-                                if reuse { Ok(Change::default()) }
-                                else { module.apply_rule(rule, &local_context(), &mut AllocationBudget::new(None)) }
+                                if reuse {
+                                    Ok(Change::default())
+                                } else {
+                                    module.apply_rule(
+                                        rule,
+                                        &local_context(),
+                                        &mut AllocationBudget::new(None),
+                                    )
+                                }
                             })
                         };
                         assert_eq!(executed, result.is_ok());
                         assert_eq!(owner.retained_bytes(), 0);
                         assert_eq!(module, source);
-                        (result.is_ok(), result.err().map(|error| format!("{error:?}")),
-                            owner.work_used(WorkDomain::Baseline), owner.peak_retained_bytes())
+                        (
+                            result.is_ok(),
+                            result.err().map(|error| format!("{error:?}")),
+                            owner.work_used(WorkDomain::Baseline),
+                            owner.peak_retained_bytes(),
+                        )
                     });
                     assert_eq!(runs[0], runs[1], "{rule:?}, work {work}, bytes {bytes}");
                 }
@@ -900,13 +1066,31 @@ mod contract_tests {
     fn q2_dirty_target_schedule_matches_disabled_reuse_after_later_region_edits() {
         let mut source = Module::default();
         let value = source.expression(Expr::Literal(Literal::Undefined), None);
-        let binding = source.binding(Binding { source_symbol: None, scope: source.regions[0].scope,
-            spelling: "value".into(), pinned: false, class: None, defined: false });
-        source.regions[0].statements.push(Statement::Let { binding, value: Some(value) });
+        let binding = source.binding(Binding {
+            source_symbol: None,
+            scope: source.regions[0].scope,
+            spelling: "value".into(),
+            pinned: false,
+            class: None,
+            defined: false,
+        });
+        source.regions[0].statements.push(Statement::Let {
+            binding,
+            value: Some(value),
+        });
         let runs = [false, true].map(|reuse_normalization| {
             let mut module = source.clone();
-            let context = Context { reuse_normalization, ..local_context() };
-            let rounds = module.run_rules(&[Rule::FoldLiteralOperations, Rule::ElideUndefined], &context, &mut AllocationBudget::new(None)).unwrap();
+            let context = Context {
+                reuse_normalization,
+                ..local_context()
+            };
+            let rounds = module
+                .run_rules(
+                    &[Rule::FoldLiteralOperations, Rule::ElideUndefined],
+                    &context,
+                    &mut AllocationBudget::new(None),
+                )
+                .unwrap();
             (module, rounds)
         });
         assert_eq!(runs[0], runs[1]);
@@ -918,23 +1102,58 @@ mod contract_tests {
         use crate::compilation_policy::{BudgetLedger, BudgetPlan, ResourceLimits, WorkDomain};
         let mut source = Module::default();
         let value = source.expression(Expr::Host(Host::new("input")), None);
-        let once = source.expression(Expr::Unary { op: Unary::Not, value }, None);
-        let twice = source.expression(Expr::Unary { op: Unary::Not, value: once }, None);
-        source.regions[0].statements.push(Statement::Evaluate(twice));
+        let once = source.expression(
+            Expr::Unary {
+                op: Unary::Not,
+                value,
+            },
+            None,
+        );
+        let twice = source.expression(
+            Expr::Unary {
+                op: Unary::Not,
+                value: once,
+            },
+            None,
+        );
+        source.regions[0]
+            .statements
+            .push(Statement::Evaluate(twice));
         let runs = [false, true].map(|reuse_normalization| {
             REUSED_PASSES.with(|count| count.set(0));
-            let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-                baseline_work: 1_000_000, optional_work: 0,
-                baseline_retained_bytes: 0, retained_bytes: 1_000_000,
-            }).unwrap();
+            let mut ledger = BudgetLedger::new(
+                ResourceLimits::default(),
+                BudgetPlan {
+                    baseline_work: 1_000_000,
+                    optional_work: 0,
+                    baseline_retained_bytes: 0,
+                    retained_bytes: 1_000_000,
+                },
+            )
+            .unwrap();
             let mut module = source.clone();
-            let rounds = module.run_rules(&[Rule::DropBareBlocks, Rule::DropDoubleNegations],
-                &Context { reuse_normalization, ..local_context() },
-                &mut AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline)))).unwrap();
-            assert_eq!(REUSED_PASSES.with(std::cell::Cell::get), u64::from(reuse_normalization));
+            let rounds = module
+                .run_rules(
+                    &[Rule::DropBareBlocks, Rule::DropDoubleNegations],
+                    &Context {
+                        reuse_normalization,
+                        ..local_context()
+                    },
+                    &mut AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline))),
+                )
+                .unwrap();
+            assert_eq!(
+                REUSED_PASSES.with(std::cell::Cell::get),
+                u64::from(reuse_normalization)
+            );
             assert_eq!(ledger.retained_bytes(), 0);
             assert!(matches!(module.expressions[twice.index()], Expr::Host(_)));
-            (module, rounds, ledger.work_used(WorkDomain::Baseline), ledger.peak_retained_bytes())
+            (
+                module,
+                rounds,
+                ledger.work_used(WorkDomain::Baseline),
+                ledger.peak_retained_bytes(),
+            )
         });
         assert_eq!(runs[0], runs[1]);
     }
@@ -947,15 +1166,34 @@ mod contract_tests {
             let expr = module.expression(Expr::Literal(Literal::Number(value as f64)), None);
             module.regions[0].statements.push(Statement::Evaluate(expr));
         }
-        let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-            baseline_work: 20, optional_work: 0, baseline_retained_bytes: 0, retained_bytes: 1_000_000,
-        }).unwrap();
+        let mut ledger = BudgetLedger::new(
+            ResourceLimits::default(),
+            BudgetPlan {
+                baseline_work: 20,
+                optional_work: 0,
+                baseline_retained_bytes: 0,
+                retained_bytes: 1_000_000,
+            },
+        )
+        .unwrap();
         let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline)));
         budget.retain(AllocationClass::Retained, 64).unwrap();
-        let context = Context { reuse_normalization: true, rules: TargetRules::SEMANTIC, frames_hidden: true, strict: true,
-            pristine: false, prunes: true, numeric_lengths: false, year: 2022,
-            statements: StatementSpellings::NONE, choices: None, families: OutputFamilies::NONE };
-        assert!(module.apply_rule(Rule::PruneDeclarations, &context, &mut budget).is_err());
+        let context = Context {
+            reuse_normalization: true,
+            rules: TargetRules::SEMANTIC,
+            frames_hidden: true,
+            strict: true,
+            pristine: false,
+            prunes: true,
+            numeric_lengths: false,
+            year: 2022,
+            statements: StatementSpellings::NONE,
+            choices: None,
+            families: OutputFamilies::NONE,
+        };
+        assert!(module
+            .apply_rule(Rule::PruneDeclarations, &context, &mut budget)
+            .is_err());
         assert_eq!(module.take_journal().edits(), 0);
         assert_eq!(budget.retained_bytes(AllocationClass::Retained), 64);
         assert_eq!(budget.retained_bytes(AllocationClass::Scratch), 0);
@@ -963,22 +1201,66 @@ mod contract_tests {
 
     #[test]
     fn shared_host_results_guard_equal_node_operator_progress() {
-        for (host, pristine, expected) in [("Object", true, Binary::Equal), ("Object", false, Binary::StrictEqual), ("Foreign", true, Binary::StrictEqual)] {
+        for (host, pristine, expected) in [
+            ("Object", true, Binary::Equal),
+            ("Object", false, Binary::StrictEqual),
+            ("Foreign", true, Binary::StrictEqual),
+        ] {
             let mut module = Module::default();
             module.pristine_builtins = pristine;
             let object = module.expression(Expr::Host(Host::new(host)), None);
-            let method = module.expression(Expr::Member { object, property: Property::Named("hasOwn".into()) }, None);
+            let method = module.expression(
+                Expr::Member {
+                    object,
+                    property: Property::Named("hasOwn".into()),
+                },
+                None,
+            );
             let input = module.expression(Expr::Host(Host::new("input")), None);
             let key = module.expression(Expr::Literal(Literal::String("key".into())), None);
-            let left = module.expression(Expr::Call { callee: method, arguments: vec![input, key], invocation: Invocation::Reference }, None);
+            let left = module.expression(
+                Expr::Call {
+                    callee: method,
+                    arguments: vec![input, key],
+                    invocation: Invocation::Reference,
+                },
+                None,
+            );
             let right = module.expression(Expr::Literal(Literal::Bool(true)), None);
-            let comparison = module.expression(Expr::Binary { op: Binary::StrictEqual, left, right }, None);
-            module.regions[module.root.index()].statements.push(Statement::Evaluate(comparison));
-            let context = Context { reuse_normalization: true, rules: TargetRules::SEMANTIC, frames_hidden: true, strict: true,
-                pristine, prunes: false, numeric_lengths: false, year: 2022,
-                statements: StatementSpellings::NONE, choices: None, families: OutputFamilies::NONE };
-            module.run_rules(&[Rule::SimplifyOperators], &context, &mut AllocationBudget::new(None)).unwrap();
-            assert!(matches!(module.expressions[comparison.index()], Expr::Binary { op, .. } if op == expected));
+            let comparison = module.expression(
+                Expr::Binary {
+                    op: Binary::StrictEqual,
+                    left,
+                    right,
+                },
+                None,
+            );
+            module.regions[module.root.index()]
+                .statements
+                .push(Statement::Evaluate(comparison));
+            let context = Context {
+                reuse_normalization: true,
+                rules: TargetRules::SEMANTIC,
+                frames_hidden: true,
+                strict: true,
+                pristine,
+                prunes: false,
+                numeric_lengths: false,
+                year: 2022,
+                statements: StatementSpellings::NONE,
+                choices: None,
+                families: OutputFamilies::NONE,
+            };
+            module
+                .run_rules(
+                    &[Rule::SimplifyOperators],
+                    &context,
+                    &mut AllocationBudget::new(None),
+                )
+                .unwrap();
+            assert!(
+                matches!(module.expressions[comparison.index()], Expr::Binary { op, .. } if op == expected)
+            );
         }
     }
 }

@@ -7,18 +7,28 @@
 use super::*;
 
 impl Emitter<'_, '_, '_, '_, '_> {
-    pub(super) fn class_field_value(&mut self, unit: UnitId, value: ValueId, ty: NativeType) -> Result<(), NativeError> {
+    pub(super) fn class_field_value(
+        &mut self,
+        unit: UnitId,
+        value: ValueId,
+        ty: NativeType,
+    ) -> Result<(), NativeError> {
         // Legacy class initialization places null in nonnullable nominal and
         // callable fields until init assigns them. That compiler-created null
         // is an empty storage slot, not a checked view of a source value.
         // Explicit JS.assume still takes the ordinary validating conversion.
         let source = self.plan.program.unit(unit).unwrap().values[value.index()].ty;
-        if matches!(self.plan.program.types[source.index()], crate::check::Type::Null)
-            && !matches!(ty, NativeType::Dynamic(_)) {
+        if matches!(
+            self.plan.program.types[source.index()],
+            crate::check::Type::Null
+        ) && !matches!(ty, NativeType::Dynamic(_))
+        {
             self.write(format_args!("({ty}){{0}}"))
-        } else { self.converted(unit, value, ty) }
+        } else {
+            self.converted(unit, value, ty)
+        }
     }
-    pub(super) fn object_view_declarations(&mut self)->Result<(),NativeError> {
+    pub(super) fn object_view_declarations(&mut self) -> Result<(), NativeError> {
         for class in 0..self.plan.class_tests.len() {
             if self.plan.class_view_needed(class) {
                 self.write(format_args!("static LS_NATIVE_UNUSED ls_native_object *ls_object_view{class}(ls_native_object *value);\nstatic LS_NATIVE_UNUSED ls_native_object *ls_value_to_object{class}(ls_value value);\n"))?;
@@ -55,7 +65,10 @@ static LS_NATIVE_UNUSED void ls_object_clear(ls_native_object **slot) { ls_nativ
             let mut class = Some(root);
             while let Some(current) = class {
                 self.budget.work(WorkKind::Render, 1)?;
-                if emitted[current] || program.classes[current].external || program.classes[current].shape {
+                if emitted[current]
+                    || program.classes[current].external
+                    || program.classes[current].shape
+                {
                     break;
                 }
                 chain.push(current);
@@ -93,9 +106,17 @@ static LS_NATIVE_UNUSED void ls_object_clear(ls_native_object **slot) { ls_nativ
                     "}}\nstatic LS_NATIVE_UNUSED void ls_object{class}_destroy(ls_native_object *owner) {{ ls_object{class}_clear_fields((ls_object{class} *)owner); }}\n"
                 ))?;
                 self.write(format_args!("static LS_NATIVE_UNUSED void ls_object{class}_trace(ls_native_object *owner, ls_native_visit visit, void *context) {{ ls_object{class} *object = (ls_object{class} *)owner; (void)object; (void)visit; (void)context;\n"))?;
-                if let Some(base) = base { self.write(format_args!("ls_object{base}_trace(owner, visit, context);\n"))?; }
+                if let Some(base) = base {
+                    self.write(format_args!(
+                        "ls_object{base}_trace(owner, visit, context);\n"
+                    ))?;
+                }
                 for slot in inherited..self.plan.class_fields[class].len() {
-                    if let Some(trace) = self.plan.class_fields[class][slot].trace(&format!("object->ls_m{slot}")) { self.text(&trace)?; }
+                    if let Some(trace) =
+                        self.plan.class_fields[class][slot].trace(&format!("object->ls_m{slot}"))
+                    {
+                        self.text(&trace)?;
+                    }
                 }
                 self.text("}\n")?;
             }
@@ -135,7 +156,9 @@ static LS_NATIVE_UNUSED void ls_object_clear(ls_native_object **slot) { ls_nativ
                 }
             }
             self.text("); }\n")?;
-            if self.plan.class_view_needed(target) {self.write(format_args!("static LS_NATIVE_UNUSED ls_native_object *ls_object_view{target}(ls_native_object *value) {{ if(!ls_is_class{target}(value)) {{ls_value_mismatch();return NULL;}} return value; }}\nstatic LS_NATIVE_UNUSED ls_native_object *ls_value_to_object{target}(ls_value value) {{ if(value.tag!=LS_OBJECT) {{ls_value_mismatch();return NULL;}} return ls_object_view{target}(value.as.o); }}\n"))?;}
+            if self.plan.class_view_needed(target) {
+                self.write(format_args!("static LS_NATIVE_UNUSED ls_native_object *ls_object_view{target}(ls_native_object *value) {{ if(!ls_is_class{target}(value)) {{ls_value_mismatch();return NULL;}} return value; }}\nstatic LS_NATIVE_UNUSED ls_native_object *ls_value_to_object{target}(ls_value value) {{ if(value.tag!=LS_OBJECT) {{ls_value_mismatch();return NULL;}} return ls_object_view{target}(value.as.o); }}\n"))?;
+            }
         }
         Ok(())
     }

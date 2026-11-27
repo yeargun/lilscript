@@ -84,7 +84,7 @@ pub(crate) fn substitute_type_with<'types, 'src: 'types, A: SubstitutionAdmissio
         }
         Type::Task(inner) => {
             let inner = substitute_type_with(inner, lookup, admission)?;
-            super::task_types::task_with(inner,admission)
+            super::task_types::task_with(inner, admission)
         }
         Type::Generator(inner) => {
             let inner = substitute_type_with(inner, lookup, admission)?;
@@ -97,7 +97,9 @@ pub(crate) fn substitute_type_with<'types, 'src: 'types, A: SubstitutionAdmissio
             let inner = substitute_type_with(inner, lookup, admission)?;
             Ok(Type::pinned_nullable(admission.box_type(inner)?, boundary))
         }
-        Type::Intersection(members) => Ok(Type::Intersection(substitute_members(members, lookup, admission)?)),
+        Type::Intersection(members) => Ok(Type::Intersection(substitute_members(
+            members, lookup, admission,
+        )?)),
         Type::Union(members) => {
             let members = substitute_members(members, lookup, admission)?;
             normalize_union_with(members, admission)

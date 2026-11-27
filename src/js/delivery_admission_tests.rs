@@ -298,7 +298,9 @@ fn q2_rendered_bundle_owns_names_layout_and_files_and_refusals_keep_only_naming_
             .unwrap();
         let bytes = files.iter().fold(
             vector_bytes(&files).unwrap() + layout.heap_bytes().unwrap(),
-            |sum, (name, code, structure)| sum + (name.capacity() + code.capacity()) as u64 + structure.heap_bytes().unwrap(),
+            |sum, (name, code, structure)| {
+                sum + (name.capacity() + code.capacity()) as u64 + structure.heap_bytes().unwrap()
+            },
         );
         assert_eq!(charge.bytes(), bytes);
         assert!(files.len() > 1);

@@ -78,33 +78,70 @@ fn conditional_results_publish_the_join_after_their_arms() {
 #[test]
 fn s3_select_branches_keep_comparison_ranges_for_raw_arithmetic() {
     let arena = bumpalo::Bump::new();
-    let program = program(&arena, "export int step(int n){return if(n>0){n-1}else{n};}");
+    let program = program(
+        &arena,
+        "export int step(int n){return if(n>0){n-1}else{n};}",
+    );
     let unit = unit_named(&program, "step");
     let data = program.unit(unit).unwrap();
     let ranges = program.ranges(Seal::Module);
-    let subtract = data.operations.iter().find(|op| matches!(op.kind,
-        OperationKind::IntBinary(crate::primitive::IntBinary::Subtract))).unwrap();
+    let subtract = data
+        .operations
+        .iter()
+        .find(|op| {
+            matches!(
+                op.kind,
+                OperationKind::IntBinary(crate::primitive::IntBinary::Subtract)
+            )
+        })
+        .unwrap();
     let operands = data.operands(subtract.operands).unwrap();
-    assert_eq!(ranges.number(unit, operands[0]).integer_bounds(), Some((1, i32::MAX as i64)));
+    assert_eq!(
+        ranges.number(unit, operands[0]).integer_bounds(),
+        Some((1, i32::MAX as i64))
+    );
 }
 
 #[test]
 fn forwarding_keeps_branch_local_range_observations() {
     let arena = bumpalo::Bump::new();
     let input = program(&arena, "export int clamp(int value){if(value < -120){return -120;}if(value > 120){return 120;}return value;}print(clamp(500));");
-    let (program, _) = super::super::rules::optimize(input, super::super::rules::RuleRequest {
-        reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
-        fold: true, dead_code: true, inline: false, scalar: false, native: false, pristine_builtins: false,
-        seal: Seal::Module,
-    }).unwrap();
+    let (program, _) = super::super::rules::optimize(
+        input,
+        super::super::rules::RuleRequest {
+            reuse_normalization: true,
+            unroll: true,
+            pool: true,
+            choices: crate::representation::RegionalChoices::ALL,
+            fold: true,
+            dead_code: true,
+            inline: false,
+            scalar: false,
+            native: false,
+            pristine_builtins: false,
+            seal: Seal::Module,
+        },
+    )
+    .unwrap();
     let unit = unit_named(&program, "clamp");
     let data = program.units[unit.index()].data();
     let ranges = program.ranges(Seal::Module);
-    let returned = data.operations.iter().filter(|operation| matches!(operation.kind, OperationKind::Return))
-        .filter_map(|operation| data.operands(operation.operands).and_then(|values| values.first()))
+    let returned = data
+        .operations
+        .iter()
+        .filter(|operation| matches!(operation.kind, OperationKind::Return))
+        .filter_map(|operation| {
+            data.operands(operation.operands)
+                .and_then(|values| values.first())
+        })
         .map(|&value| ranges.number(unit, value).integer_bounds().unwrap())
         .collect::<Vec<_>>();
-    assert!(returned.iter().all(|&(low, high)| low >= -120 && high <= 120), "{returned:?}");
+    assert!(
+        returned
+            .iter()
+            .all(|&(low, high)| low >= -120 && high <= 120),
+        "{returned:?}"
+    );
 }
 
 #[test]
@@ -174,9 +211,16 @@ fn q2_ranges_keep_answers_and_release_on_admission_refusal() {
         let effects = program.effects(seal);
         let reference = ProgramRanges::build(&program, &effects, seal);
         let run = |work, memory| {
-            let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-                baseline_work: 0, optional_work: work, baseline_retained_bytes: 0, retained_bytes: memory,
-            }).unwrap();
+            let mut ledger = BudgetLedger::new(
+                ResourceLimits::default(),
+                BudgetPlan {
+                    baseline_work: 0,
+                    optional_work: work,
+                    baseline_retained_bytes: 0,
+                    retained_bytes: memory,
+                },
+            )
+            .unwrap();
             let outcome = {
                 let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Optional)));
                 ProgramRanges::build_in(&program, &effects, seal, &mut budget).map(|ranges| {
@@ -185,7 +229,11 @@ fn q2_ranges_keep_answers_and_release_on_admission_refusal() {
                 })
             };
             assert_eq!(ledger.retained_bytes(), 0);
-            (outcome, ledger.work_used(WorkDomain::Optional), ledger.peak_retained_bytes())
+            (
+                outcome,
+                ledger.work_used(WorkDomain::Optional),
+                ledger.peak_retained_bytes(),
+            )
         };
         let complete = run(1_000_000, 1_000_000);
         assert!(complete.0.is_ok());

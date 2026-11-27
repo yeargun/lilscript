@@ -25,16 +25,15 @@ pub mod js_platform {
 }
 mod js_regex;
 mod js_string;
-mod text_measure;
 pub mod js_syntax_target;
 pub mod lexer;
 pub mod lint;
 pub mod literal;
 pub mod module;
-mod native_symbols;
-mod native_providers;
-pub mod native_toolchain;
 pub mod native_capabilities;
+mod native_providers;
+mod native_symbols;
+pub mod native_toolchain;
 #[cfg(test)]
 mod no_library_knowledge_tests;
 mod output_budget;
@@ -49,19 +48,17 @@ mod scalar_transfer_tests;
 pub(crate) mod schedule;
 pub mod span;
 mod stable_hash;
+mod text_measure;
 pub mod timing;
 pub mod typed_array;
 
 pub use build::{
-    build_inputs, check_path, check_source, compile_entries, compile_path, compile_source,
-    check_source_for_target, check_entries_for_target,
-    configured_entries, with_checked_graph,
-    GraphSession, GraphSessionStats,
-    with_checked_entries, with_checked_path, with_checked_program, with_checked_source,
-    BuildInputs, CheckedProgram, CheckedSourceSession, ChunkExtension, FinishedSourceSession,
-    ServiceCompilation, ServiceError, ServiceJavaScript, ServiceJavaScriptBatch, ServiceOptions,
-    ServiceTarget,
-    OutputPolicies, ServiceOutput,
+    build_inputs, check_entries_for_target, check_path, check_source, check_source_for_target,
+    compile_entries, compile_path, compile_source, configured_entries, with_checked_entries,
+    with_checked_graph, with_checked_path, with_checked_program, with_checked_source, BuildInputs,
+    CheckedProgram, CheckedSourceSession, ChunkExtension, FinishedSourceSession, GraphSession,
+    GraphSessionStats, OutputPolicies, ServiceCompilation, ServiceError, ServiceJavaScript,
+    ServiceJavaScriptBatch, ServiceOptions, ServiceOutput, ServiceTarget,
 };
 pub use check::{analyze, CheckError, CheckedModule, Type};
 pub use compilation_contract::{

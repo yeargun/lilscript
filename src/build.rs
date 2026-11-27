@@ -8,9 +8,9 @@ mod decisions;
 mod graph;
 #[path = "build_native.rs"]
 mod native;
-pub use native::{check_source_for_target, check_entries_for_target};
-use native::NativeSources;
 pub use graph::{GraphSession, GraphSessionStats};
+use native::NativeSources;
+pub use native::{check_entries_for_target, check_source_for_target};
 #[path = "build_outputs.rs"]
 mod outputs;
 pub use outputs::{OutputPolicies, ServiceOutput};
@@ -22,12 +22,12 @@ use std::time::Instant;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::check::{
-    with_analyzed_modules_with_contract, with_analyzed_source_with_contract,
-    AdmittedCheckError, CheckedModules,
-};
 #[cfg(test)]
 use crate::check::{with_analyzed_modules, with_analyzed_source};
+use crate::check::{
+    with_analyzed_modules_with_contract, with_analyzed_source_with_contract, AdmittedCheckError,
+    CheckedModules,
+};
 use crate::compilation_policy::{
     BaselineFirstPlan, BudgetLedger, CompilationRequest, ResolvedPolicy, TacticId, WorkDomain,
     WorkKind,
@@ -99,8 +99,10 @@ pub struct ServiceOptions {
 impl ServiceOptions {
     /// Native libraries retain the checked public interface. Resolving this
     /// before target policies keeps CLI print-policy and service builds equal.
-    pub fn for_config(mut self,config:&ProjectConfig)->Self {
-        if self.native_request().is_some() && config.target.native.artifact.is_library() {self.preserve_root_exports=true;}
+    pub fn for_config(mut self, config: &ProjectConfig) -> Self {
+        if self.native_request().is_some() && config.target.native.artifact.is_library() {
+            self.preserve_root_exports = true;
+        }
         self
     }
     /// Resolve the single-objective policy, including an explicit API codec
@@ -307,7 +309,11 @@ impl ServiceJavaScript {
     /// The delivered JavaScript when there is exactly one file; empty for
     /// multiple files, including an external source map alongside its code.
     pub fn javascript(&self) -> &str {
-        if let [file] = self.files.as_slice() { &file.code } else { &self.javascript }
+        if let [file] = self.files.as_slice() {
+            &file.code
+        } else {
+            &self.javascript
+        }
     }
     /// Every file of a planned delivery, in plan order.
     pub fn files(&self) -> &[crate::program::publication::DeliveredFile] {
@@ -345,7 +351,9 @@ impl ServiceCompilation {
     pub fn native_c(&self) -> Option<&str> {
         self.native_c.as_deref()
     }
-    pub fn native_header(&self) -> Option<&str> { self.native_header.as_deref() }
+    pub fn native_header(&self) -> Option<&str> {
+        self.native_header.as_deref()
+    }
     pub fn report(&self) -> &Value {
         &self.report
     }
@@ -384,22 +392,50 @@ thread_local! {
 impl<'src> Frontend<'src> {
     /// End all borrowed diagnostic inputs before the factory frees its arena.
     fn finish_inputs(self) -> BudgetLedger {
-        let Self { mut ledger, native_sources, source_maps, .. } = self;
+        let Self {
+            mut ledger,
+            native_sources,
+            source_maps,
+            ..
+        } = self;
         native_sources.discard(&mut ledger);
-        if let Some(maps) = source_maps { maps.discard(&mut ledger); }
+        if let Some(maps) = source_maps {
+            maps.discard(&mut ledger);
+        }
         ledger
     }
     fn wants_source_maps(&self) -> bool {
-        self.javascript.as_ref().into_iter().chain(self.independent_javascript.iter().flatten()).chain(self.additional_outputs.iter().flat_map(|output| &output.policies))
-            .any(|policy| policy.delivery().is_some_and(|delivery| delivery.container.source_maps != crate::config::SourceMaps::Off))
+        self.javascript
+            .as_ref()
+            .into_iter()
+            .chain(self.independent_javascript.iter().flatten())
+            .chain(
+                self.additional_outputs
+                    .iter()
+                    .flat_map(|output| &output.policies),
+            )
+            .any(|policy| {
+                policy.delivery().is_some_and(|delivery| {
+                    delivery.container.source_maps != crate::config::SourceMaps::Off
+                })
+            })
     }
     fn trap_index_reads(&self) -> bool {
-        self.native.is_some() || self.javascript.as_ref().and_then(ResolvedPolicy::javascript_contract)
-            .is_some_and(|contract| contract.checks == crate::compilation_contract::PreconditionChecks::Development)
+        self.native.is_some()
+            || self
+                .javascript
+                .as_ref()
+                .and_then(ResolvedPolicy::javascript_contract)
+                .is_some_and(|contract| {
+                    contract.checks == crate::compilation_contract::PreconditionChecks::Development
+                })
     }
     fn source_contract(&self) -> crate::config::LanguageConfig {
-        self.javascript.as_ref().or(self.native.as_ref())
-            .expect("a checked frontend has a target policy").source_contract()
+        self.javascript
+            .as_ref()
+            .or(self.native.as_ref())
+            .expect("a checked frontend has a target policy")
+            .source_contract()
     }
     /// The program rules this build's contracts permit (`program/rules/`):
     /// each where every requested target permits its tactic, with root
@@ -414,7 +450,11 @@ impl<'src> Frontend<'src> {
             .into_iter()
             .flatten()
             .chain(self.independent_javascript.iter().flatten())
-            .chain(self.additional_outputs.iter().flat_map(|output| &output.policies))
+            .chain(
+                self.additional_outputs
+                    .iter()
+                    .flat_map(|output| &output.policies),
+            )
             .collect();
         if policies.is_empty() {
             return None;
@@ -440,10 +480,14 @@ impl<'src> Frontend<'src> {
         #[cfg(not(test))]
         let permitted_inlining = permitted(TacticId::Inlining);
         Some(RuleRequest {
-            reuse_normalization: policies.iter().all(|policy| policy.cache().normalization_reuse),
+            reuse_normalization: policies
+                .iter()
+                .all(|policy| policy.cache().normalization_reuse),
             unroll: permitted(TacticId::LoopUnrolling),
             choices: crate::representation::RegionalChoices::permitted(&policies),
-            pool: policies.iter().filter(|policy| policy.javascript_contract().is_some())
+            pool: policies
+                .iter()
+                .filter(|policy| policy.javascript_contract().is_some())
                 .all(|policy| policy.tactic(TacticId::StringPooling).enabled),
             fold: permitted(TacticId::ConstantFolding),
             dead_code: permitted(TacticId::DeadCodeElimination),
@@ -461,8 +505,9 @@ impl<'src> Frontend<'src> {
 
     fn new(config: &ProjectConfig, options: ServiceOptions) -> Result<Self, ServiceError> {
         let started = Instant::now();
-        let options=options.for_config(config);
-        let additional_outputs = options.resolve_additional_outputs(config)
+        let options = options.for_config(config);
+        let additional_outputs = options
+            .resolve_additional_outputs(config)
             .map_err(|error| ServiceError::new("policy", error))?;
         let mut options = options;
         if options.javascript_request().is_some() {
@@ -533,7 +578,9 @@ impl<'src> Frontend<'src> {
     ) -> Result<CheckedSourceSession<'src>, (ServiceError, BudgetLedger)> {
         if let Err(error) = self.checkpoint(0) {
             self.native_sources.discard(&mut self.ledger);
-            if let Some(maps) = self.source_maps.take() { maps.discard(&mut self.ledger); }
+            if let Some(maps) = self.source_maps.take() {
+                maps.discard(&mut self.ledger);
+            }
             prepared.discard(&mut self.ledger);
             #[cfg(test)]
             record_retained("prepared-discard", self.ledger.retained_bytes());
@@ -570,14 +617,18 @@ impl<'src> Frontend<'src> {
                 Ok(compilation) => compilation,
                 Err((mut ledger, error)) => {
                     native_sources.discard(&mut ledger);
-                    if let Some(maps) = source_maps { maps.discard(&mut ledger); }
+                    if let Some(maps) = source_maps {
+                        maps.discard(&mut ledger);
+                    }
                     prepared.discard(&mut ledger);
                     #[cfg(test)]
                     record_retained("prepared-discard", ledger.retained_bytes());
                     return Err((ServiceError::new("adoption", error), ledger));
                 }
             };
-        if let Some(maps) = source_maps { compilation.adopt_source_maps(maps); }
+        if let Some(maps) = source_maps {
+            compilation.adopt_source_maps(maps);
+        }
         let source = match compilation.adopt_prepared(prepared) {
             Ok(source) => source,
             Err(error) => {
@@ -770,7 +821,11 @@ impl<'src> CheckedSourceSession<'src> {
                 }
             }
         }
-        let mut delivered = deliver_javascript(&mut self.compilation, qualified.unwrap(), self.decisions.is_writing())?;
+        let mut delivered = deliver_javascript(
+            &mut self.compilation,
+            qualified.unwrap(),
+            self.decisions.is_writing(),
+        )?;
         let total_ns = nanos(started);
         delivered.details["formation_naming_render_ns"] = json!(total_ns - codec_ns);
         delivered.details["codec_ns"] = json!(codec_ns);
@@ -791,7 +846,11 @@ impl<'src> CheckedSourceSession<'src> {
         // A session client may publish another semantic source. The lock was
         // fingerprinted for this factory's original checked root only.
         let no_decisions = [None, None, None];
-        let decisions = if source == self.source { &self.decisions.assignments } else { &no_decisions };
+        let decisions = if source == self.source {
+            &self.decisions.assignments
+        } else {
+            &no_decisions
+        };
         if objectives.iter().count() > 1 {
             return self.search_independent_javascript(source, observe);
         }
@@ -877,7 +936,11 @@ impl<'src> CheckedSourceSession<'src> {
     ) -> Result<ServiceJavaScriptBatch, ServiceError> {
         let policies = self.independent_javascript.as_ref().unwrap();
         let no_decisions = [None, None, None];
-        let decisions = if source == self.source { &self.decisions.assignments } else { &no_decisions };
+        let decisions = if source == self.source {
+            &self.decisions.assignments
+        } else {
+            &no_decisions
+        };
         let requests: Vec<_> = policies
             .iter()
             .map(|policy| {
@@ -962,7 +1025,11 @@ impl<'src> CheckedSourceSession<'src> {
             .enumerate()
             .filter_map(|(index, result)| result.map(|result| (index, result)));
         while let Some((index, result)) = results.next() {
-            match deliver_javascript(&mut self.compilation, result.winner, self.decisions.is_writing()) {
+            match deliver_javascript(
+                &mut self.compilation,
+                result.winner,
+                self.decisions.is_writing(),
+            ) {
                 Ok(artifact) => {
                     winners[index] = Some(artifacts.len());
                     artifacts.push(artifact);
@@ -992,10 +1059,18 @@ impl<'src> CheckedSourceSession<'src> {
             .native
             .as_ref()
             .ok_or_else(|| ServiceError::new("native", "not a native session"))?;
-        let bindings = self.native_bindings.iter().map(|(cell, link_name)| NativeHostBinding {
-            cell: *cell, link_name,
-        }).collect::<Vec<_>>();
-        let hosts = NativeHostBindings { callback_abi_version: NativeHostBindings::ABI_VERSION, bindings: &bindings };
+        let bindings = self
+            .native_bindings
+            .iter()
+            .map(|(cell, link_name)| NativeHostBinding {
+                cell: *cell,
+                link_name,
+            })
+            .collect::<Vec<_>>();
+        let hosts = NativeHostBindings {
+            callback_abi_version: NativeHostBindings::ABI_VERSION,
+            bindings: &bindings,
+        };
         self.compilation
             .retain_native_c_and_hosts(
                 source,
@@ -1041,7 +1116,9 @@ impl<'src> CheckedSourceSession<'src> {
                 (output.javascript, output.winners, search_report) = batch.into_parts();
             } else {
                 search_report = self.compile_javascript_outputs(&mut output, |observation| {
-                    if observation.baseline && first_artifact_ns.is_none() { first_artifact_ns = Some(nanos(started)); }
+                    if observation.baseline && first_artifact_ns.is_none() {
+                        first_artifact_ns = Some(nanos(started));
+                    }
                 })?;
             }
             self.phases["javascript_ns"] = json!(nanos(phase));
@@ -1064,7 +1141,9 @@ impl<'src> CheckedSourceSession<'src> {
                 .compilation
                 .take_qualified_native_artifact(artifact)
                 .map_err(|error| ServiceError::new("native handoff", error))?;
-            if !header.is_empty() { output.native_header = Some(header); }
+            if !header.is_empty() {
+                output.native_header = Some(header);
+            }
             output.native_c = Some(c);
             Some(cost)
         } else {
@@ -1080,7 +1159,10 @@ impl<'src> CheckedSourceSession<'src> {
         output.report["outputs"] = json!(output.outputs);
         output.report["native_sha256"] =
             json!(output.native_c.as_ref().map(|text| digest(text.as_bytes())));
-        output.report["native_header_sha256"] = json!(output.native_header.as_ref().map(|text| digest(text.as_bytes())));
+        output.report["native_header_sha256"] = json!(output
+            .native_header
+            .as_ref()
+            .map(|text| digest(text.as_bytes())));
         output.report["native_delivery"] = json!(native_cost);
         output.report["first_artifact_ns"] = json!(first_artifact_ns);
         output.report["search"] = search_report;
@@ -1168,8 +1250,13 @@ impl<'src> CheckedSourceSession<'src> {
                 "scope":"admitted path source buffers, covered parser arenas, token/template storage, semantic construction/verification and target/codec storage; remaining frontend allocations listed by phase, diagnostic copies, caller configuration I/O, returned buffers and process RSS are separate"
             }
         });
-        report["native_capabilities"] = json!(native.as_ref().map(|_|crate::native_capabilities::receipt()));
-        report["additional_outputs"] = json!(additional_outputs.iter().map(|output| output.receipt()).collect::<Vec<_>>());
+        report["native_capabilities"] = json!(native
+            .as_ref()
+            .map(|_| crate::native_capabilities::receipt()));
+        report["additional_outputs"] = json!(additional_outputs
+            .iter()
+            .map(|output| output.receipt())
+            .collect::<Vec<_>>());
         report["resources"]["target_allocation_accounting"] = json!("partial");
         report["resources"]["target_allocation_scope"] = json!("complete retained target copies, journals, delivery plans, render/artifact buffers and covered analysis/normalization owners are admitted; remaining legacy rule scratch, some initial-formation metadata and external admission-parser allocations are not allocation-exact");
         report["codec_cache"] = json!(codec_cache);
@@ -1463,37 +1550,91 @@ struct PreparedGraph<'src> {
 /// Capability and conversion ownership shared by cold compilation and retained
 /// graph sessions. A warm editor must report the same language/target refusal.
 fn prepare_checked_graph<'ast, 'src>(
-    modules: &ModuleSet<&'src str>, syntax: &[crate::ast::Program<'ast, 'src>],
-    semantics: &CheckedModules<'ast, 'src>, request: GraphConversion<'_>, budget: &mut AllocationBudget<'_>,
+    modules: &ModuleSet<&'src str>,
+    syntax: &[crate::ast::Program<'ast, 'src>],
+    semantics: &CheckedModules<'ast, 'src>,
+    request: GraphConversion<'_>,
+    budget: &mut AllocationBudget<'_>,
 ) -> Result<PreparedGraph<'src>, ServiceError> {
     for (module, input) in modules.modules.iter().enumerate() {
-        crate::check::capabilities::language(semantics.view(module).expect("checked source"),
-            Some(module), request.source_contract, budget)
-            .map_err(|error| native_check_error(&input.path, input.source, error))?;
+        crate::check::capabilities::language(
+            semantics.view(module).expect("checked source"),
+            Some(module),
+            request.source_contract,
+            budget,
+        )
+        .map_err(|error| native_check_error(&input.path, input.source, error))?;
         if request.native {
-            crate::check::capabilities::native(&syntax[module], semantics.view(module).unwrap(), Some(module),
-                if request.library && semantics.roots().contains(&module) { &semantics.interfaces()[module].exports } else { &[] },
-                request.hosts, budget).map_err(|error| native_check_error(&input.path, input.source, error))?;
+            crate::check::capabilities::native(
+                &syntax[module],
+                semantics.view(module).unwrap(),
+                Some(module),
+                if request.library && semantics.roots().contains(&module) {
+                    &semantics.interfaces()[module].exports
+                } else {
+                    &[]
+                },
+                request.hosts,
+                budget,
+            )
+            .map_err(|error| native_check_error(&input.path, input.source, error))?;
         }
     }
-    let native_bindings = if request.native { configured_native_bindings(semantics.symbols(), request.hosts)? } else { Vec::new() };
-    budget.work(WorkKind::Analysis, modules.modules.iter().map(|m| m.source.len() as u64).sum())
+    let native_bindings = if request.native {
+        configured_native_bindings(semantics.symbols(), request.hosts)?
+    } else {
+        Vec::new()
+    };
+    budget
+        .work(
+            WorkKind::Analysis,
+            modules.modules.iter().map(|m| m.source.len() as u64).sum(),
+        )
         .map_err(|error| ServiceError::resources("frontend resources", error))?;
     let started = Instant::now();
-    let (program, rules) = from_checked_modules_with_rules(syntax, semantics, request.rules, request.trap_index_reads,
-        request.hosts, request.defines, request.javascript, budget).map_err(|error| match error.error {
+    let (program, rules) = from_checked_modules_with_rules(
+        syntax,
+        semantics,
+        request.rules,
+        request.trap_index_reads,
+        request.hosts,
+        request.defines,
+        request.javascript,
+        budget,
+    )
+    .map_err(|error| match error.error {
         ConversionError::Unsupported(unsupported) => {
             let module = &modules.modules[error.module];
-            ServiceError::module("conversion", ModuleError::new(&module.path, module.source,
-                unsupported.span, format!("unsupported source: {}", unsupported.feature)))
+            ServiceError::module(
+                "conversion",
+                ModuleError::new(
+                    &module.path,
+                    module.source,
+                    unsupported.span,
+                    format!("unsupported source: {}", unsupported.feature),
+                ),
+            )
         }
         ConversionError::Contract(violation) => {
             let module = &modules.modules[error.module];
-            ServiceError::module("check", ModuleError::new(&module.path, module.source, violation.span, violation.message))
+            ServiceError::module(
+                "check",
+                ModuleError::new(
+                    &module.path,
+                    module.source,
+                    violation.span,
+                    violation.message,
+                ),
+            )
         }
         ConversionError::Resources(error) => ServiceError::resources("conversion resources", error),
     })?;
-    Ok(PreparedGraph { program, rules, native_bindings, conversion_ns: nanos(started) })
+    Ok(PreparedGraph {
+        program,
+        rules,
+        native_bindings,
+        conversion_ns: nanos(started),
+    })
 }
 
 /// The single-source frontend: parsing, checking and conversion under the
@@ -1505,9 +1646,25 @@ fn check_source_frontend<'src>(
     let rules = frontend.rules();
     let source_contract = frontend.source_contract();
     let trap_index_reads = frontend.trap_index_reads();
-    let javascript_contract = frontend.javascript.as_ref().and_then(|policy| policy.javascript_contract()).copied();
-    let defines = frontend.javascript.as_ref().or(frontend.native.as_ref()).unwrap().defines().clone();
-    let host_config = frontend.javascript.as_ref().or(frontend.native.as_ref()).unwrap().hosts().clone();
+    let javascript_contract = frontend
+        .javascript
+        .as_ref()
+        .and_then(|policy| policy.javascript_contract())
+        .copied();
+    let defines = frontend
+        .javascript
+        .as_ref()
+        .or(frontend.native.as_ref())
+        .unwrap()
+        .defines()
+        .clone();
+    let host_config = frontend
+        .javascript
+        .as_ref()
+        .or(frontend.native.as_ref())
+        .unwrap()
+        .hosts()
+        .clone();
     let arena = AdmittedArena::new(&mut frontend.ledger, WorkDomain::Baseline);
     let phase = Instant::now();
     let syntax = arena.parse(source).map_err(|error| match error {
@@ -1531,19 +1688,29 @@ fn check_source_frontend<'src>(
                 source_contract,
                 &mut AllocationBudget::new(Some((ledger, domain))),
                 |semantics, budget| -> Result<_, ServiceError> {
-                    crate::check::capabilities::language(semantics.view(),Some(0),source_contract,budget)
-                        .map_err(|error|native_check_error("<source>",source,error))?;
+                    crate::check::capabilities::language(
+                        semantics.view(),
+                        Some(0),
+                        source_contract,
+                        budget,
+                    )
+                    .map_err(|error| native_check_error("<source>", source, error))?;
                     if frontend.native.is_some() {
                         crate::check::capabilities::native(
                             &syntax,
                             semantics.view(),
                             Some(0),
-                            if frontend.options.preserve_root_exports { semantics.exports() } else { &[] },
+                            if frontend.options.preserve_root_exports {
+                                semantics.exports()
+                            } else {
+                                &[]
+                            },
                             &host_config,
                             budget,
                         )
                         .map_err(|error| native_check_error("<source>", source, error))?;
-                        frontend.native_bindings = configured_native_bindings(semantics.symbols(), &host_config)?;
+                        frontend.native_bindings =
+                            configured_native_bindings(semantics.symbols(), &host_config)?;
                     }
                     frontend.phases["check_ns"] = json!(nanos(phase));
                     budget
@@ -1551,7 +1718,14 @@ fn check_source_frontend<'src>(
                         .map_err(|error| ServiceError::resources("frontend resources", error))?;
                     let phase = Instant::now();
                     let (program, rules) = from_checked_source_with_rules(
-                        &syntax, semantics, rules, trap_index_reads, &host_config, &defines, javascript_contract.as_ref(), budget,
+                        &syntax,
+                        semantics,
+                        rules,
+                        trap_index_reads,
+                        &host_config,
+                        &defines,
+                        javascript_contract.as_ref(),
+                        budget,
                     )
                     .map_err(|error| match error {
                         ConversionError::Unsupported(error) => ServiceError::module(
@@ -1589,17 +1763,30 @@ fn check_source_frontend<'src>(
     drop(syntax);
     drop(arena);
     if frontend.wants_source_maps() {
-        frontend.source_maps = Some(match crate::source_maps::Sources::prepare(program.program(), [("source.lil", source)], &mut frontend.ledger) {
-            Ok(sources) => sources,
-            Err(error) => { program.discard(&mut frontend.ledger); return Err(ServiceError::resources("source-map inputs", error)); }
-        });
+        frontend.source_maps = Some(
+            match crate::source_maps::Sources::prepare(
+                program.program(),
+                [("source.lil", source)],
+                &mut frontend.ledger,
+            ) {
+                Ok(sources) => sources,
+                Err(error) => {
+                    program.discard(&mut frontend.ledger);
+                    return Err(ServiceError::resources("source-map inputs", error));
+                }
+            },
+        );
     }
     frontend.phases["frontend_release_ns"] = json!(nanos(release_started));
     if frontend.native.is_some() {
-        frontend.native_sources = match NativeSources::prepare(std::iter::once(source), &mut frontend.ledger) {
-            Ok(sources) => sources,
-            Err(error) => { program.discard(&mut frontend.ledger); return Err(error); }
-        };
+        frontend.native_sources =
+            match NativeSources::prepare(std::iter::once(source), &mut frontend.ledger) {
+                Ok(sources) => sources,
+                Err(error) => {
+                    program.discard(&mut frontend.ledger);
+                    return Err(error);
+                }
+            };
     }
     Ok(program)
 }
@@ -1615,7 +1802,8 @@ pub fn with_checked_source<R>(
     let mut frontend = Frontend::new(config, options)?;
     let program = check_source_frontend(&mut frontend, source)?;
     let started = frontend.started;
-    let session = frontend.adopt(program, source_inputs(source))
+    let session = frontend
+        .adopt(program, source_inputs(source))
         .map_err(|(error, _ledger)| error)?;
     let (outcome, finished) = run_client(session, client);
     Ok(finish_factory(outcome, finished, started, None))
@@ -1638,20 +1826,41 @@ fn check_path_frontend<'src, T>(
     let rules = if build { frontend.rules() } else { None };
     let source_contract = frontend.source_contract();
     let trap_index_reads = frontend.trap_index_reads();
-    let javascript_contract = frontend.javascript.as_ref().and_then(|policy| policy.javascript_contract()).copied();
-    let defines = frontend.javascript.as_ref().or(frontend.native.as_ref()).unwrap().defines().clone();
-    let host_config = frontend.javascript.as_ref().or(frontend.native.as_ref()).unwrap().hosts().clone();
+    let javascript_contract = frontend
+        .javascript
+        .as_ref()
+        .and_then(|policy| policy.javascript_contract())
+        .copied();
+    let defines = frontend
+        .javascript
+        .as_ref()
+        .or(frontend.native.as_ref())
+        .unwrap()
+        .defines()
+        .clone();
+    let host_config = frontend
+        .javascript
+        .as_ref()
+        .or(frontend.native.as_ref())
+        .unwrap()
+        .hosts()
+        .clone();
     let arena = AdmittedArena::new(&mut frontend.ledger, WorkDomain::Baseline);
     let phase = Instant::now();
-    let (modules, syntax) =
-        crate::module::discover_parsed_modules_with_overrides(entries, root_source, overlays, config, sources, &arena).map_err(
-            |error| match error {
-                ModuleDiscoveryError::Module(error) => ServiceError::module("discovery", error),
-                ModuleDiscoveryError::Resources(error) => {
-                    ServiceError::resources("discovery resources", error)
-                }
-            },
-        )?;
+    let (modules, syntax) = crate::module::discover_parsed_modules_with_overrides(
+        entries,
+        root_source,
+        overlays,
+        config,
+        sources,
+        &arena,
+    )
+    .map_err(|error| match error {
+        ModuleDiscoveryError::Module(error) => ServiceError::module("discovery", error),
+        ModuleDiscoveryError::Resources(error) => {
+            ServiceError::resources("discovery resources", error)
+        }
+    })?;
     frontend.source_buffer_bytes = Some(sources.allocated_bytes() as u64);
     frontend.phases["discovery_parse_ns"] = json!(nanos(phase));
     let bytes = modules
@@ -1699,13 +1908,25 @@ fn check_path_frontend<'src, T>(
                 source_contract,
                 &mut AllocationBudget::new(Some((ledger, domain))),
                 |semantics, budget| -> Result<_, ServiceError> {
-                    let prepared = prepare_checked_graph(&modules, &syntax, semantics, GraphConversion {
-                        source_contract, hosts: &host_config, defines: &defines, javascript: javascript_contract.as_ref(),
-                        native: frontend.native.is_some(), library: frontend.options.preserve_root_exports,
-                        rules, trap_index_reads,
-                    }, budget)?;
+                    let prepared = prepare_checked_graph(
+                        &modules,
+                        &syntax,
+                        semantics,
+                        GraphConversion {
+                            source_contract,
+                            hosts: &host_config,
+                            defines: &defines,
+                            javascript: javascript_contract.as_ref(),
+                            native: frontend.native.is_some(),
+                            library: frontend.options.preserve_root_exports,
+                            rules,
+                            trap_index_reads,
+                        },
+                        budget,
+                    )?;
                     frontend.native_bindings = prepared.native_bindings;
-                    frontend.phases["check_ns"] = json!(nanos(phase).saturating_sub(prepared.conversion_ns));
+                    frontend.phases["check_ns"] =
+                        json!(nanos(phase).saturating_sub(prepared.conversion_ns));
                     frontend.phases["convert_ns"] = json!(prepared.conversion_ns);
                     frontend.phases["rules"] = prepared.rules.json();
                     let program = prepared.program;
@@ -1739,17 +1960,50 @@ fn check_path_frontend<'src, T>(
     drop(syntax);
     drop(arena);
     if frontend.wants_source_maps() {
-        let paths = modules.modules.iter().map(|module| module.path.clone()).collect::<Vec<_>>();
-        let names = module_paths(&paths).into_iter().zip(&paths).map(|(name, path)| format!("{name}.{}", path.extension().and_then(|ext|ext.to_str()).unwrap_or("lil"))).collect::<Vec<_>>();
-        frontend.source_maps = Some(match crate::source_maps::Sources::prepare(program.program(), names.iter().zip(&modules.modules).map(|(name, module)| (name.as_str(), module.source)), &mut frontend.ledger) {
-            Ok(sources) => sources,
-            Err(error) => { program.discard(&mut frontend.ledger); return Err(ServiceError::resources("source-map inputs", error)); }
-        });
+        let paths = modules
+            .modules
+            .iter()
+            .map(|module| module.path.clone())
+            .collect::<Vec<_>>();
+        let names = module_paths(&paths)
+            .into_iter()
+            .zip(&paths)
+            .map(|(name, path)| {
+                format!(
+                    "{name}.{}",
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .unwrap_or("lil")
+                )
+            })
+            .collect::<Vec<_>>();
+        frontend.source_maps = Some(
+            match crate::source_maps::Sources::prepare(
+                program.program(),
+                names
+                    .iter()
+                    .zip(&modules.modules)
+                    .map(|(name, module)| (name.as_str(), module.source)),
+                &mut frontend.ledger,
+            ) {
+                Ok(sources) => sources,
+                Err(error) => {
+                    program.discard(&mut frontend.ledger);
+                    return Err(ServiceError::resources("source-map inputs", error));
+                }
+            },
+        );
     }
     if frontend.native.is_some() {
-        frontend.native_sources = match NativeSources::prepare(modules.modules.iter().map(|module| module.source), &mut frontend.ledger) {
+        frontend.native_sources = match NativeSources::prepare(
+            modules.modules.iter().map(|module| module.source),
+            &mut frontend.ledger,
+        ) {
             Ok(sources) => sources,
-            Err(error) => { program.discard(&mut frontend.ledger); return Err(error); }
+            Err(error) => {
+                program.discard(&mut frontend.ledger);
+                return Err(error);
+            }
         };
     }
     drop(modules);
@@ -1777,7 +2031,10 @@ pub fn with_checked_entries<R>(
     client: impl for<'src> FnOnce(&mut CheckedSourceSession<'src>) -> R,
 ) -> Result<(R, FinishedSourceSession), ServiceError> {
     let entries = sorted_entries(entries)?;
-    if entries.len() > 1 && options.target != ServiceTarget::JavaScript && !config.target.native.artifact.is_library() {
+    if entries.len() > 1
+        && options.target != ServiceTarget::JavaScript
+        && !config.target.native.artifact.is_library()
+    {
         return Err(ServiceError::new(
             "entries",
             "a native executable has one entry; select target.native.artifact=\"shared-library\" or \"object\" for a library with several entries",
@@ -1785,7 +2042,10 @@ pub fn with_checked_entries<R>(
     }
     // A script (`bare`, design §4) is one entry: several entries share state
     // only as modules.
-    if entries.len() > 1 && !options.preserve_root_exports && !(options.native_request().is_some() && config.target.native.artifact.is_library()) {
+    if entries.len() > 1
+        && !options.preserve_root_exports
+        && !(options.native_request().is_some() && config.target.native.artifact.is_library())
+    {
         return Err(ServiceError::new(
             "entries",
             "a script build (`--target js`) has one entry; build several entries as modules (`--target js-module`)",
@@ -1859,11 +2119,14 @@ fn module_paths(paths: &[std::path::PathBuf]) -> Vec<String> {
             relative
                 .iter()
                 .map(|segment| {
-                    let mut escaped=String::new();
+                    let mut escaped = String::new();
                     for byte in segment.to_string_lossy().as_bytes() {
-                        if byte.is_ascii_alphanumeric() || matches!(*byte,b'-'|b'_'|b'.') {
+                        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.') {
                             escaped.push(*byte as char);
-                        } else { use std::fmt::Write; write!(&mut escaped,"%{byte:02X}").unwrap(); }
+                        } else {
+                            use std::fmt::Write;
+                            write!(&mut escaped, "%{byte:02X}").unwrap();
+                        }
                     }
                     escaped
                 })
@@ -2036,17 +2299,33 @@ pub fn with_checked_program<R>(
     client: impl for<'a, 'ast, 'src> FnOnce(&CheckedProgram<'a, 'ast, 'src>) -> R,
 ) -> Result<R, ServiceError> {
     let overlays = source.map(|source| crate::module::SourceOverride { path, source });
-    with_checked_graph(&configured_entries(path, config), overlays.as_slice(), config, client)
+    with_checked_graph(
+        &configured_entries(path, config),
+        overlays.as_slice(),
+        config,
+        client,
+    )
 }
 
 /// Entries used by editor/lint graph clients. Configured entries define the
 /// public surfaces; opening a private dependency does not publish another root.
 pub fn configured_entries(path: &Path, config: &ProjectConfig) -> Vec<EntrySource> {
-    if config.delivery.entries.is_empty() { return vec![EntrySource::of(path)]; }
-    let base = config.config_dir.as_deref().unwrap_or_else(|| Path::new("."));
-    config.delivery.entries.iter().map(|(name, path)| EntrySource {
-        name: name.clone(), path: base.join(path),
-    }).collect()
+    if config.delivery.entries.is_empty() {
+        return vec![EntrySource::of(path)];
+    }
+    let base = config
+        .config_dir
+        .as_deref()
+        .unwrap_or_else(|| Path::new("."));
+    config
+        .delivery
+        .entries
+        .iter()
+        .map(|(name, path)| EntrySource {
+            name: name.clone(),
+            path: base.join(path),
+        })
+        .collect()
 }
 
 /// Inspect one configured graph with simultaneous source overrides. This is
@@ -2112,11 +2391,15 @@ pub fn compile_source(
     options: ServiceOptions,
 ) -> Result<ServiceCompilation, ServiceError> {
     let mut cache = cache::Request::source(source, config, options)?;
-    if let Some(output) = cache.as_mut().and_then(cache::Request::read) { return Ok(output); }
+    if let Some(output) = cache.as_mut().and_then(cache::Request::read) {
+        return Ok(output);
+    }
     let (output, finished) =
         with_checked_source(source, config, options, |session| session.compile_targets())?;
     let mut output = finish_output(output, finished)?;
-    if let Some(cache) = &mut cache { cache.write(&mut output); }
+    if let Some(cache) = &mut cache {
+        cache.write(&mut output);
+    }
     Ok(output)
 }
 
@@ -2136,12 +2419,16 @@ pub fn compile_entries(
     options: ServiceOptions,
 ) -> Result<ServiceCompilation, ServiceError> {
     let mut cache = cache::Request::entries(entries, config, options)?;
-    if let Some(output) = cache.as_mut().and_then(cache::Request::read) { return Ok(output); }
+    if let Some(output) = cache.as_mut().and_then(cache::Request::read) {
+        return Ok(output);
+    }
     let (output, finished) = with_checked_entries(entries, config, options, |session| {
         session.compile_targets()
     })?;
     let mut output = finish_output(output, finished)?;
-    if let Some(cache) = &mut cache { cache.write(&mut output); }
+    if let Some(cache) = &mut cache {
+        cache.write(&mut output);
+    }
     Ok(output)
 }
 
@@ -2151,7 +2438,10 @@ fn source_inputs(source: &str) -> Value {
     json!({"root": 0, "modules": [{"path": "<source>", "bytes": source.len(), "sha256": digest(source.as_bytes())}]})
 }
 
-fn module_inputs<S: AsRef<str>>(modules: &ModuleSet<S>, hosts: &crate::host_modules::HostDelivery) -> Value {
+fn module_inputs<S: AsRef<str>>(
+    modules: &ModuleSet<S>,
+    hosts: &crate::host_modules::HostDelivery,
+) -> Value {
     json!({"root": modules.root(),
         "entries": modules.roots.iter().zip(&modules.root_names).map(|(module, name)| json!({"name": name, "module": module})).collect::<Vec<_>>(),
         "modules": modules.modules.iter().map(|module| json!({
@@ -2250,11 +2540,11 @@ mod terminal_tests;
 mod budget_tests;
 
 #[cfg(test)]
-#[path = "build_delivery_tests.rs"]
-mod delivery_tests;
-#[cfg(test)]
 #[path = "build_consumer_tests.rs"]
 mod consumer_tests;
+#[cfg(test)]
+#[path = "build_delivery_tests.rs"]
+mod delivery_tests;
 
 #[cfg(test)]
 #[path = "build_objective_tests.rs"]
@@ -2265,17 +2555,27 @@ fn configured_native_bindings(
     hosts: &crate::config::HostConfig,
 ) -> Result<Vec<(crate::program::CellId, String)>, ServiceError> {
     for name in hosts.native.keys() {
-        if !symbols.iter().any(|s| s.is_foreign() && s.name == name && s.ty.callable_signature().is_some()) {
-            return Err(ServiceError::new("policy", format!("host.native.{name} does not name an extern function in this program")));
+        if !symbols
+            .iter()
+            .any(|s| s.is_foreign() && s.name == name && s.ty.callable_signature().is_some())
+        {
+            return Err(ServiceError::new(
+                "policy",
+                format!("host.native.{name} does not name an extern function in this program"),
+            ));
         }
     }
-    symbols.iter().filter(|s| s.is_foreign()).filter_map(|symbol| {
-        hosts.native.get(symbol.name).map(|link| {
-            let cell = crate::program::CellId::from_index(symbol.id.0 as usize)
-                .ok_or_else(|| ServiceError::new("check", "native provider cell capacity"))?;
-            Ok((cell, link.clone()))
+    symbols
+        .iter()
+        .filter(|s| s.is_foreign())
+        .filter_map(|symbol| {
+            hosts.native.get(symbol.name).map(|link| {
+                let cell = crate::program::CellId::from_index(symbol.id.0 as usize)
+                    .ok_or_else(|| ServiceError::new("check", "native provider cell capacity"))?;
+                Ok((cell, link.clone()))
+            })
         })
-    }).collect()
+        .collect()
 }
 
 fn native_check_error(

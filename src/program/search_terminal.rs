@@ -34,8 +34,8 @@
 //! first, and can lose on the fleet while winning on its own (the terminal
 //! challenger law; migration 7.34–7.37 read +128 over 20 ports that way).
 use super::*;
-use crate::js::{Challenger, ChoiceMap, Spelling};
 use crate::compilation_policy::TacticPermission;
+use crate::js::{Challenger, ChoiceMap, Spelling};
 
 /// What became of one declared challenger on one objective's final candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -344,7 +344,10 @@ fn spelling_names(spelling: Spelling) -> Vec<&'static str> {
         (families.expression_inlining, Challenger::ExpressionInlining),
         (families.call_specialization, Challenger::CallSpecialization),
         (families.helper_sharing, Challenger::HelperSharing),
-        (families.parameterized_helpers, Challenger::ParameterizedHelpers),
+        (
+            families.parameterized_helpers,
+            Challenger::ParameterizedHelpers,
+        ),
     ]
     .into_iter()
     .filter_map(|(on, challenger)| on.then_some(challenger.name()))
@@ -491,8 +494,10 @@ impl Judge<'_> {
             baseline,
             proxy_pruning,
         } = *self;
-        let pruning = allow_pruning && proxy_pruning != crate::compilation_policy::ProxyPruning::Off;
-        let audit = allow_pruning && proxy_pruning == crate::compilation_policy::ProxyPruning::Audit;
+        let pruning =
+            allow_pruning && proxy_pruning != crate::compilation_policy::ProxyPruning::Off;
+        let audit =
+            allow_pruning && proxy_pruning == crate::compilation_policy::ProxyPruning::Audit;
         let tactics = OutputTactics {
             families: spelling.families,
             choices: choices.clone(),
@@ -633,8 +638,10 @@ impl Judge<'_> {
         // A codec tie may still remove delivered source bytes. The tuple
         // (objective, raw) strictly decreases, so ties cannot create cycles.
         Ok(formations.with_arena(|arena, _, _| {
-            Ok::<_, CandidateError>(arena.with_artifact(challenger, |v| v.sizes.raw)?
-                < arena.with_artifact(held, |v| v.sizes.raw)?)
+            Ok::<_, CandidateError>(
+                arena.with_artifact(challenger, |v| v.sizes.raw)?
+                    < arena.with_artifact(held, |v| v.sizes.raw)?,
+            )
         })?)
     }
 
@@ -653,13 +660,15 @@ impl Judge<'_> {
         literals: crate::js::LiteralOutput,
         incumbent: &Incumbent,
     ) -> Result<(Judgement, Option<Proxy>, bool), SearchError> {
-        let (measured, proxy, probed) =
-            self.measure(formations, spelling, choices, plan, literals, incumbent, true)?;
+        let (measured, proxy, probed) = self.measure(
+            formations, spelling, choices, plan, literals, incumbent, true,
+        )?;
         let (challenged, size, qualified) = match measured {
             Ok(measured) => measured,
             Err(judgement) => return Ok((judgement, proxy, probed)),
         };
-        let raw = formations.with_arena(|arena, _, _| arena.with_artifact(challenged, |view| view.sizes.raw))?;
+        let raw = formations
+            .with_arena(|arena, _, _| arena.with_artifact(challenged, |view| view.sizes.raw))?;
         let wins = self.wins(
             formations,
             challenged,
@@ -696,11 +705,17 @@ impl Judge<'_> {
 #[derive(Debug, Clone, Copy)]
 enum Recall {
     /// Measured exactly at this size.
-    Measured { size: usize, raw: usize },
+    Measured {
+        size: usize,
+        raw: usize,
+    },
     /// Pruned; the proxy size of its artifact.
     Pruned(usize),
     /// It rendered the bytes of an incumbent of this size.
-    Identical { size: usize, raw: usize },
+    Identical {
+        size: usize,
+        raw: usize,
+    },
     Refused,
 }
 
@@ -738,12 +753,18 @@ struct EvidenceSlot {
 }
 impl AssignmentEvidence {
     fn prepare(&mut self, owner: RevisionId, ledger: &mut BudgetLedger) -> Result<(), SearchError> {
-        if self.charge.is_some() { return Ok(()); }
+        if self.charge.is_some() {
+            return Ok(());
+        }
         // Include both complete namespaces and the largest Vec growth overlap.
         // Arc-backed choices are counted conservatively in every retained key.
-        let capacity = 2 * (ASSIGNMENT_BYTES + ASSIGNMENT_ENTRIES * std::mem::size_of::<(Assignment, Recall)>());
+        let capacity = 2
+            * (ASSIGNMENT_BYTES + ASSIGNMENT_ENTRIES * std::mem::size_of::<(Assignment, Recall)>());
         let mut budget = AllocationBudget::new(Some((ledger, WorkDomain::Optional)));
-        budget.retain(crate::output_budget::AllocationClass::Retained, capacity as u64)?;
+        budget.retain(
+            crate::output_budget::AllocationClass::Retained,
+            capacity as u64,
+        )?;
         self.charge = Some(budget.detach_retained(owner, capacity as u64)?);
         Ok(())
     }
@@ -751,22 +772,47 @@ impl AssignmentEvidence {
     pub(super) fn discard(&mut self, owner: RevisionId, ledger: &mut BudgetLedger) {
         self.slots = [None, None];
         if let Some(charge) = self.charge.take() {
-            charge.discard(&owner, ledger).expect("search owns bounded assignment evidence");
+            charge
+                .discard(&owner, ledger)
+                .expect("search owns bounded assignment evidence");
         }
     }
 
-    fn entries(&mut self, candidate: CandidateId, codec: Objective, output: &OutputTactics,
-        reset: bool) -> &mut Vec<(Assignment, Recall)> {
-        let hit = self.slots.iter().position(|slot| slot.as_ref().is_some_and(|slot|
-            slot.candidate == candidate && slot.codec == codec && slot.rules == output.rules
-                && slot.dead_code == output.dead_code_elimination && slot.compact == output.target_compaction));
-        let index = hit.unwrap_or_else(|| { let index = self.next; self.next ^= 1; index });
+    fn entries(
+        &mut self,
+        candidate: CandidateId,
+        codec: Objective,
+        output: &OutputTactics,
+        reset: bool,
+    ) -> &mut Vec<(Assignment, Recall)> {
+        let hit = self.slots.iter().position(|slot| {
+            slot.as_ref().is_some_and(|slot| {
+                slot.candidate == candidate
+                    && slot.codec == codec
+                    && slot.rules == output.rules
+                    && slot.dead_code == output.dead_code_elimination
+                    && slot.compact == output.target_compaction
+            })
+        });
+        let index = hit.unwrap_or_else(|| {
+            let index = self.next;
+            self.next ^= 1;
+            index
+        });
         if hit.is_none() {
-            self.slots[index] = Some(EvidenceSlot { candidate, codec, rules: output.rules,
-                dead_code: output.dead_code_elimination, compact: output.target_compaction, entries: Vec::new() });
+            self.slots[index] = Some(EvidenceSlot {
+                candidate,
+                codec,
+                rules: output.rules,
+                dead_code: output.dead_code_elimination,
+                compact: output.target_compaction,
+                entries: Vec::new(),
+            });
         }
         let entries = &mut self.slots[index].as_mut().unwrap().entries;
-        if reset { entries.clear(); }
+        if reset {
+            entries.clear();
+        }
         entries
     }
 }
@@ -812,11 +858,19 @@ struct Walker<'w, 'scope, 'src> {
 }
 
 impl Walker<'_, '_, '_> {
-    fn raw_delta(&mut self, judgement: &Judgement, incumbent: &Incumbent) -> Result<Option<i64>, SearchError> {
-        let Judgement::Kept { artifact, .. } = judgement else { return Ok(None); };
+    fn raw_delta(
+        &mut self,
+        judgement: &Judgement,
+        incumbent: &Incumbent,
+    ) -> Result<Option<i64>, SearchError> {
+        let Judgement::Kept { artifact, .. } = judgement else {
+            return Ok(None);
+        };
         Ok(Some(self.formations.with_arena(|arena, _, _| {
-            Ok::<_, CandidateError>(arena.with_artifact(*artifact, |view| view.sizes.raw)? as i64
-                - arena.with_artifact(incumbent.artifact, |view| view.sizes.raw)? as i64)
+            Ok::<_, CandidateError>(
+                arena.with_artifact(*artifact, |view| view.sizes.raw)? as i64
+                    - arena.with_artifact(incumbent.artifact, |view| view.sizes.raw)? as i64,
+            )
         })?))
     }
 
@@ -915,11 +969,21 @@ impl Walker<'_, '_, '_> {
         literals: crate::js::LiteralOutput,
         incumbent: &Incumbent,
     ) -> Result<(Judgement, Option<Proxy>, bool), SearchError> {
-        if choices.retained_bytes().saturating_add(plan.source_names.len()
-            * std::mem::size_of::<crate::js::BindingId>()) > ASSIGNMENT_BYTES / 2 {
+        if choices
+            .retained_bytes()
+            .saturating_add(plan.source_names.len() * std::mem::size_of::<crate::js::BindingId>())
+            > ASSIGNMENT_BYTES / 2
+        {
             // Large explicit naming locks remain legal; do not copy them into
             // bounded search evidence before discovering they cannot fit.
-            return self.judge.judge(self.formations, spelling, choices, plan, literals, incumbent);
+            return self.judge.judge(
+                self.formations,
+                spelling,
+                choices,
+                plan,
+                literals,
+                incumbent,
+            );
         }
         let key = Assignment {
             spelling: spelling.effective(),
@@ -936,10 +1000,13 @@ impl Walker<'_, '_, '_> {
             .iter()
             .find(|(assignment, _)| *assignment == key)
             .map(|&(_, recall)| recall);
-        let held_raw = self.formations.with_arena(|arena, _, _| arena.with_artifact(incumbent.artifact, |view| view.sizes.raw))?;
+        let held_raw = self.formations.with_arena(|arena, _, _| {
+            arena.with_artifact(incumbent.artifact, |view| view.sizes.raw)
+        })?;
         match recalled {
             Some(Recall::Measured { size, raw } | Recall::Identical { size, raw })
-                if (size, raw) >= (incumbent.size, held_raw) => {
+                if (size, raw) >= (incumbent.size, held_raw) =>
+            {
                 return Ok((Judgement::Recalled { size: Some(size) }, None, false));
             }
             Some(Recall::Refused) => {
@@ -972,21 +1039,39 @@ impl Walker<'_, '_, '_> {
         )?;
         let recall = match &judgement {
             Judgement::Kept { artifact, size, .. } => {
-                let raw = self.formations.with_arena(|arena, _, _| arena.with_artifact(*artifact, |view| view.sizes.raw))?;
+                let raw = self.formations.with_arena(|arena, _, _| {
+                    arena.with_artifact(*artifact, |view| view.sizes.raw)
+                })?;
                 Some(Recall::Measured { size: *size, raw })
             }
-            Judgement::Rejected { size, raw } => Some(Recall::Measured { size: *size, raw: *raw }),
+            Judgement::Rejected { size, raw } => Some(Recall::Measured {
+                size: *size,
+                raw: *raw,
+            }),
             Judgement::Pruned => proxy.map(|proxy| Recall::Pruned(proxy.size)),
-            Judgement::Identical => Some(Recall::Identical { size: incumbent.size, raw: held_raw }),
+            Judgement::Identical => Some(Recall::Identical {
+                size: incumbent.size,
+                raw: held_raw,
+            }),
             Judgement::Refused => Some(Recall::Refused),
             Judgement::Stopped | Judgement::Recalled { .. } => None,
         };
         if let Some(recall) = recall {
-            if let Some(index) = self.memo.iter().position(|(assignment, _)| *assignment == key) {
+            if let Some(index) = self
+                .memo
+                .iter()
+                .position(|(assignment, _)| *assignment == key)
+            {
                 self.memo[index].1 = recall;
             } else if self.memo.len() < ASSIGNMENT_ENTRIES
-                && self.memo.iter().fold(assignment_bytes(&key), |bytes, (entry, _)|
-                    bytes.saturating_add(assignment_bytes(entry))) <= ASSIGNMENT_BYTES {
+                && self
+                    .memo
+                    .iter()
+                    .fold(assignment_bytes(&key), |bytes, (entry, _)| {
+                        bytes.saturating_add(assignment_bytes(entry))
+                    })
+                    <= ASSIGNMENT_BYTES
+            {
                 self.memo.push((key, recall));
             }
         }
@@ -1010,7 +1095,8 @@ impl Walker<'_, '_, '_> {
             } else {
                 self.challengers(incumbent, pass, &[Challenger::PrivateProperties])?
             };
-            let kept = properties | self.choice_moves(incumbent, pass, false)?
+            let kept = properties
+                | self.choice_moves(incumbent, pass, false)?
                 | self.challengers(incumbent, pass, self.order)?
                 | self.joint_moves(incumbent, pass, JointPhase::Ordinary)?;
             if passes == 1 {
@@ -1051,7 +1137,9 @@ impl Walker<'_, '_, '_> {
         };
         let mut kept = false;
         for moves in crate::representation::schedule(&sites, extra_joints) {
-            if extra_joints && (moves.len() < 2 || moves.iter().all(|&(_, alt)| alt == crate::js::AltId(0))) {
+            if extra_joints
+                && (moves.len() < 2 || moves.iter().all(|&(_, alt)| alt == crate::js::AltId(0)))
+            {
                 continue;
             }
             self.replay(incumbent)?;
@@ -1076,7 +1164,11 @@ impl Walker<'_, '_, '_> {
                     sites[site].name.clone()
                 },
                 alternative: if joint {
-                    if moves.iter().all(|&(_, alt)| alt == crate::js::AltId(0)) { "canonical" } else { "joint" }
+                    if moves.iter().all(|&(_, alt)| alt == crate::js::AltId(0)) {
+                        "canonical"
+                    } else {
+                        "joint"
+                    }
                 } else {
                     sites[site].name_of(alternative)
                 },
@@ -1084,7 +1176,8 @@ impl Walker<'_, '_, '_> {
                 pass,
                 outcome: ChallengerOutcome::Budget,
                 size: None,
-                delta: None, raw_delta: None,
+                delta: None,
+                raw_delta: None,
                 proxy: None,
                 audit: None,
             };
@@ -1103,8 +1196,11 @@ impl Walker<'_, '_, '_> {
                 record.outcome = ChallengerOutcome::Duplicate;
             } else {
                 self.report.examined += 1;
-                let mut choices = incumbent.choices.with_all(moved.iter().map(|&(site, alternative)|
-                    (sites[site].key, alternative)));
+                let mut choices = incumbent.choices.with_all(
+                    moved
+                        .iter()
+                        .map(|&(site, alternative)| (sites[site].key, alternative)),
+                );
                 if joint && !moves.iter().all(|&(_, alt)| alt == crate::js::AltId(0)) {
                     choices = choices.from_joint();
                 }
@@ -1199,7 +1295,8 @@ impl Walker<'_, '_, '_> {
             pass,
             outcome,
             size: None,
-            delta: None, raw_delta: None,
+            delta: None,
+            raw_delta: None,
             proxy: None,
             audit: None,
         };
@@ -1375,7 +1472,8 @@ impl Walker<'_, '_, '_> {
                 pass,
                 outcome: ChallengerOutcome::Budget,
                 size: None,
-                delta: None, raw_delta: None,
+                delta: None,
+                raw_delta: None,
                 proxy: None,
                 audit: None,
             };
@@ -1417,7 +1515,10 @@ impl Walker<'_, '_, '_> {
                         spelling.families.property_mangling ^= true;
                     }
                     Joint::CompactOrder => {
-                        if !crate::representation::ChoiceFamily::NameAllocation.spec().enabled(self.judge.policy) {
+                        if !crate::representation::ChoiceFamily::NameAllocation
+                            .spec()
+                            .enabled(self.judge.policy)
+                        {
                             record.outcome = ChallengerOutcome::Vetoed;
                             self.report.joint_trials.push(record);
                             continue;
@@ -1554,8 +1655,10 @@ impl Walker<'_, '_, '_> {
             .expect("a winner is measured under its codec");
         let delta = result.size as i64 - held_size as i64;
         let raw_delta = self.formations.with_arena(|arena, _, _| {
-            Ok::<_, CandidateError>(arena.with_artifact(result.artifact, |view| view.sizes.raw)? as i64
-                - arena.with_artifact(held, |view| view.sizes.raw)? as i64)
+            Ok::<_, CandidateError>(
+                arena.with_artifact(result.artifact, |view| view.sizes.raw)? as i64
+                    - arena.with_artifact(held, |view| view.sizes.raw)? as i64,
+            )
         })?;
         let outcome = match result.qualified {
             // The start itself, unchanged: the portfolio holds it.
@@ -1626,7 +1729,8 @@ impl Walker<'_, '_, '_> {
             outcome: ChallengerOutcome::Budget,
             start: Some(start.size),
             size: None,
-            delta: None, raw_delta: None,
+            delta: None,
+            raw_delta: None,
             proxy: None,
             audit: None,
         });
@@ -1635,7 +1739,11 @@ impl Walker<'_, '_, '_> {
             WalkPhase::LocalNaming => self.polish(&mut result)?,
             WalkPhase::CompactAllocation => {
                 self.report.passes += 1;
-                if self.joint_moves(&mut result, self.report.passes, JointPhase::CompactAllocation)? {
+                if self.joint_moves(
+                    &mut result,
+                    self.report.passes,
+                    JointPhase::CompactAllocation,
+                )? {
                     self.passes(&mut result)?;
                 }
             }
@@ -1693,7 +1801,8 @@ impl Walker<'_, '_, '_> {
             outcome: ChallengerOutcome::Budget,
             start: None,
             size: None,
-            delta: None, raw_delta: None,
+            delta: None,
+            raw_delta: None,
             proxy: None,
             audit: None,
         };
@@ -1899,7 +2008,13 @@ impl JavaScriptSearch<'_, '_> {
             let objective = policy.objective().ok_or(CandidateError::NotJavaScript)?;
             let mut report = TerminalReport::default();
             let walked = request.objectives.iter().try_for_each(|codec| {
-                if let Some(stage) = self.walk_objective(policy, objective, codec, request, decisions[index(codec)].as_ref())? {
+                if let Some(stage) = self.walk_objective(
+                    policy,
+                    objective,
+                    codec,
+                    request,
+                    decisions[index(codec)].as_ref(),
+                )? {
                     report.objectives.push(stage);
                 }
                 Ok::<_, SearchError>(())
@@ -1913,21 +2028,40 @@ impl JavaScriptSearch<'_, '_> {
             walked?;
             self.settle_protected(policy, request.objectives)?;
             for codec in request.objectives.iter() {
-                let Some(stage) = report.objectives.iter_mut().find(|stage| stage.codec == codec.name()) else { continue; };
+                let Some(stage) = report
+                    .objectives
+                    .iter_mut()
+                    .find(|stage| stage.codec == codec.name())
+                else {
+                    continue;
+                };
                 if objective.search.protect_effort && policy.effort() >= 13 {
-                    stage.stops = self.effort_checkpoints.first().filter(|row| row.level == 12)
-                        .and_then(|row| row.fast_stops.iter().find(|(name, _)| *name == codec.name()))
+                    stage.stops = self
+                        .effort_checkpoints
+                        .first()
+                        .filter(|row| row.level == 12)
+                        .and_then(|row| {
+                            row.fast_stops
+                                .iter()
+                                .find(|(name, _)| *name == codec.name())
+                        })
                         .map_or_else(Vec::new, |(_, stops)| stops.clone());
                 }
                 if self.protected_selected[index(codec)] {
                     let qualified = self.protected[index(codec)].unwrap();
                     let before = stage.after;
                     let artifact = qualified.artifact();
-                    stage.after = self.compilation.artifacts.with_artifact(artifact, |view| view.sizes.get(codec).unwrap())?;
+                    stage.after = self
+                        .compilation
+                        .artifacts
+                        .with_artifact(artifact, |view| view.sizes.get(codec).unwrap())?;
                     let provenance = self.compilation.artifacts.provenance(artifact)?;
                     let plan = provenance.naming();
-                    stage.spelling = spelling_names(Spelling { families: provenance.description().output().families,
-                        self_named: plan.self_named, read_order: plan.read_order });
+                    stage.spelling = spelling_names(Spelling {
+                        families: provenance.description().output().families,
+                        self_named: plan.self_named,
+                        read_order: plan.read_order,
+                    });
                     stage.style = format!("{:?}", plan.style);
                     // Selection can prefer a checkpoint whose total is larger
                     // because one delivered entry would otherwise grow. This
@@ -2069,16 +2203,36 @@ impl JavaScriptSearch<'_, '_> {
             TacticPermission::On => walk.starts,
             TacticPermission::Off => false,
         };
-        if objective_prior && walk.starts && report.examined < walk.prefix && report.judged < walk.exact {
-            self.walk_from(policy, objective, codec, "objective-prior", level0,
-                WalkPhase::Search { restarts: false }, &mut report)?;
+        if objective_prior
+            && walk.starts
+            && report.examined < walk.prefix
+            && report.judged < walk.exact
+        {
+            self.walk_from(
+                policy,
+                objective,
+                codec,
+                "objective-prior",
+                level0,
+                WalkPhase::Search { restarts: false },
+                &mut report,
+            )?;
         }
         if policy.tactic(TacticId::RepresentationJoints).enabled
-            && report.examined < walk.prefix && report.judged < walk.exact
+            && report.examined < walk.prefix
+            && report.judged < walk.exact
         {
-            let selected = self.portfolio.selected[index(codec)].expect("an objective keeps its winner");
-            self.walk_from(policy, objective, codec, "representation-joints", selected,
-                WalkPhase::RepresentationJoints, &mut report)?;
+            let selected =
+                self.portfolio.selected[index(codec)].expect("an objective keeps its winner");
+            self.walk_from(
+                policy,
+                objective,
+                codec,
+                "representation-joints",
+                selected,
+                WalkPhase::RepresentationJoints,
+                &mut report,
+            )?;
         }
         if policy.deferred_naming_starts_enabled() && !deferred.is_empty() {
             self.walk_from(
@@ -2097,12 +2251,25 @@ impl JavaScriptSearch<'_, '_> {
         let compact = !SKIP_COMPACT_ALLOCATION.with(std::cell::Cell::get);
         #[cfg(not(test))]
         let compact = true;
-        if compact && walk.starts && crate::representation::ChoiceFamily::NameAllocation.spec().enabled(policy)
-            && report.examined < walk.prefix && report.judged < walk.exact
+        if compact
+            && walk.starts
+            && crate::representation::ChoiceFamily::NameAllocation
+                .spec()
+                .enabled(policy)
+            && report.examined < walk.prefix
+            && report.judged < walk.exact
         {
-            let selected = self.portfolio.selected[index(codec)].expect("an objective keeps its winner");
-            self.walk_from(policy, objective, codec, "compact-allocation", selected,
-                WalkPhase::CompactAllocation, &mut report)?;
+            let selected =
+                self.portfolio.selected[index(codec)].expect("an objective keeps its winner");
+            self.walk_from(
+                policy,
+                objective,
+                codec,
+                "compact-allocation",
+                selected,
+                WalkPhase::CompactAllocation,
+                &mut report,
+            )?;
         }
         let delivered =
             self.portfolio.selected[index(codec)].expect("an objective keeps its winner");
@@ -2132,9 +2299,15 @@ impl JavaScriptSearch<'_, '_> {
         report: &mut TerminalObjective,
     ) -> Result<(), SearchError> {
         let mut record = StartTrial {
-            name: "decision-lock".into(), pass: 0,
+            name: "decision-lock".into(),
+            pass: 0,
             outcome: ChallengerOutcome::Budget,
-            start: None, size: None, delta: None, raw_delta: None, proxy: None, audit: None,
+            start: None,
+            size: None,
+            delta: None,
+            raw_delta: None,
+            proxy: None,
+            audit: None,
         };
         let walk = policy.objective().unwrap().walk;
         if report.examined >= walk.prefix || report.judged >= walk.exact {
@@ -2146,32 +2319,65 @@ impl JavaScriptSearch<'_, '_> {
         let replayed = (|| -> Result<(), SearchError> {
             let state = self.decision_state(decision, policy, request)?;
             let candidate = self.states[state].as_ref().unwrap().candidate;
-            let held = self.portfolio.entries.get(self.portfolio.selected[index(codec)].unwrap()).unwrap().artifact;
+            let held = self
+                .portfolio
+                .entries
+                .get(self.portfolio.selected[index(codec)].unwrap())
+                .unwrap()
+                .artifact;
             let provenance = self.compilation.artifacts.provenance(held)?;
             let plan = provenance.naming().clone();
             let output = provenance.description().output();
             let origin = Incumbent {
                 artifact: held,
-                spelling: Spelling { families: output.families, self_named: plan.self_named, read_order: plan.read_order },
-                choices: output.choices.clone(), literals: output.literals, plan,
-                size: self.compilation.artifacts.with_artifact(held, |view| view.sizes.get(codec))?.unwrap(),
+                spelling: Spelling {
+                    families: output.families,
+                    self_named: plan.self_named,
+                    read_order: plan.read_order,
+                },
+                choices: output.choices.clone(),
+                literals: output.literals,
+                plan,
+                size: self
+                    .compilation
+                    .artifacts
+                    .with_artifact(held, |view| view.sizes.get(codec))?
+                    .unwrap(),
                 qualified: None,
             };
             let judge = Judge {
-                policy, codec, output: &decision.output,
-                available: RENDER_BOUND.max(self.portfolio.baseline_capacity), margin: 0,
+                policy,
+                codec,
+                output: &decision.output,
+                available: RENDER_BOUND.max(self.portfolio.baseline_capacity),
+                margin: 0,
                 baseline: self.portfolio.baseline_qualification(codec).copied(),
                 proxy_pruning: crate::compilation_policy::ProxyPruning::Off,
             };
             let portfolio = &mut self.portfolio;
             self.compilation.with_javascript_formations_in(
-                candidate, policy, decision.output.dead_code_elimination, decision.output.target_compaction,
-                decision.output.rules, decision.output.families.head(), WorkDomain::Optional,
+                candidate,
+                policy,
+                decision.output.dead_code_elimination,
+                decision.output.target_compaction,
+                decision.output.rules,
+                decision.output.families.head(),
+                WorkDomain::Optional,
                 |formations| -> Result<(), SearchError> {
                     report.heads += 1;
-                    let (measured, _, probed) = judge.measure(formations,
-                        Spelling { families: decision.output.families, self_named: decision.naming.self_named, read_order: decision.naming.read_order },
-                        &decision.output.choices, &decision.naming, decision.output.literals, &origin, false)?;
+                    let (measured, _, probed) = judge.measure(
+                        formations,
+                        Spelling {
+                            families: decision.output.families,
+                            self_named: decision.naming.self_named,
+                            read_order: decision.naming.read_order,
+                        },
+                        &decision.output.choices,
+                        &decision.naming,
+                        decision.output.literals,
+                        &origin,
+                        false,
+                    )?;
                     report.codec_probes += usize::from(probed);
                     let (artifact, size, qualified) = match measured {
                         Ok(result) => result,
@@ -2189,32 +2395,47 @@ impl JavaScriptSearch<'_, '_> {
                     record.start = Some(size);
                     record.size = Some(size);
                     record.raw_delta = Some(formations.with_arena(|arena, _, _| {
-                        Ok::<_, CandidateError>(arena.with_artifact(artifact, |view| view.sizes.raw)? as i64
-                            - arena.with_artifact(held, |view| view.sizes.raw)? as i64)
+                        Ok::<_, CandidateError>(
+                            arena.with_artifact(artifact, |view| view.sizes.raw)? as i64
+                                - arena.with_artifact(held, |view| view.sizes.raw)? as i64,
+                        )
                     })?);
                     record.delta = Some(size as i64 - origin.size as i64);
                     let promoted = (|| {
-                        if !judge.wins(formations, artifact, qualified, (held, origin.size))? { return Ok(false); }
+                        if !judge.wins(formations, artifact, qualified, (held, origin.size))? {
+                            return Ok(false);
+                        }
                         formations.with_arena(|arena, _, budget| {
-                            portfolio.promote_terminal(arena, budget, codec, state, artifact, qualified)
+                            portfolio
+                                .promote_terminal(arena, budget, codec, state, artifact, qualified)
                         })?;
                         Ok::<_, SearchError>(true)
                     })();
                     if !matches!(promoted, Ok(true)) {
-                        formations.with_arena(|arena, _, budget| arena.discard(artifact, budget))?;
+                        formations
+                            .with_arena(|arena, _, budget| arena.discard(artifact, budget))?;
                     }
-                    record.outcome = if promoted? { ChallengerOutcome::Kept } else { ChallengerOutcome::Rejected };
+                    record.outcome = if promoted? {
+                        ChallengerOutcome::Kept
+                    } else {
+                        ChallengerOutcome::Rejected
+                    };
                     Ok(())
                 },
             )??;
             Ok(())
         })();
         if let Err(error) = replayed {
-            if matches!(&error, SearchError::Candidate(CandidateError::Budget(_))) && !resource(&error) {
+            if matches!(&error, SearchError::Candidate(CandidateError::Budget(_)))
+                && !resource(&error)
+            {
                 return Err(error);
             }
-            record.outcome = if resource(&error) || error.optional_memory_refusal() { ChallengerOutcome::Stopped }
-                else { ChallengerOutcome::Refused };
+            record.outcome = if resource(&error) || error.optional_memory_refusal() {
+                ChallengerOutcome::Stopped
+            } else {
+                ChallengerOutcome::Refused
+            };
             report.decision_error = Some(format!("{error:?}"));
         }
         report.starts.push(record);
@@ -2255,7 +2476,8 @@ impl JavaScriptSearch<'_, '_> {
                     pass: report.passes + 1,
                     outcome,
                     size: None,
-                    delta: None, raw_delta: None,
+                    delta: None,
+                    raw_delta: None,
                     proxy: None,
                     audit: None,
                 });
@@ -2304,7 +2526,12 @@ impl JavaScriptSearch<'_, '_> {
         // level's stopping point (levels 0 to 12, below this one).
         // A fingerprinted lock is specific to its effort/configuration. Its
         // explicit first move is not a prefix replay claim for lower levels.
-        let replay = (name == "level-0" && !report.starts.iter().any(|start| start.name == "decision-lock")).then(|| Replay {
+        let replay = (name == "level-0"
+            && !report
+                .starts
+                .iter()
+                .any(|start| start.name == "decision-lock"))
+        .then(|| Replay {
             pending: (0..policy.effort())
                 .map(|level| {
                     (
@@ -2327,10 +2554,20 @@ impl JavaScriptSearch<'_, '_> {
         // Lower one-pass effort checkpoints must not borrow verdicts from a
         // preceding structural start. Subsequent compatible starts can share.
         if let Err(error) = assignment_evidence.prepare(*owner, &mut compilation.ledger) {
-            if !resource(&error) && !error.optional_memory_refusal() { return Err(error); }
-            report.starts.push(StartTrial { name: name.into(), pass: report.passes + 1,
-                outcome: ChallengerOutcome::Stopped, start: Some(size), size: None,
-                delta: None, raw_delta: None, proxy: None, audit: None });
+            if !resource(&error) && !error.optional_memory_refusal() {
+                return Err(error);
+            }
+            report.starts.push(StartTrial {
+                name: name.into(),
+                pass: report.passes + 1,
+                outcome: ChallengerOutcome::Stopped,
+                start: Some(size),
+                size: None,
+                delta: None,
+                raw_delta: None,
+                proxy: None,
+                audit: None,
+            });
             return Ok(NamingStarts::default());
         }
         let memo = assignment_evidence.entries(candidate, codec, &output, name == "level-0");
@@ -2369,7 +2606,11 @@ impl JavaScriptSearch<'_, '_> {
                     choices_permitted: output.target_compaction,
                     stopped: false,
                     memo,
-                    order: if name == "objective-prior" { Challenger::objective_order(codec) } else { &Challenger::ORDER },
+                    order: if name == "objective-prior" {
+                        Challenger::objective_order(codec)
+                    } else {
+                        &Challenger::ORDER
+                    },
                     replay,
                 };
                 let walked = (|| {
@@ -2383,11 +2624,7 @@ impl JavaScriptSearch<'_, '_> {
                             }
                         }
                         _ => {
-                            walker.walk_start(
-                                name,
-                                origin.clone(),
-                                phase,
-                            )?;
+                            walker.walk_start(name, origin.clone(), phase)?;
                             if let WalkPhase::Search { restarts: true } = phase {
                                 for &style in &naming {
                                     if style != origin.plan.style
@@ -2415,7 +2652,8 @@ impl JavaScriptSearch<'_, '_> {
                     outcome: ChallengerOutcome::Stopped,
                     start: Some(size),
                     size: None,
-                    delta: None, raw_delta: None,
+                    delta: None,
+                    raw_delta: None,
                     proxy: None,
                     audit: None,
                 });

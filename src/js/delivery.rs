@@ -323,14 +323,25 @@ pub struct InlineModule {
 }
 impl InlineModule {
     fn heap_bytes(&self) -> Result<u64, AllocationError> {
-        Ok(vector_bytes(&self.dependencies)? + vector_bytes(&self.members)?
-            + self.members.iter().map(|(name, _)| name.capacity() as u64).sum::<u64>())
+        Ok(vector_bytes(&self.dependencies)?
+            + vector_bytes(&self.members)?
+            + self
+                .members
+                .iter()
+                .map(|(name, _)| name.capacity() as u64)
+                .sum::<u64>())
     }
     fn clone_in(&self, budget: &mut AllocationBudget<'_>) -> Result<Self, AllocationError> {
-        Ok(Self { source: self.source, host: self.host, publish: self.publish, eager: self.eager,
+        Ok(Self {
+            source: self.source,
+            host: self.host,
+            publish: self.publish,
+            eager: self.eager,
             dependencies: budget.copy_slice(Retained, &self.dependencies)?,
-            members: super::cloning::map(&self.members, budget, |(name, binding), budget|
-                Ok((budget.string(Retained, name)?, *binding)))? })
+            members: super::cloning::map(&self.members, budget, |(name, binding), budget| {
+                Ok((budget.string(Retained, name)?, *binding))
+            })?,
+        })
     }
 }
 
@@ -500,22 +511,33 @@ impl DeliveryPlan {
                 budget.work(WorkKind::Analysis, 1)?;
                 let preload = self.preload != crate::config::PreloadPolicy::None
                     && matches!(file.role, FileRole::Entry(_))
-                    && self.files.iter().any(|file| matches!(file.role, FileRole::Lazy(_)));
-                let observable = file.anchored || !file.links.foreign.is_empty()
-                    || !file.links.hosted.is_empty() || file.links.host.is_some() || preload
+                    && self
+                        .files
+                        .iter()
+                        .any(|file| matches!(file.role, FileRole::Lazy(_)));
+                let observable = file.anchored
+                    || !file.links.foreign.is_empty()
+                    || !file.links.hosted.is_empty()
+                    || file.links.host.is_some()
+                    || preload
                     || self.format != crate::config::JavaScriptFormat::Esm;
                 effects.push(observable);
-                if observable { pending.push(index); }
+                if observable {
+                    pending.push(index);
+                }
                 for &(dependency, _) in &file.links.imports {
                     budget.push(Scratch, &mut users[dependency as usize], index)?;
                 }
             }
             let mut cursor = 0;
             while cursor < pending.len() {
-                let source = pending[cursor]; cursor += 1;
+                let source = pending[cursor];
+                cursor += 1;
                 for &user in &users[source] {
                     budget.work(WorkKind::Analysis, 1)?;
-                    if !std::mem::replace(&mut effects[user], true) { pending.push(user); }
+                    if !std::mem::replace(&mut effects[user], true) {
+                        pending.push(user);
+                    }
                 }
             }
             let entries = super::cloning::map(&self.entries, budget, |entry, budget| {
@@ -531,7 +553,8 @@ impl DeliveryPlan {
             })?;
             let mut file_index = 0;
             let files = super::cloning::map(&self.files, budget, |file, budget| {
-                let anchored = effects[file_index]; file_index += 1;
+                let anchored = effects[file_index];
+                file_index += 1;
                 Ok(LayoutFile {
                     role: file.role,
                     label: collect_in(file.label.bits(), Retained, budget)?,
@@ -613,7 +636,12 @@ impl DeliveredLayout {
                     .checked_add(sizes.get(file as usize).copied().unwrap_or(0) as u64)
                     .ok_or(AllocationError::Capacity)
             })?;
-            let requests = (entry.closure.iter().filter(|&&file| !matches!(self.files[file as usize].role, FileRole::SourceMap(_))).count() as u64).saturating_sub(1);
+            let requests = (entry
+                .closure
+                .iter()
+                .filter(|&&file| !matches!(self.files[file as usize].role, FileRole::SourceMap(_)))
+                .count() as u64)
+                .saturating_sub(1);
             let depth = if self.depth_bytes == 0 {
                 0
             } else {
@@ -1107,7 +1135,9 @@ impl Atoms {
                 let owner = facts.owners.get(binding.index()).copied().unwrap_or(NONE);
                 // A target rule can inline the entire private declaration
                 // into its only public view; there is then no separate atom.
-                if owner == NONE { continue; }
+                if owner == NONE {
+                    continue;
+                }
                 if facts.rows[owner].module != facts.rows[statement].module {
                     return Err("completion row without a definition in its source module".into());
                 }
@@ -1408,7 +1438,9 @@ impl PlannedFile {
             + vector_bytes(&self.modules)?
             + vector_bytes(&self.statements)?
             + vector_bytes(&self.initializers)?
-            + self.initializers.iter().try_fold(0u64, |sum, row| Ok::<_, AllocationError>(sum + row.heap_bytes()?))?
+            + self.initializers.iter().try_fold(0u64, |sum, row| {
+                Ok::<_, AllocationError>(sum + row.heap_bytes()?)
+            })?
             + self.links.heap_bytes()?)
     }
     pub(super) fn clone_in(
@@ -1420,7 +1452,9 @@ impl PlannedFile {
             label: self.label.clone_in(budget)?,
             modules: budget.copy_slice(Retained, &self.modules)?,
             statements: budget.copy_slice(Retained, &self.statements)?,
-            initializers: super::cloning::map(&self.initializers, budget, |row, budget| row.clone_in(budget))?,
+            initializers: super::cloning::map(&self.initializers, budget, |row, budget| {
+                row.clone_in(budget)
+            })?,
             anchored: self.anchored,
             links: self.links.clone_in(budget)?,
         })
@@ -1469,8 +1503,16 @@ struct Context<'a> {
 impl Context<'_> {
     fn foreign_file(&self, layout: &Layout, import: usize) -> Option<usize> {
         let source = self.module.imports[import].source.as_unicode()?;
-        let owner = self.graph.foreign.iter().find(|(name, _)| name == source)?.1;
-        layout.files.iter().position(|file| file.role == FileRole::Module(owner))
+        let owner = self
+            .graph
+            .foreign
+            .iter()
+            .find(|(name, _)| name == source)?
+            .1;
+        layout
+            .files
+            .iter()
+            .position(|file| file.role == FileRole::Module(owner))
     }
     /// A file's first point in the canonical schedule.
     fn first_point(&self, file: &PlannedFile) -> usize {
@@ -1539,10 +1581,18 @@ fn link(
             }
         }
         for (statement, row) in facts.rows.iter().enumerate() {
-            if facts.anchored[statement] { effectful[row.module as usize] = true; }
+            if facts.anchored[statement] {
+                effectful[row.module as usize] = true;
+            }
         }
-        for &(_, owner) in &context.graph.foreign { effectful[owner as usize] = true; }
-        let mut pending = collect_in((0..effectful.len()).filter(|&module| effectful[module]), Scratch, budget)?;
+        for &(_, owner) in &context.graph.foreign {
+            effectful[owner as usize] = true;
+        }
+        let mut pending = collect_in(
+            (0..effectful.len()).filter(|&module| effectful[module]),
+            Scratch,
+            budget,
+        )?;
         while let Some(module) = pending.pop() {
             for &caller in &callers[module] {
                 budget.work(WorkKind::Analysis, 1)?;
@@ -1557,9 +1607,18 @@ fn link(
         let mut dynamic: Vec<Vec<u32>> = defaults_in(count, Scratch, budget)?;
         for (index, file) in layout.files.iter().enumerate() {
             if let FileRole::Module(owner) = file.role {
-                if let Some((source, _)) = context.graph.foreign.iter().find(|(_, module)| *module == owner) {
+                if let Some((source, _)) = context
+                    .graph
+                    .foreign
+                    .iter()
+                    .find(|(_, module)| *module == owner)
+                {
                     for (import, row) in module.imports.iter().enumerate() {
-                        if row.source.as_unicode() == Some(source.as_str()) && !context.hosted[import] { budget.push(Retained, &mut foreign[index], import)?; }
+                        if row.source.as_unicode() == Some(source.as_str())
+                            && !context.hosted[import]
+                        {
+                            budget.push(Retained, &mut foreign[index], import)?;
+                        }
                     }
                 }
             }
@@ -1573,7 +1632,10 @@ fn link(
                     budget.push(Scratch, &mut needs[index], (source, binding))?;
                 }
                 for &import in &facts.imports[statement] {
-                    match host_file.filter(|_| context.hosted[import]).or_else(|| context.foreign_file(layout, import)) {
+                    match host_file
+                        .filter(|_| context.hosted[import])
+                        .or_else(|| context.foreign_file(layout, import))
+                    {
                         Some(host) if host != index => budget.push(
                             Scratch,
                             &mut needs[index],
@@ -1602,7 +1664,9 @@ fn link(
             }
             let import = facts.foreign[binding.index()];
             if import != NONE {
-                return host_file.filter(|_| context.hosted[import]).or_else(|| context.foreign_file(layout, import));
+                return host_file
+                    .filter(|_| context.hosted[import])
+                    .or_else(|| context.foreign_file(layout, import));
             }
             None
         };
@@ -1710,13 +1774,22 @@ fn link(
                         // not through the first module in post-order. Entering
                         // a cycle at that dependency would reverse its effects.
                         let own = context.graph.entries[entry as usize].1;
-                        if let Some(source) = layout.files.iter().position(|file| file.role == FileRole::Module(own)) {
+                        if let Some(source) = layout
+                            .files
+                            .iter()
+                            .position(|file| file.role == FileRole::Module(own))
+                        {
                             budget.push(Scratch, &mut order, source)?;
                         } else {
-                            preserve_imports(context, layout, index, own, &sources, &effectful, &mut order, budget)?;
+                            preserve_imports(
+                                context, layout, index, own, &sources, &effectful, &mut order,
+                                budget,
+                            )?;
                         }
                         for &source in &sources {
-                            if !order.contains(&source) { budget.push(Scratch, &mut order, source)?; }
+                            if !order.contains(&source) {
+                                budget.push(Scratch, &mut order, source)?;
+                            }
                         }
                     }
                     _ if facade.is_some() => {
@@ -1865,8 +1938,14 @@ fn link(
                     foreign: foreign_imports,
                     hosted: Vec::new(),
                     host: match file.role {
-                        FileRole::Module(owner) => context.graph.foreign.iter().find(|(_, module)| *module == owner)
-                            .and_then(|(source, _)| module.carried.iter().position(|name| name == source)),
+                        FileRole::Module(owner) => context
+                            .graph
+                            .foreign
+                            .iter()
+                            .find(|(_, module)| *module == owner)
+                            .and_then(|(source, _)| {
+                                module.carried.iter().position(|name| name == source)
+                            }),
                         _ => None,
                     },
                     dynamic: loads,
@@ -1876,9 +1955,16 @@ fn link(
         }
         for (index, file) in layout.files.iter().enumerate() {
             if let FileRole::Module(owner) = file.role {
-                if let Some((source, _)) = context.graph.foreign.iter().find(|(_, module)| *module == owner) {
+                if let Some((source, _)) = context
+                    .graph
+                    .foreign
+                    .iter()
+                    .find(|(_, module)| *module == owner)
+                {
                     for (import, row) in module.imports.iter().enumerate() {
-                        if context.hosted[import] && row.source.as_unicode() == Some(source.as_str()) {
+                        if context.hosted[import]
+                            && row.source.as_unicode() == Some(source.as_str())
+                        {
                             budget.push(Retained, &mut links[index].hosted, import)?;
                         }
                     }
@@ -1965,8 +2051,7 @@ fn preserve_imports(
         }
         match file_of_module(target) {
             Some(file) if file != index => {
-                if !order.contains(&file)
-                    && (sources.contains(&file) || effectful[target as usize])
+                if !order.contains(&file) && (sources.contains(&file) || effectful[target as usize])
                 {
                     budget.push(Scratch, order, file)?;
                 }
@@ -2190,13 +2275,18 @@ fn simulate(
                         // and placement; artificial cross-component cycles
                         // remain forbidden.
                         let cycle = |file: usize| {
-                            let [module] = layout.files[file].modules.as_slice() else { return None; };
+                            let [module] = layout.files[file].modules.as_slice() else {
+                                return None;
+                            };
                             context.graph.cycles[*module as usize]
                         };
-                        if !context.preserve || cycle(file).is_none() || cycle(file) != cycle(source) {
+                        if !context.preserve
+                            || cycle(file).is_none()
+                            || cycle(file) != cycle(source)
+                        {
                             return Err(PlanFailure::P6Cycle.into());
                         }
-                    },
+                    }
                     _ => {}
                 }
             } else {
@@ -2424,7 +2514,12 @@ fn settle(
         file.statements.clear();
         file.modules.clear();
         if let FileRole::Module(owner) = file.role {
-            if !file.links.foreign.is_empty() || !file.links.hosted.is_empty() || file.links.host.is_some() { budget.push(Retained, &mut file.modules, owner)?; }
+            if !file.links.foreign.is_empty()
+                || !file.links.hosted.is_empty()
+                || file.links.host.is_some()
+            {
+                budget.push(Retained, &mut file.modules, owner)?;
+            }
         }
     }
     for (statement, &index) in layout.file_of.iter().enumerate() {
@@ -2437,7 +2532,10 @@ fn settle(
         }
     }
     for file in &mut layout.files {
-        file.anchored = !file.links.foreign.is_empty() || !file.links.hosted.is_empty() || file.links.host.is_some() || file.statements.iter().any(|&s| facts.anchored[s as usize]);
+        file.anchored = !file.links.foreign.is_empty()
+            || !file.links.hosted.is_empty()
+            || file.links.host.is_some()
+            || file.statements.iter().any(|&s| facts.anchored[s as usize]);
         extend_in(
             &mut file.modules,
             file.statements
@@ -2743,7 +2841,10 @@ fn compact(layout: &mut Layout, budget: &mut AllocationBudget<'_>) -> Result<(),
         let mut next = 0;
         let mut released = 0u64;
         for (index, file) in layout.files.iter().enumerate() {
-            if !file.statements.is_empty() || !file.links.foreign.is_empty() || !file.links.hosted.is_empty() || file.links.host.is_some()
+            if !file.statements.is_empty()
+                || !file.links.foreign.is_empty()
+                || !file.links.hosted.is_empty()
+                || file.links.host.is_some()
                 || matches!(file.role, FileRole::Entry(_) | FileRole::Lazy(_))
             {
                 renumber[index] = next;
@@ -2872,7 +2973,11 @@ fn coalesce(
     }
     // 3 and 4. Files one entry alone loads into its facade.
     for facade in 0..layout.files.len() {
-        if export_placement == crate::config::ExportPlacement::Facade && matches!(layout.files[facade].role, FileRole::Entry(_)) { continue; }
+        if export_placement == crate::config::ExportPlacement::Facade
+            && matches!(layout.files[facade].role, FileRole::Entry(_))
+        {
+            continue;
+        }
         let bit = match layout.files[facade].role {
             FileRole::Entry(entry) => entry as usize,
             FileRole::Lazy(module) => match context.graph.dynamic_bit(module) {
@@ -2947,7 +3052,11 @@ fn preserve_layout(
         };
         // An entry module another file imports, statically or with `import()`,
         // keeps its module file, and its entry file is a facade (P7).
-        let shared = |module: u32| export_placement == crate::config::ExportPlacement::Facade || imported[module as usize] || graph.dynamic.contains(&module);
+        let shared = |module: u32| {
+            export_placement == crate::config::ExportPlacement::Facade
+                || imported[module as usize]
+                || graph.dynamic.contains(&module)
+        };
         // Entry files first, in entry order; then module files by position.
         for (entry, (_, root)) in graph.entries.iter().enumerate() {
             if !shared(*root) {
@@ -3003,13 +3112,23 @@ fn preserve_layout(
         // Its facade keeps the request in the authored dependency order.
         for (source, owner) in &graph.foreign {
             let label = graph.reach[*owner as usize].clone_in(budget)?;
-            if label.is_empty() { continue; }
+            if label.is_empty() {
+                continue;
+            }
             let mut foreign_file = file(FileRole::Module(*owner), label);
             foreign_file.links.host = module.carried.iter().position(|name| name == source);
             for (index, import) in module.imports.iter().enumerate() {
                 if import.source.as_unicode() == Some(source.as_str()) {
                     let carried = module.carried.iter().any(|name| name == source);
-                    budget.push(Retained, if carried { &mut foreign_file.links.hosted } else { &mut foreign_file.links.foreign }, index)?;
+                    budget.push(
+                        Retained,
+                        if carried {
+                            &mut foreign_file.links.hosted
+                        } else {
+                            &mut foreign_file.links.foreign
+                        },
+                        index,
+                    )?;
                 }
             }
             module_file[*owner as usize] = files.len();
@@ -3199,14 +3318,19 @@ fn single(
             );
             let mut order = evaluation(&layout, facade, &[], budget)?;
             let mut seen = budget.filled(Scratch, layout.files.len(), false)?;
-            for &index in &order { seen[index] = true; }
+            for &index in &order {
+                seen[index] = true;
+            }
             let mut cursor = 0;
             while cursor < order.len() {
-                let index = order[cursor]; cursor += 1;
+                let index = order[cursor];
+                cursor += 1;
                 for &target in &layout.files[index].links.dynamic {
                     let loaded = evaluation(&layout, target as usize, &[], budget)?;
                     for &next in &loaded {
-                        if !std::mem::replace(&mut seen[next], true) { budget.push(Retained, &mut order, next)?; }
+                        if !std::mem::replace(&mut seen[next], true) {
+                            budget.push(Retained, &mut order, next)?;
+                        }
                     }
                     release_vec(loaded, Retained, budget)?;
                 }
@@ -3227,18 +3351,41 @@ fn single(
             }
             release_vec(order, Retained, budget)?;
             let mut positions = budget.filled(Scratch, context.graph.imports.len(), NONE)?;
-            for (position, &module) in context.graph.orders[entry].iter().enumerate() { positions[module as usize] = position; }
-            budget.work(WorkKind::Analysis, (entry_file.statements.len() as u64).saturating_mul(usize::BITS as u64))?;
+            for (position, &module) in context.graph.orders[entry].iter().enumerate() {
+                positions[module as usize] = position;
+            }
+            budget.work(
+                WorkKind::Analysis,
+                (entry_file.statements.len() as u64).saturating_mul(usize::BITS as u64),
+            )?;
             entry_file.statements.sort_by_key(|&index| {
                 let index = index as usize;
-                let statement = &context.module.regions[context.module.root.index()].statements[index];
+                let statement =
+                    &context.module.regions[context.module.root.index()].statements[index];
                 let instantiated = match statement {
                     Statement::Function { .. } => true,
-                    Statement::Let { binding, value: Some(value) } => context.module.settled.get(binding.index()).copied().flatten() == Some(0)
-                        && matches!(context.module.expressions[value.index()], Expr::Function(_)),
+                    Statement::Let {
+                        binding,
+                        value: Some(value),
+                    } => {
+                        context
+                            .module
+                            .settled
+                            .get(binding.index())
+                            .copied()
+                            .flatten()
+                            == Some(0)
+                            && matches!(
+                                context.module.expressions[value.index()],
+                                Expr::Function(_)
+                            )
+                    }
                     _ => false,
                 };
-                let position = context.facts.module_of(index).map_or(0, |module| positions[module as usize].saturating_add(1));
+                let position = context
+                    .facts
+                    .module_of(index)
+                    .map_or(0, |module| positions[module as usize].saturating_add(1));
                 (u8::from(!instantiated), position, index)
             });
             release_vec(positions, Scratch, budget)?;
@@ -3247,40 +3394,90 @@ fn single(
             // Static opaque modules can be evaluated between source owners in
             // one file. Lazy opaque bodies still require split delivery; the
             // activation runtime below continues to own typed lazy modules.
-            let ordered_hosts = context.graph.dynamic.is_empty() && !context.module.carried.is_empty();
+            let ordered_hosts =
+                context.graph.dynamic.is_empty() && !context.module.carried.is_empty();
             if !context.graph.dynamic.is_empty() || ordered_hosts {
                 let mut needed = budget.filled(Scratch, context.graph.imports.len(), false)?;
                 let mut pending = budget.copy_slice(Scratch, &entry_file.modules)?;
                 budget.extend_copy(Scratch, &mut pending, &context.graph.orders[entry])?;
                 for &statement in &entry_file.statements {
-                    budget.extend_copy(Scratch, &mut pending, &context.facts.every_load[statement as usize])?;
+                    budget.extend_copy(
+                        Scratch,
+                        &mut pending,
+                        &context.facts.every_load[statement as usize],
+                    )?;
                 }
                 while let Some(source) = pending.pop() {
-                    if std::mem::replace(&mut needed[source as usize], true) { continue; }
-                    budget.extend_copy(Scratch, &mut pending, &context.graph.imports[source as usize])?;
+                    if std::mem::replace(&mut needed[source as usize], true) {
+                        continue;
+                    }
+                    budget.extend_copy(
+                        Scratch,
+                        &mut pending,
+                        &context.graph.imports[source as usize],
+                    )?;
                 }
                 for (source, &include) in needed.iter().enumerate() {
-                    if !include { continue; }
-                    let members = context.namespaces.iter().find(|(owner, _)| *owner as usize == source).map_or(&[][..], |(_, members)| members.as_slice());
-                    let host = if ordered_hosts { context.graph.foreign.iter()
-                        .find(|(_, owner)| *owner as usize == source)
-                        .and_then(|(name, _)| context.module.carried.iter().position(|carried| carried == name)) } else { None };
-                    let row = InlineModule { source: source as u32, host, publish: context.graph.dynamic.contains(&(source as u32)), eager: context.graph.reach[source].contains(entry),
-                        dependencies: budget.copy_slice(Retained, &context.graph.imports[source])?,
-                        members: super::cloning::map(members, budget, |(name, binding), budget| Ok((budget.string(Retained, name)?, *binding)))? };
+                    if !include {
+                        continue;
+                    }
+                    let members = context
+                        .namespaces
+                        .iter()
+                        .find(|(owner, _)| *owner as usize == source)
+                        .map_or(&[][..], |(_, members)| members.as_slice());
+                    let host = if ordered_hosts {
+                        context
+                            .graph
+                            .foreign
+                            .iter()
+                            .find(|(_, owner)| *owner as usize == source)
+                            .and_then(|(name, _)| {
+                                context
+                                    .module
+                                    .carried
+                                    .iter()
+                                    .position(|carried| carried == name)
+                            })
+                    } else {
+                        None
+                    };
+                    let row = InlineModule {
+                        source: source as u32,
+                        host,
+                        publish: context.graph.dynamic.contains(&(source as u32)),
+                        eager: context.graph.reach[source].contains(entry),
+                        dependencies: budget
+                            .copy_slice(Retained, &context.graph.imports[source])?,
+                        members: super::cloning::map(
+                            members,
+                            budget,
+                            |(name, binding), budget| {
+                                Ok((budget.string(Retained, name)?, *binding))
+                            },
+                        )?,
+                    };
                     budget.push(Retained, &mut entry_file.initializers, row)?;
                 }
                 if ordered_hosts {
                     let mut position = budget.filled(Scratch, context.graph.imports.len(), NONE)?;
-                    for (index, &source) in context.graph.orders[entry].iter().enumerate() { position[source as usize] = index; }
-                    budget.work(WorkKind::Analysis, (entry_file.initializers.len() as u64).saturating_mul(usize::BITS as u64))?;
-                    entry_file.initializers.sort_by_key(|part| position[part.source as usize]);
+                    for (index, &source) in context.graph.orders[entry].iter().enumerate() {
+                        position[source as usize] = index;
+                    }
+                    budget.work(
+                        WorkKind::Analysis,
+                        (entry_file.initializers.len() as u64).saturating_mul(usize::BITS as u64),
+                    )?;
+                    entry_file
+                        .initializers
+                        .sort_by_key(|part| position[part.source as usize]);
                     release_vec(position, Scratch, budget)?;
                 }
                 entry_file.anchored = entry_file.statements.iter().any(|&statement| {
                     let row = context.facts.rows[statement as usize];
                     context.facts.anchored[statement as usize]
-                        && (row.origin == RowOrigin::Synthetic || context.graph.reach[row.module as usize].contains(entry))
+                        && (row.origin == RowOrigin::Synthetic
+                            || context.graph.reach[row.module as usize].contains(entry))
                 });
                 release_vec(needed, Scratch, budget)?;
                 release_vec(pending, Scratch, budget)?;
@@ -3700,17 +3897,39 @@ pub(crate) fn plan(
     budget: &mut AllocationBudget<'_>,
 ) -> Result<Option<DeliveryPlan>, OutputError> {
     let statics = graph.statics();
-    if statics>1 && matches!(contract.format,crate::config::JavaScriptFormat::Iife|crate::config::JavaScriptFormat::Umd)
-        && contract.container.global.as_ref().is_none_or(|name|!name.contains("[name]")&&!name.contains("[index]")) {
-        return Err(OutputError::Invalid("several global entries require [name] or [index] in delivery.global"));
+    if statics > 1
+        && matches!(
+            contract.format,
+            crate::config::JavaScriptFormat::Iife | crate::config::JavaScriptFormat::Umd
+        )
+        && contract
+            .container
+            .global
+            .as_ref()
+            .is_none_or(|name| !name.contains("[name]") && !name.contains("[index]"))
+    {
+        return Err(OutputError::Invalid(
+            "several global entries require [name] or [index] in delivery.global",
+        ));
     }
-    let simple_container=(matches!(contract.format,crate::config::JavaScriptFormat::Esm|crate::config::JavaScriptFormat::Bare)
-        || (!contract.library && contract.format==crate::config::JavaScriptFormat::Iife))
+    let simple_container = (matches!(
+        contract.format,
+        crate::config::JavaScriptFormat::Esm | crate::config::JavaScriptFormat::Bare
+    ) || (!contract.library
+        && contract.format == crate::config::JavaScriptFormat::Iife))
         && contract.container.annotations == crate::config::ConsumerAnnotations::Off
         && contract.container.source_maps == crate::config::SourceMaps::Off
-        && !module.root_rows.iter().any(|row| row.origin == RowOrigin::Host)
+        && !module
+            .root_rows
+            .iter()
+            .any(|row| row.origin == RowOrigin::Host)
         && module.imports.is_empty();
-    if statics==0 || (statics==1 && contract.mode==DeliveryMode::Single && simple_container && graph.dynamic.is_empty()) {
+    if statics == 0
+        || (statics == 1
+            && contract.mode == DeliveryMode::Single
+            && simple_container
+            && graph.dynamic.is_empty())
+    {
         return Ok(None);
     }
     let lazy_files = contract.mode != DeliveryMode::Single && dynamic_import;
@@ -3753,7 +3972,11 @@ pub(crate) fn plan(
                     position: budget.copy_slice(Retained, &graph.position)?,
                     cycles: budget.copy_slice(Retained, &graph.cycles)?,
                     host_importers: budget.copy_slice(Retained, &graph.host_importers)?,
-                    foreign: super::cloning::map(&graph.foreign, budget, |(source, owner), budget| Ok((budget.string(Retained, source)?, *owner)))?,
+                    foreign: super::cloning::map(
+                        &graph.foreign,
+                        budget,
+                        |(source, owner), budget| Ok((budget.string(Retained, source)?, *owner)),
+                    )?,
                 })
             },
             |graph, budget| plan_graph(module, graph, contract, lazy_files, ext, budget),
@@ -3798,8 +4021,11 @@ fn plan_graph(
     ext: &str,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<Option<DeliveryPlan>, OutputError> {
-    let is_lazy = |target: u32| (lazy_files || contract.mode == DeliveryMode::Single) && graph.dynamic.contains(&target);
-    let preserve = contract.mode == DeliveryMode::PreserveModules || !graph.foreign.is_empty()
+    let is_lazy = |target: u32| {
+        (lazy_files || contract.mode == DeliveryMode::Single) && graph.dynamic.contains(&target)
+    };
+    let preserve = contract.mode == DeliveryMode::PreserveModules
+        || !graph.foreign.is_empty()
         || contract.mode == DeliveryMode::Split && graph.cycles.iter().any(Option::is_some);
     if preserve && contract.mode != DeliveryMode::Single {
         // A source function exists during module instantiation, before any
@@ -3812,14 +4038,31 @@ fn plan_graph(
         let root = module.root.index();
         for index in 0..module.regions[root].statements.len() {
             budget.work(WorkKind::Analysis, 1)?;
-            if graph.cycles[module.root_rows[index].module as usize].is_none() && graph.foreign.is_empty() { continue; }
-            if matches!(module.regions[root].statements[index], Statement::Function { .. }) {
+            if graph.cycles[module.root_rows[index].module as usize].is_none()
+                && graph.foreign.is_empty()
+            {
+                continue;
+            }
+            if matches!(
+                module.regions[root].statements[index],
+                Statement::Function { .. }
+            ) {
                 module.root_rows[index].hoisted = true;
                 continue;
             }
-            let Statement::Let { binding, value: Some(value) } = module.regions[root].statements[index] else { continue; };
-            if module.settled.get(binding.index()).copied().flatten() != Some(0) { continue; }
-            let Expr::Function(function) = module.expressions[value.index()] else { continue; };
+            let Statement::Let {
+                binding,
+                value: Some(value),
+            } = module.regions[root].statements[index]
+            else {
+                continue;
+            };
+            if module.settled.get(binding.index()).copied().flatten() != Some(0) {
+                continue;
+            }
+            let Expr::Function(function) = module.expressions[value.index()] else {
+                continue;
+            };
             module.functions[function.index()].arrow = false;
             module.regions[root].statements[index] = Statement::Function { binding, function };
             module.root_rows[index].hoisted = true;
@@ -3832,11 +4075,25 @@ fn plan_graph(
         }
         for index in 0..module.regions[module.root.index()].statements.len() {
             budget.work(WorkKind::Analysis, 1)?;
-            let Statement::Let { binding, value: Some(value) } = module.regions[module.root.index()].statements[index] else { continue; };
-            if module.settled.get(binding.index()).copied().flatten() != Some(0) { continue; }
-            let Expr::Function(function) = module.expressions[value.index()] else { continue; };
+            let Statement::Let {
+                binding,
+                value: Some(value),
+            } = module.regions[module.root.index()].statements[index]
+            else {
+                continue;
+            };
+            if module.settled.get(binding.index()).copied().flatten() != Some(0) {
+                continue;
+            }
+            let Expr::Function(function) = module.expressions[value.index()] else {
+                continue;
+            };
             module.functions[function.index()].arrow = false;
-            if let Some(name) = module.functions[function.index()].name.exact().and_then(|name| name.as_unicode()) {
+            if let Some(name) = module.functions[function.index()]
+                .name
+                .exact()
+                .and_then(|name| name.as_unicode())
+            {
                 if !module.reserved.iter().any(|reserved| reserved == name) {
                     let name = budget.string(Retained, name)?;
                     budget.push(Retained, &mut module.reserved, name)?;
@@ -3887,19 +4144,35 @@ fn plan_graph(
         let context = input.context(module, &input.facts, graph, preserve);
         let mut layout = match contract.mode {
             DeliveryMode::Split if !preserve => {
-                let mut layout = fallback(&input.facts, &input.atoms, &input.labels, graph, budget)?;
+                let mut layout =
+                    fallback(&input.facts, &input.atoms, &input.labels, graph, budget)?;
                 link(&context, &mut layout, budget)?;
                 simulate(&context, &layout, &input.reference, budget)?;
-                coalesce(&context, &mut layout, &input.reference, contract.export_placement, budget)?;
+                coalesce(
+                    &context,
+                    &mut layout,
+                    &input.reference,
+                    contract.export_placement,
+                    budget,
+                )?;
                 compact(&mut layout, budget)?;
                 link(&context, &mut layout, budget)?;
                 layout
             }
             DeliveryMode::PreserveModules | DeliveryMode::Split => {
-                let mut layout = preserve_layout(module, &input.facts, &input.labels, graph, contract.export_placement, budget)?;
+                let mut layout = preserve_layout(
+                    module,
+                    &input.facts,
+                    &input.labels,
+                    graph,
+                    contract.export_placement,
+                    budget,
+                )?;
                 compact(&mut layout, budget)?;
                 link(&context, &mut layout, budget)?;
-                if contract.export_placement != crate::config::ExportPlacement::Facade && fold_unimported_entry_modules(&input.facts, &mut layout, graph, budget)? {
+                if contract.export_placement != crate::config::ExportPlacement::Facade
+                    && fold_unimported_entry_modules(&input.facts, &mut layout, graph, budget)?
+                {
                     compact(&mut layout, budget)?;
                     link(&context, &mut layout, budget)?;
                 }
@@ -3907,27 +4180,68 @@ fn plan_graph(
                 layout
             }
             DeliveryMode::Single => {
-                let layout = if graph.foreign.is_empty() { fallback(&input.facts, &input.atoms, &input.labels, graph, budget)? }
-                    else { preserve_layout(module, &input.facts, &input.labels, graph, contract.export_placement, budget)? };
+                let layout = if graph.foreign.is_empty() {
+                    fallback(&input.facts, &input.atoms, &input.labels, graph, budget)?
+                } else {
+                    preserve_layout(
+                        module,
+                        &input.facts,
+                        &input.labels,
+                        graph,
+                        contract.export_placement,
+                        budget,
+                    )?
+                };
                 let mut layout = single(&context, layout, budget)?;
                 link_single(&context, &mut layout, budget)?;
                 layout
             }
         };
-        if !lazy_files && contract.mode != DeliveryMode::Single { check_in_place_loads(&input.facts, graph, &layout, budget)?; }
-        let setters = if contract.mode == DeliveryMode::Single { Vec::new() }
-            else { create_setters(module, &input.facts, &mut layout, budget)? };
-        if layout.files.iter().any(|file| matches!(file.role, FileRole::Lazy(_))) && !module.reserved.iter().any(|name| name == "then") {
+        if !lazy_files && contract.mode != DeliveryMode::Single {
+            check_in_place_loads(&input.facts, graph, &layout, budget)?;
+        }
+        let setters = if contract.mode == DeliveryMode::Single {
+            Vec::new()
+        } else {
+            create_setters(module, &input.facts, &mut layout, budget)?
+        };
+        if layout
+            .files
+            .iter()
+            .any(|file| matches!(file.role, FileRole::Lazy(_)))
+            && !module.reserved.iter().any(|name| name == "then")
+        {
             let name = budget.string(Retained, "then")?;
             budget.push(Retained, &mut module.reserved, name)?;
         }
         if setters.is_empty() {
-            finish_plan(input, module, &input.facts, graph, contract, layout, setters, ext, budget).map(Some)
+            finish_plan(
+                input,
+                module,
+                &input.facts,
+                graph,
+                contract,
+                layout,
+                setters,
+                ext,
+                budget,
+            )
+            .map(Some)
         } else {
-            budget.with_temporary(|budget| Facts::collect(module, &is_lazy, budget), |facts, budget| {
-                link(&input.context(module, facts, graph, preserve), &mut layout, budget)?;
-                finish_plan(input, module, facts, graph, contract, layout, setters, ext, budget).map(Some)
-            })
+            budget.with_temporary(
+                |budget| Facts::collect(module, &is_lazy, budget),
+                |facts, budget| {
+                    link(
+                        &input.context(module, facts, graph, preserve),
+                        &mut layout,
+                        budget,
+                    )?;
+                    finish_plan(
+                        input, module, facts, graph, contract, layout, setters, ext, budget,
+                    )
+                    .map(Some)
+                },
+            )
         }
     })
 }
@@ -3946,7 +4260,9 @@ fn finish_plan(
         module,
         facts,
         graph,
-        contract.mode == DeliveryMode::PreserveModules || !graph.foreign.is_empty() || contract.mode == DeliveryMode::Split && graph.cycles.iter().any(Option::is_some),
+        contract.mode == DeliveryMode::PreserveModules
+            || !graph.foreign.is_empty()
+            || contract.mode == DeliveryMode::Split && graph.cycles.iter().any(Option::is_some),
     );
     verify(&context, &layout, &input.reference, contract.mode, budget)?;
     let entries = closures(graph, &layout, contract.mode, budget)?;
@@ -4327,8 +4643,16 @@ pub(crate) fn spell_lazy_functions(module: &mut Module) -> bool {
     let mut changed = false;
     let root = module.root.index();
     for index in 0..module.regions[root].statements.len() {
-        let Statement::Let { binding, value: Some(value) } = module.regions[root].statements[index] else { continue; };
-        let Expr::Function(function) = module.expressions[value.index()] else { continue; };
+        let Statement::Let {
+            binding,
+            value: Some(value),
+        } = module.regions[root].statements[index]
+        else {
+            continue;
+        };
+        let Expr::Function(function) = module.expressions[value.index()] else {
+            continue;
+        };
         if !module.functions[function.index()].arrow
             || module.settled.get(binding.index()).copied().flatten() != Some(0)
             || !module.frame_free(function)

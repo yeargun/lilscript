@@ -97,7 +97,11 @@ impl Module {
         let mut needed = budget.filled(AllocationClass::Scratch, delivery.modules.len(), false)?;
         for import in &self.imports {
             budget.work(Analysis, delivery.modules.len() as u64 + 1)?;
-            if let Some(index) = import.source.as_unicode().and_then(|source| delivery.position(source)) {
+            if let Some(index) = import
+                .source
+                .as_unicode()
+                .and_then(|source| delivery.position(source))
+            {
                 needed[index] = true;
             }
         }
@@ -114,7 +118,9 @@ impl Module {
         let bytes = crate::output_budget::vector_bytes(&needed)?;
         drop(needed);
         budget.release(AllocationClass::Scratch, bytes)?;
-        if matches!(result, Ok(true)) { self.tables_mut().integrated_hosts = true; }
+        if matches!(result, Ok(true)) {
+            self.tables_mut().integrated_hosts = true;
+        }
         result
     }
 
@@ -127,8 +133,13 @@ impl Module {
     ) -> Result<bool, AllocationError> {
         // Namespace reflection needs the module namespace implementation in
         // opaque delivery, including its read-only exotic operations.
-        if delivery.modules.iter().enumerate().any(|(index, module)| needed[index] &&
-            module.imports().iter().any(|(_, bindings)| bindings.iter().any(|(name, _)| name.is_none()))) {
+        if delivery.modules.iter().enumerate().any(|(index, module)| {
+            needed[index]
+                && module
+                    .imports()
+                    .iter()
+                    .any(|(_, bindings)| bindings.iter().any(|(name, _)| name.is_none()))
+        }) {
             return Ok(false);
         }
         let root_scope = self.regions[self.root.index()].scope;
@@ -225,7 +236,9 @@ impl Module {
         let mut redirect = Vec::new();
         for import in &self.imports {
             budget.work(Analysis, 1)?;
-            if import.imported.is_empty() { continue; }
+            if import.imported.is_empty() {
+                continue;
+            }
             let Some(position) = import
                 .source
                 .as_unicode()

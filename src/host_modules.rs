@@ -16,7 +16,7 @@ use crate::output_budget::{
     AllocationClass::{Retained, Scratch},
     AllocationError,
 };
-use oxc_ast::{AstKind, ast};
+use oxc_ast::{ast, AstKind};
 use oxc_ast_visit::Visit;
 use oxc_span::{ContentEq, GetSpan};
 use std::path::{Path, PathBuf};
@@ -210,7 +210,10 @@ impl HostDelivery {
         self.expression_selected_in(strict, 0..self.modules.len(), budget)
     }
     pub(crate) fn expression_selected_in(
-        &self, strict: bool, requested: impl Iterator<Item=usize>, budget: &mut AllocationBudget<'_>,
+        &self,
+        strict: bool,
+        requested: impl Iterator<Item = usize>,
+        budget: &mut AllocationBudget<'_>,
     ) -> Result<String, AllocationError> {
         budget.retained_phase(|budget| {
             let mut namespaces = budget.filled(Scratch, self.modules.len(), false)?;
@@ -221,10 +224,17 @@ impl HostDelivery {
                 budget.push(Scratch, &mut pending, (root, false))?;
                 while let Some((index, finish)) = pending.pop() {
                     budget.work(WorkKind::Analysis, 1)?;
-                    if finish { budget.push(Scratch, &mut order, index)?; continue; }
-                    if std::mem::replace(&mut selected[index], true) { continue; }
+                    if finish {
+                        budget.push(Scratch, &mut order, index)?;
+                        continue;
+                    }
+                    if std::mem::replace(&mut selected[index], true) {
+                        continue;
+                    }
                     budget.push(Scratch, &mut pending, (index, true))?;
-                    for &(dependency, _) in self.modules[index].imports.iter().rev() { budget.push(Scratch, &mut pending, (dependency, false))?; }
+                    for &(dependency, _) in self.modules[index].imports.iter().rev() {
+                        budget.push(Scratch, &mut pending, (dependency, false))?;
+                    }
                 }
             }
             let names = self.scope_names_in(budget)?;
@@ -234,7 +244,9 @@ impl HostDelivery {
             }
             for &index in &order {
                 for (dependency, bindings) in &self.modules[index].imports {
-                    if bindings.iter().any(|(name, _)| name.is_none()) { namespaces[*dependency] = true; }
+                    if bindings.iter().any(|(name, _)| name.is_none()) {
+                        namespaces[*dependency] = true;
+                    }
                 }
             }
             let namespace = &names[self.modules.len()];
@@ -252,7 +264,9 @@ impl HostDelivery {
             let mut comma = false;
             for &index in &order {
                 let module = &self.modules[index];
-                if std::mem::replace(&mut comma, true) { budget.push_char(Retained, &mut text, ',')?; }
+                if std::mem::replace(&mut comma, true) {
+                    budget.push_char(Retained, &mut text, ',')?;
+                }
                 budget.push_str(Retained, &mut text, &names[index])?;
                 budget.push_str(Retained, &mut text, "=(function(){")?;
                 for (source, bindings) in &module.imports {
@@ -278,7 +292,9 @@ impl HostDelivery {
                 budget.push_char(Retained, &mut text, '{')?;
                 module.write_exports(&names, &mut text, budget)?;
                 budget.push_char(Retained, &mut text, '}')?;
-                if namespaces[index] { budget.push_char(Retained, &mut text, ')')?; }
+                if namespaces[index] {
+                    budget.push_char(Retained, &mut text, ')')?;
+                }
                 budget.push_str(Retained, &mut text, "})()")?;
             }
             budget.push_str(Retained, &mut text, ";return[")?;
@@ -286,8 +302,11 @@ impl HostDelivery {
                 if index != 0 {
                     budget.push_char(Retained, &mut text, ',')?;
                 }
-                if selected[index] { budget.push_str(Retained, &mut text, &names[index])?; }
-                else { budget.push_str(Retained, &mut text, "void 0")?; }
+                if selected[index] {
+                    budget.push_str(Retained, &mut text, &names[index])?;
+                } else {
+                    budget.push_str(Retained, &mut text, "void 0")?;
+                }
             }
             budget.push_str(Retained, &mut text, "]})()")?;
             drop((selected, pending, order, namespaces));
@@ -298,21 +317,33 @@ impl HostDelivery {
     /// One module body with dependency namespaces supplied by the delivery
     /// linker. Dependencies remain native file requests, so initialization,
     /// sharing and entry subsets have the same ownership as source modules.
-    pub(crate) fn module_expression_in(&self, index: usize, strict: bool,
-        arguments: &[(usize, String)], budget: &mut AllocationBudget<'_>) -> Result<String, AllocationError> {
+    pub(crate) fn module_expression_in(
+        &self,
+        index: usize,
+        strict: bool,
+        arguments: &[(usize, String)],
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<String, AllocationError> {
         budget.retained_phase(|budget| {
             let module = &self.modules[index];
             let names = self.scope_names_in(budget)?;
             let namespace = &names[self.modules.len()];
-            let reflected = self.modules.iter().any(|module| module.imports.iter().any(|(source, bindings)|
-                *source == index && bindings.iter().any(|(name, _)| name.is_none())));
+            let reflected = self.modules.iter().any(|module| {
+                module.imports.iter().any(|(source, bindings)| {
+                    *source == index && bindings.iter().any(|(name, _)| name.is_none())
+                })
+            });
             let mut text = budget.string(Retained, "(function(")?;
             for (position, (dependency, _)) in arguments.iter().enumerate() {
-                if position != 0 { budget.push_char(Retained, &mut text, ',')?; }
+                if position != 0 {
+                    budget.push_char(Retained, &mut text, ',')?;
+                }
                 budget.push_str(Retained, &mut text, &names[*dependency])?;
             }
-            budget.push_str(Retained, &mut text, "){" )?;
-            if strict { budget.push_str(Retained, &mut text, "\"use strict\";")?; }
+            budget.push_str(Retained, &mut text, "){")?;
+            if strict {
+                budget.push_str(Retained, &mut text, "\"use strict\";")?;
+            }
             if reflected {
                 budget.push_str(Retained, &mut text, "const ")?;
                 budget.push_str(Retained, &mut text, namespace)?;
@@ -332,14 +363,21 @@ impl HostDelivery {
             }
             module.write_body(&names, &mut text, budget)?;
             budget.push_str(Retained, &mut text, ";return ")?;
-            if reflected { budget.push_str(Retained, &mut text, namespace)?; budget.push_char(Retained, &mut text, '(')?; }
+            if reflected {
+                budget.push_str(Retained, &mut text, namespace)?;
+                budget.push_char(Retained, &mut text, '(')?;
+            }
             budget.push_char(Retained, &mut text, '{')?;
             module.write_exports(&names, &mut text, budget)?;
             budget.push_char(Retained, &mut text, '}')?;
-            if reflected { budget.push_char(Retained, &mut text, ')')?; }
+            if reflected {
+                budget.push_char(Retained, &mut text, ')')?;
+            }
             budget.push_str(Retained, &mut text, "})(")?;
             for (position, (_, argument)) in arguments.iter().enumerate() {
-                if position != 0 { budget.push_char(Retained, &mut text, ',')?; }
+                if position != 0 {
+                    budget.push_char(Retained, &mut text, ',')?;
+                }
                 budget.push_str(Retained, &mut text, argument)?;
             }
             budget.push_char(Retained, &mut text, ')')?;
@@ -473,7 +511,12 @@ fn deliver_with_files(
             return Err("host module exports a mutable binding across the embedded source boundary; retain this module as external".into());
         }
     }
-    if delivery.modules.iter().any(|module| module.imports.iter().any(|(_, bindings)| bindings.iter().any(|(name, _)| name.is_none()))) {
+    if delivery.modules.iter().any(|module| {
+        module
+            .imports
+            .iter()
+            .any(|(_, bindings)| bindings.iter().any(|(name, _)| name.is_none()))
+    }) {
         reserved.extend(["Object", "Proxy", "Reflect", "Symbol"].map(str::to_owned));
     }
     delivery.reserved = reserved.into_iter().collect();
@@ -522,7 +565,8 @@ fn visit(
     } else {
         source.clone()
     };
-    let mut analyzed = analyze(&stripped).map_err(|error| format!("host module `{}`: {error}", path.display()))?;
+    let mut analyzed =
+        analyze(&stripped).map_err(|error| format!("host module `{}`: {error}", path.display()))?;
     if let Some(feature) = syntax_beyond(&stripped, edition)? {
         return Err(format!(
             "host module `{}` uses {}, beyond the {} syntax target",
@@ -547,8 +591,15 @@ fn visit(
         )?;
         for (name, _) in bindings {
             if let Some(name) = name {
-                if !modules[index].exports.iter().any(|(exported, _)| exported == name) {
-                    return Err(format!("host module `{}` imports missing export `{name}` from `{specifier}`", path.display()));
+                if !modules[index]
+                    .exports
+                    .iter()
+                    .any(|(exported, _)| exported == name)
+                {
+                    return Err(format!(
+                        "host module `{}` imports missing export `{name}` from `{specifier}`",
+                        path.display()
+                    ));
                 }
             }
         }
@@ -571,20 +622,41 @@ fn visit(
     for &import in &analyzed.stars {
         let dependency = imports[import].0;
         for (name, _) in &modules[dependency].exports {
-            if name == "default" || analyzed.exports.iter().any(|(explicit, _)| explicit == name) { continue; }
+            if name == "default"
+                || analyzed
+                    .exports
+                    .iter()
+                    .any(|(explicit, _)| explicit == name)
+            {
+                continue;
+            }
             let origin = export_origin(modules, dependency, name);
-            stars.entry(name.clone()).and_modify(|found: &mut Option<(ExportOrigin, usize)>| {
-                if found.as_ref().is_some_and(|(previous, _)| *previous != origin) { *found = None; }
-            }).or_insert(Some((origin, import)));
+            stars
+                .entry(name.clone())
+                .and_modify(|found: &mut Option<(ExportOrigin, usize)>| {
+                    if found
+                        .as_ref()
+                        .is_some_and(|(previous, _)| *previous != origin)
+                    {
+                        *found = None;
+                    }
+                })
+                .or_insert(Some((origin, import)));
         }
     }
     for (name, source) in stars {
-        let Some((_, import)) = source else { continue; };
+        let Some((_, import)) = source else {
+            continue;
+        };
         let mut serial = analyzed.exports.len();
         let local = loop {
             let candidate = format!("__lil_host_star_{serial}");
             serial += 1;
-            if !stripped.contains(&candidate) && !analyzed.exports.iter().any(|(_, name)| *name == candidate) { break candidate; }
+            if !stripped.contains(&candidate)
+                && !analyzed.exports.iter().any(|(_, name)| *name == candidate)
+            {
+                break candidate;
+            }
         };
         imports[import].1.push((Some(name.clone()), local.clone()));
         analyzed.exports.push((name, local));
@@ -641,12 +713,26 @@ enum ExportOrigin {
 fn export_origin(modules: &[HostModule], mut module: usize, name: &str) -> ExportOrigin {
     let mut name = name.to_owned();
     loop {
-        let local = &modules[module].exports.iter().find(|(exported, _)| *exported == name).expect("checked export").1;
-        let imported = modules[module].imports.iter().find_map(|(source, bindings)| {
-            bindings.iter().find(|(_, binding)| binding == local).map(|(imported, _)| (*source, imported))
-        });
+        let local = &modules[module]
+            .exports
+            .iter()
+            .find(|(exported, _)| *exported == name)
+            .expect("checked export")
+            .1;
+        let imported = modules[module]
+            .imports
+            .iter()
+            .find_map(|(source, bindings)| {
+                bindings
+                    .iter()
+                    .find(|(_, binding)| binding == local)
+                    .map(|(imported, _)| (*source, imported))
+            });
         match imported {
-            Some((source, Some(imported))) => { module = source; name = imported.clone(); }
+            Some((source, Some(imported))) => {
+                module = source;
+                name = imported.clone();
+            }
             Some((source, None)) => return ExportOrigin::Namespace(source),
             None => return ExportOrigin::Binding(module, local.clone()),
         }
@@ -656,7 +742,9 @@ fn export_origin(modules: &[HostModule], mut module: usize, name: &str) -> Expor
 /// A host module's own relative import, resolved as the linker resolves a
 /// foreign import.
 fn resolve(parent: &Path, specifier: &str) -> Result<PathBuf, String> {
-    if specifier.starts_with('#') { return resolve_package_import(parent, specifier); }
+    if specifier.starts_with('#') {
+        return resolve_package_import(parent, specifier);
+    }
     if !specifier.starts_with('.') {
         return resolve_package(parent, specifier);
     }
@@ -674,20 +762,42 @@ fn resolve(parent: &Path, specifier: &str) -> Result<PathBuf, String> {
 /// Package-private aliases are resolved in the importing file's own scope.
 /// Wildcards and platform-specific branches require an explicit provider.
 fn resolve_package_import(parent: &Path, specifier: &str) -> Result<PathBuf, String> {
-    let directory = parent.ancestors().find(|directory| directory.join("package.json").is_file())
+    let directory = parent
+        .ancestors()
+        .find(|directory| directory.join("package.json").is_file())
         .ok_or_else(|| format!("host import `{specifier}` has no package scope"))?;
-    let manifest: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(directory.join("package.json")).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(directory.join("package.json"))
+            .map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| error.to_string())?;
     let target = manifest.get("imports").and_then(|imports| imports.get(specifier)).and_then(portable_package_entry)
         .ok_or_else(|| format!("host import `{specifier}` has no exact portable entry; use an explicit external provider"))?;
-    if Path::new(target).components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+    if Path::new(target)
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
         return Err(format!("host import `{specifier}` escapes its package"));
     }
-    let resolved = directory.join(target).canonicalize().map_err(|error| format!("cannot resolve host import `{specifier}`: {error}"))?;
-    if !resolved.starts_with(directory.canonicalize().map_err(|error| error.to_string())?) {
+    let resolved = directory
+        .join(target)
+        .canonicalize()
+        .map_err(|error| format!("cannot resolve host import `{specifier}`: {error}"))?;
+    if !resolved.starts_with(
+        directory
+            .canonicalize()
+            .map_err(|error| error.to_string())?,
+    ) {
         return Err(format!("host import `{specifier}` escapes its package"));
     }
-    if resolved.extension().is_some_and(|extension| extension == "js") && manifest.get("type").and_then(serde_json::Value::as_str) != Some("module") {
-        return Err(format!("host import `{specifier}` is not an ESM package entry"));
+    if resolved
+        .extension()
+        .is_some_and(|extension| extension == "js")
+        && manifest.get("type").and_then(serde_json::Value::as_str) != Some("module")
+    {
+        return Err(format!(
+            "host import `{specifier}` is not an ESM package entry"
+        ));
     }
     Ok(resolved)
 }
@@ -696,34 +806,141 @@ fn resolve_package_import(parent: &Path, specifier: &str) -> Result<PathBuf, Str
 /// conditions and patterns require an explicit source entry, rather than
 /// silently choosing a different browser/Node implementation for an output.
 fn resolve_package(parent: &Path, specifier: &str) -> Result<PathBuf, String> {
-    let builtin = matches!(specifier.split('/').next().unwrap_or(""), "assert" | "async_hooks" | "buffer" | "child_process" | "cluster" | "console" | "constants" | "crypto" | "dgram" | "diagnostics_channel" | "dns" | "domain" | "events" | "fs" | "http" | "http2" | "https" | "inspector" | "module" | "net" | "os" | "path" | "perf_hooks" | "process" | "punycode" | "querystring" | "readline" | "repl" | "sqlite" | "stream" | "string_decoder" | "sys" | "test" | "timers" | "tls" | "trace_events" | "tty" | "url" | "util" | "v8" | "vm" | "wasi" | "worker_threads" | "zlib") || specifier.starts_with("_http_") || specifier.starts_with("_stream_") || specifier.starts_with("_tls_");
-    if builtin || specifier.contains(':') || specifier.starts_with('#') || specifier.starts_with('/') || specifier.split('/').any(|part| part.is_empty() || part == ".." || part == ".") {
-        return Err(format!("host dependency `{specifier}` needs an explicit external provider"));
+    let builtin = matches!(
+        specifier.split('/').next().unwrap_or(""),
+        "assert"
+            | "async_hooks"
+            | "buffer"
+            | "child_process"
+            | "cluster"
+            | "console"
+            | "constants"
+            | "crypto"
+            | "dgram"
+            | "diagnostics_channel"
+            | "dns"
+            | "domain"
+            | "events"
+            | "fs"
+            | "http"
+            | "http2"
+            | "https"
+            | "inspector"
+            | "module"
+            | "net"
+            | "os"
+            | "path"
+            | "perf_hooks"
+            | "process"
+            | "punycode"
+            | "querystring"
+            | "readline"
+            | "repl"
+            | "sqlite"
+            | "stream"
+            | "string_decoder"
+            | "sys"
+            | "test"
+            | "timers"
+            | "tls"
+            | "trace_events"
+            | "tty"
+            | "url"
+            | "util"
+            | "v8"
+            | "vm"
+            | "wasi"
+            | "worker_threads"
+            | "zlib"
+    ) || specifier.starts_with("_http_")
+        || specifier.starts_with("_stream_")
+        || specifier.starts_with("_tls_");
+    if builtin
+        || specifier.contains(':')
+        || specifier.starts_with('#')
+        || specifier.starts_with('/')
+        || specifier
+            .split('/')
+            .any(|part| part.is_empty() || part == ".." || part == ".")
+    {
+        return Err(format!(
+            "host dependency `{specifier}` needs an explicit external provider"
+        ));
     }
     let parts: Vec<_> = specifier.split('/').collect();
     let count = if specifier.starts_with('@') { 2 } else { 1 };
-    if parts.len() < count { return Err(format!("invalid host package `{specifier}`")); }
+    if parts.len() < count {
+        return Err(format!("invalid host package `{specifier}`"));
+    }
     let package = parts[..count].join("/");
-    let subpath = if parts.len() == count { ".".to_owned() } else { format!("./{}", parts[count..].join("/")) };
-    let directory = parent.ancestors().map(|directory| directory.join("node_modules").join(&package)).find(|directory| directory.join("package.json").is_file()).ok_or_else(|| format!("cannot resolve host package `{specifier}`"))?;
-    let manifest = std::fs::read_to_string(directory.join("package.json")).map_err(|error| error.to_string())?;
-    let manifest: serde_json::Value = serde_json::from_str(&manifest).map_err(|error| format!("host package `{package}`: {error}"))?;
-    let target = if let Some(exports) = manifest.get("exports") {
-        let entry = if exports.as_object().is_some_and(|entries| entries.keys().any(|key| key.starts_with('.'))) {
-            exports.get(&subpath).ok_or_else(|| format!("host package `{specifier}` has no exact exported entry; choose an explicit relative file"))?
-        } else if subpath == "." { exports } else { return Err(format!("host package `{specifier}` does not export `{subpath}`")); };
-        portable_package_entry(entry).ok_or_else(|| format!("host package `{specifier}` has no unambiguous portable ESM entry; choose an explicit relative file"))?.to_owned()
-    } else if subpath != "." { subpath } else {
-        manifest.get("main").and_then(serde_json::Value::as_str).unwrap_or("./index.js").to_owned()
+    let subpath = if parts.len() == count {
+        ".".to_owned()
+    } else {
+        format!("./{}", parts[count..].join("/"))
     };
-    if Path::new(&target).is_absolute() || Path::new(&target).components().any(|part| matches!(part, std::path::Component::ParentDir)) {
+    let directory = parent
+        .ancestors()
+        .map(|directory| directory.join("node_modules").join(&package))
+        .find(|directory| directory.join("package.json").is_file())
+        .ok_or_else(|| format!("cannot resolve host package `{specifier}`"))?;
+    let manifest = std::fs::read_to_string(directory.join("package.json"))
+        .map_err(|error| error.to_string())?;
+    let manifest: serde_json::Value = serde_json::from_str(&manifest)
+        .map_err(|error| format!("host package `{package}`: {error}"))?;
+    let target = if let Some(exports) = manifest.get("exports") {
+        let entry = if exports
+            .as_object()
+            .is_some_and(|entries| entries.keys().any(|key| key.starts_with('.')))
+        {
+            exports.get(&subpath).ok_or_else(|| format!("host package `{specifier}` has no exact exported entry; choose an explicit relative file"))?
+        } else if subpath == "." {
+            exports
+        } else {
+            return Err(format!(
+                "host package `{specifier}` does not export `{subpath}`"
+            ));
+        };
+        portable_package_entry(entry).ok_or_else(|| format!("host package `{specifier}` has no unambiguous portable ESM entry; choose an explicit relative file"))?.to_owned()
+    } else if subpath != "." {
+        subpath
+    } else {
+        manifest
+            .get("main")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("./index.js")
+            .to_owned()
+    };
+    if Path::new(&target).is_absolute()
+        || Path::new(&target)
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
         return Err(format!("host package `{specifier}` has an escaping entry"));
     }
     let requested = directory.join(target);
-    let resolved = [requested.clone(), requested.with_extension("js"), requested.join("index.js")].into_iter().find(|path| path.is_file()).ok_or_else(|| format!("cannot read host package entry `{specifier}`"))?;
-    if resolved.extension().is_some_and(|extension| extension == "js") {
-        let scope = resolved.parent().into_iter().flat_map(Path::ancestors).map(|scope| scope.join("package.json")).find(|manifest| manifest.is_file()).ok_or_else(|| format!("host package `{specifier}` has no module scope"))?;
-        let scope: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(scope).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    let resolved = [
+        requested.clone(),
+        requested.with_extension("js"),
+        requested.join("index.js"),
+    ]
+    .into_iter()
+    .find(|path| path.is_file())
+    .ok_or_else(|| format!("cannot read host package entry `{specifier}`"))?;
+    if resolved
+        .extension()
+        .is_some_and(|extension| extension == "js")
+    {
+        let scope = resolved
+            .parent()
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .map(|scope| scope.join("package.json"))
+            .find(|manifest| manifest.is_file())
+            .ok_or_else(|| format!("host package `{specifier}` has no module scope"))?;
+        let scope: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(scope).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
         if scope.get("type").and_then(serde_json::Value::as_str) != Some("module") {
             return Err(format!("host package `{specifier}` selects CommonJS; retain an external provider or choose an ESM entry"));
         }
@@ -732,7 +949,9 @@ fn resolve_package(parent: &Path, specifier: &str) -> Result<PathBuf, String> {
 }
 
 fn portable_package_entry(value: &serde_json::Value) -> Option<&str> {
-    if let Some(path) = value.as_str() { return path.starts_with("./").then_some(path); }
+    if let Some(path) = value.as_str() {
+        return path.starts_with("./").then_some(path);
+    }
     let conditions = value.as_object()?;
     // Embedding is platform-neutral ESM: custom, browser, Node, require and
     // type-only conditions are inactive. Ambiguous active ordering is refused.
@@ -1206,11 +1425,17 @@ fn normalize_exports(source: &str) -> Result<Option<String>, String> {
     let mut fresh = || loop {
         let name = format!("__lil_host_export_{serial}");
         serial += 1;
-        if !source.contains(&name) { break name; }
+        if !source.contains(&name) {
+            break name;
+        }
     };
     let spelling = |name: &ast::ModuleExportName<'_>| -> Result<String, String> {
         let name = export_name(name)?;
-        Ok(if crate::js::identifier_name(&name) { name } else { serde_json::to_string(&name).expect("export name") })
+        Ok(if crate::js::identifier_name(&name) {
+            name
+        } else {
+            serde_json::to_string(&name).expect("export name")
+        })
     };
     for statement in &tree.body {
         let replacement = match statement {
@@ -1218,8 +1443,12 @@ fn normalize_exports(source: &str) -> Result<Option<String>, String> {
                 let body = node.declaration.span();
                 let body = &source[body.start as usize..body.end as usize];
                 let named = match &node.declaration {
-                    ast::ExportDefaultDeclarationKind::FunctionDeclaration(function) => function.id.as_ref().map(|name| name.name.as_str()),
-                    ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => class.id.as_ref().map(|name| name.name.as_str()),
+                    ast::ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
+                        function.id.as_ref().map(|name| name.name.as_str())
+                    }
+                    ast::ExportDefaultDeclarationKind::ClassDeclaration(class) => {
+                        class.id.as_ref().map(|name| name.name.as_str())
+                    }
                     _ => None,
                 };
                 match named {
@@ -1231,8 +1460,11 @@ fn normalize_exports(source: &str) -> Result<Option<String>, String> {
                 }
             }
             ast::Statement::ExportFromDeclaration(node) => {
-                if node.with_clause.is_some() { return Err("host module uses export attributes".into()); }
-                let specifier = serde_json::to_string(node.source.value.as_str()).expect("specifier");
+                if node.with_clause.is_some() {
+                    return Err("host module uses export attributes".into());
+                }
+                let specifier =
+                    serde_json::to_string(node.source.value.as_str()).expect("specifier");
                 let mut text = format!("import {specifier};");
                 for item in &node.specifiers {
                     let local = fresh();
@@ -1243,10 +1475,13 @@ fn normalize_exports(source: &str) -> Result<Option<String>, String> {
                 text
             }
             ast::Statement::ExportAllDeclaration(node) if node.exported.is_some() => {
-                if node.with_clause.is_some() { return Err("host module uses export attributes".into()); }
+                if node.with_clause.is_some() {
+                    return Err("host module uses export attributes".into());
+                }
                 let local = fresh();
                 let exported = spelling(node.exported.as_ref().expect("namespace export"))?;
-                let specifier = serde_json::to_string(node.source.value.as_str()).expect("specifier");
+                let specifier =
+                    serde_json::to_string(node.source.value.as_str()).expect("specifier");
                 format!("import*as {local} from {specifier};export{{{local} as {exported}}};")
             }
             _ => continue,
@@ -1254,9 +1489,13 @@ fn normalize_exports(source: &str) -> Result<Option<String>, String> {
         let span = statement.span();
         edits.push((span.start as usize, span.end as usize, replacement));
     }
-    if edits.is_empty() { return Ok(None); }
+    if edits.is_empty() {
+        return Ok(None);
+    }
     let mut result = source.to_owned();
-    for (start, end, replacement) in edits.into_iter().rev() { result.replace_range(start..end, &replacement); }
+    for (start, end, replacement) in edits.into_iter().rev() {
+        result.replace_range(start..end, &replacement);
+    }
     Ok(Some(result))
 }
 
@@ -1337,12 +1576,15 @@ fn analyze(source: &str) -> Result<Analyzed, String> {
                 return Err("host module re-exports another module".into());
             }
             ast::Statement::ExportAllDeclaration(node) if node.exported.is_none() => {
-                if node.with_clause.is_some() { return Err("host module uses export attributes".into()); }
+                if node.with_clause.is_some() {
+                    return Err("host module uses export attributes".into());
+                }
                 stars.push(imports.len());
                 imports.push((node.source.value.to_string(), Vec::new()));
                 erase.push((span.start as usize, span.end as usize));
             }
-            ast::Statement::ExportDefaultDeclaration(_) | ast::Statement::ExportAllDeclaration(_) => {
+            ast::Statement::ExportDefaultDeclaration(_)
+            | ast::Statement::ExportAllDeclaration(_) => {
                 return Err("host export normalization was incomplete".into());
             }
             _ => {}
@@ -1354,7 +1596,12 @@ fn analyze(source: &str) -> Result<Analyzed, String> {
     }
     impl<'a> Visit<'a> for Context {
         fn enter_node(&mut self, node: AstKind<'a>) {
-            if matches!(node, AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)) { self.functions += 1; }
+            if matches!(
+                node,
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+            ) {
+                self.functions += 1;
+            }
             if matches!(node, AstKind::ImportMeta(_)) {
                 self.invalid = Some("host module reads import.meta");
             }
@@ -1366,10 +1613,18 @@ fn analyze(source: &str) -> Result<Analyzed, String> {
             }
         }
         fn leave_node(&mut self, node: AstKind<'a>) {
-            if matches!(node, AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)) { self.functions -= 1; }
+            if matches!(
+                node,
+                AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
+            ) {
+                self.functions -= 1;
+            }
         }
     }
-    let mut context = Context { invalid: None, functions: 0 };
+    let mut context = Context {
+        invalid: None,
+        functions: 0,
+    };
     context.visit_program(&tree);
     if let Some(error) = context.invalid {
         return Err(error.into());
@@ -1388,7 +1643,9 @@ fn analyze(source: &str) -> Result<Analyzed, String> {
                 flags.is_function() && !flags.is_arrow()
             });
             if !owns_arguments {
-                return Err("host module reads unbound arguments; retain this module as external".into());
+                return Err(
+                    "host module reads unbound arguments; retain this module as external".into(),
+                );
             }
         }
     }
@@ -1568,15 +1825,26 @@ mod tests {
     }
     #[test]
     fn d3_boundary_host_namespace_reflection_matches_native_esm() {
-        let directory = std::env::temp_dir().join(format!("lilscript-d3-namespace-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("lilscript-d3-namespace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         std::fs::write(directory.join("state.mjs"), "export let value=1;export function bump(){value++}const n=7;export{n as '10',n as '2',n as '__proto__'}").unwrap();
         std::fs::write(directory.join("empty.mjs"), "").unwrap();
-        std::fs::write(directory.join("entry.mjs"), "import*as ns from './state.mjs';import*as empty from './empty.mjs';export{ns,empty}").unwrap();
-        let delivery = deliver(&directory, &[directory.join("entry.mjs")], crate::js_syntax_target::EcmaScriptEdition::Es2022).unwrap();
+        std::fs::write(
+            directory.join("entry.mjs"),
+            "import*as ns from './state.mjs';import*as empty from './empty.mjs';export{ns,empty}",
+        )
+        .unwrap();
+        let delivery = deliver(
+            &directory,
+            &[directory.join("entry.mjs")],
+            crate::js_syntax_target::EcmaScriptEdition::Es2022,
+        )
+        .unwrap();
         let position = delivery.position("./entry.mjs").unwrap();
-        let script = format!(r#"
+        let script = format!(
+            r#"
             import assert from 'node:assert/strict';
             import * as original from './entry.mjs';
             const embedded=({})[{position}];
@@ -1600,26 +1868,47 @@ mod tests {
             // https://tc39.es/ecma262/#sec-module-namespace-exotic-objects-ownpropertykeys
             expected[5]=['10','2','__proto__','bump','value','Symbol(Symbol.toStringTag)'];
             assert.deepEqual(observe(embedded),expected);
-        "#, delivery.expression(true));
+        "#,
+            delivery.expression(true)
+        );
         std::fs::write(directory.join("probe.mjs"), script).unwrap();
-        let output=std::process::Command::new("node").arg(directory.join("probe.mjs")).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let output = std::process::Command::new("node")
+            .arg(directory.join("probe.mjs"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn d3_host_arguments_require_a_real_function_frame() {
-        for source in ["export const value=arguments;", "export const value=()=>arguments[0];", "function local(){return arguments;}export const value=()=>arguments[0];"] {
-            assert!(analyze(source).err().unwrap().contains("unbound arguments"), "{source}");
+        for source in [
+            "export const value=arguments;",
+            "export const value=()=>arguments[0];",
+            "function local(){return arguments;}export const value=()=>arguments[0];",
+        ] {
+            assert!(
+                analyze(source).err().unwrap().contains("unbound arguments"),
+                "{source}"
+            );
         }
-        for source in ["export function value(){return arguments[0];}", "export function value(){return ()=>arguments[0];}", "export const C=class C{method(){return arguments[0];}};"] {
+        for source in [
+            "export function value(){return arguments[0];}",
+            "export function value(){return ()=>arguments[0];}",
+            "export const C=class C{method(){return arguments[0];}};",
+        ] {
             assert!(analyze(source).unwrap().free.is_empty(), "{source}");
         }
     }
 
     #[test]
     fn d3_host_default_exports_and_reexports_keep_names_and_live_reads() {
-        let directory = std::env::temp_dir().join(format!("lilscript-d3-host-exports-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("lilscript-d3-host-exports-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         for (name, source) in [
@@ -1632,12 +1921,24 @@ mod tests {
         ] {
             std::fs::write(directory.join(name), source).unwrap();
         }
-        let delivery = deliver(&directory, &[directory.join("entry.js")], crate::js_syntax_target::EcmaScriptEdition::Es2022).unwrap();
+        let delivery = deliver(
+            &directory,
+            &[directory.join("entry.js")],
+            crate::js_syntax_target::EcmaScriptEdition::Es2022,
+        )
+        .unwrap();
         let position = delivery.position("./entry.js").unwrap();
         let expression = delivery.expression(true);
         let script = format!("const value=({expression})[{position}].run();if(JSON.stringify(value)!=='[\"default\",7,\"default\",9,2,\"named\",2,1,2,2]')throw Error(JSON.stringify(value));");
-        let output = std::process::Command::new("node").args(["--input-type=module", "-e", &script]).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1647,7 +1948,10 @@ mod tests {
         std::fs::create_dir_all(root.join("lib")).unwrap();
         std::fs::write(root.join("package.json"), r##"{"type":"module","imports":{"#path":{"node":"./node.cjs","default":"./lib/path.js"},"#bad":"../outside.js"}}"##).unwrap();
         std::fs::write(root.join("lib/path.js"), "export const value=3;").unwrap();
-        assert_eq!(resolve(&root.join("lib"), "#path").unwrap(), root.join("lib/path.js").canonicalize().unwrap());
+        assert_eq!(
+            resolve(&root.join("lib"), "#path").unwrap(),
+            root.join("lib/path.js").canonicalize().unwrap()
+        );
         assert!(resolve(&root.join("lib"), "#bad").is_err());
         assert!(resolve(&root.join("lib"), "#missing").is_err());
         std::fs::remove_dir_all(root).unwrap();
@@ -1655,7 +1959,8 @@ mod tests {
 
     #[test]
     fn d3_host_star_bindings_and_portable_package_entries() {
-        let directory = std::env::temp_dir().join(format!("lilscript-d3-host-stars-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("lilscript-d3-host-stars-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(directory.join("node_modules/provider")).unwrap();
         for (name, source) in [
@@ -1669,13 +1974,34 @@ mod tests {
             ("entry.js", "import{value,bump,clash}from './star.js';import{tool}from 'provider/tool';export function run(){bump();return [value,clash,tool]}"),
             ("invalid.js", "import{clash}from './ambiguous.js';export const result=clash;"),
         ] { std::fs::write(directory.join(name), source).unwrap(); }
-        let delivery = deliver(&directory, &[directory.join("entry.js")], crate::js_syntax_target::EcmaScriptEdition::Es2022).unwrap();
+        let delivery = deliver(
+            &directory,
+            &[directory.join("entry.js")],
+            crate::js_syntax_target::EcmaScriptEdition::Es2022,
+        )
+        .unwrap();
         let position = delivery.position("./entry.js").unwrap();
         let script = format!("const value=({})[{position}].run();if(JSON.stringify(value)!=='[2,3,8]')throw Error(JSON.stringify(value));", delivery.expression(true));
-        let output = std::process::Command::new("node").args(["--input-type=module", "-e", &script]).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert!(deliver(&directory, &[directory.join("invalid.js")], crate::js_syntax_target::EcmaScriptEdition::Es2022).unwrap_err().contains("missing export `clash`"));
-        assert!(portable_package_entry(&serde_json::json!({"import":"./one.js","default":"./two.js"})).is_none());
+        let output = std::process::Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(deliver(
+            &directory,
+            &[directory.join("invalid.js")],
+            crate::js_syntax_target::EcmaScriptEdition::Es2022
+        )
+        .unwrap_err()
+        .contains("missing export `clash`"));
+        assert!(portable_package_entry(
+            &serde_json::json!({"import":"./one.js","default":"./two.js"})
+        )
+        .is_none());
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -1700,15 +2026,13 @@ mod tests {
             "{}\n{expression}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            deliver(
-                &directory,
-                &[directory.join("state.js")],
-                crate::js_syntax_target::EcmaScriptEdition::Es2022
-            )
-            .unwrap_err()
-            .contains("mutable binding")
-        );
+        assert!(deliver(
+            &directory,
+            &[directory.join("state.js")],
+            crate::js_syntax_target::EcmaScriptEdition::Es2022
+        )
+        .unwrap_err()
+        .contains("mutable binding"));
         assert_eq!(
             analyze(
                 "function local(window){return window;}export function read(){return window.x;}"

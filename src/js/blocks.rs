@@ -64,61 +64,82 @@ impl Module {
         budget: &mut AllocationBudget<'_>,
     ) -> Result<usize, AllocationError> {
         use crate::compilation_policy::WorkKind::Analysis;
-        budget.with_temporary_context(self, |module, budget| {
-            budget.work(Analysis, (module.bindings.len() + module.scopes.len()) as u64)?;
-            let mut declares = budget.filled(AllocationClass::Retained, module.scopes.len(), false)?;
-            for binding in &module.bindings {
-                if let Some(declared) = declares.get_mut(binding.scope.index()) { *declared = true; }
-            }
-            Ok(declares)
-        }, |declares, module, budget| {
-            let mut dropped = 0;
-            for region in 0..module.regions.len() {
-                if region == module.root.index() {
-                    continue;
+        budget.with_temporary_context(
+            self,
+            |module, budget| {
+                budget.work(
+                    Analysis,
+                    (module.bindings.len() + module.scopes.len()) as u64,
+                )?;
+                let mut declares =
+                    budget.filled(AllocationClass::Retained, module.scopes.len(), false)?;
+                for binding in &module.bindings {
+                    if let Some(declared) = declares.get_mut(binding.scope.index()) {
+                        *declared = true;
+                    }
                 }
-                let mut index = 0;
-                while index < module.regions[region].statements.len() {
-                    budget.work(Analysis, 1)?;
-                    let Statement::Block(inner) = module.regions[region].statements[index] else {
-                        index += 1;
+                Ok(declares)
+            },
+            |declares, module, budget| {
+                let mut dropped = 0;
+                for region in 0..module.regions.len() {
+                    if region == module.root.index() {
                         continue;
-                    };
-                    let inner_scope = module.regions[inner.index()].scope;
-                    let bare = inner.index() != region
-                        && !declares.get(inner_scope.index()).copied().unwrap_or(true)
-                        && !module.regions[inner.index()]
-                            .statements
-                            .iter()
-                            .any(|statement| {
-                                matches!(
-                                    statement,
-                                    Statement::Let { .. } | Statement::Function { .. }
-                                )
-                        });
-                if !bare {
-                    index += 1;
-                    continue;
+                    }
+                    let mut index = 0;
+                    while index < module.regions[region].statements.len() {
+                        budget.work(Analysis, 1)?;
+                        let Statement::Block(inner) = module.regions[region].statements[index]
+                        else {
+                            index += 1;
+                            continue;
+                        };
+                        let inner_scope = module.regions[inner.index()].scope;
+                        let bare = inner.index() != region
+                            && !declares.get(inner_scope.index()).copied().unwrap_or(true)
+                            && !module.regions[inner.index()]
+                                .statements
+                                .iter()
+                                .any(|statement| {
+                                    matches!(
+                                        statement,
+                                        Statement::Let { .. } | Statement::Function { .. }
+                                    )
+                                });
+                        if !bare {
+                            index += 1;
+                            continue;
+                        }
+                        let outer_scope = module.regions[region].scope;
+                        budget.work(Analysis, module.scopes.len() as u64)?;
+                        module.splice_block(region, index, inner, budget)?;
+                        module.reparent_scopes(inner_scope, outer_scope);
+                        dropped += 1;
+                        // The spliced statements may be bare blocks themselves.
+                    }
                 }
-                let outer_scope = module.regions[region].scope;
-                budget.work(Analysis, module.scopes.len() as u64)?;
-                module.splice_block(region, index, inner, budget)?;
-                module.reparent_scopes(inner_scope, outer_scope);
-                dropped += 1;
-                // The spliced statements may be bare blocks themselves.
-            }
-        }
-        Ok(dropped)
-        })
+                Ok(dropped)
+            },
+        )
     }
 
     /// Move the contents while both region buffers belong to the target owner.
     fn splice_block(
-        &mut self, region: usize, index: usize, inner: RegionId,
+        &mut self,
+        region: usize,
+        index: usize,
+        inner: RegionId,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<(), AllocationError> {
-        let additional = self.regions[inner.index()].statements.len().saturating_sub(1);
-        budget.reserve_vec(AllocationClass::Retained, &mut self.regions[region].statements, additional)?;
+        let additional = self.regions[inner.index()]
+            .statements
+            .len()
+            .saturating_sub(1);
+        budget.reserve_vec(
+            AllocationClass::Retained,
+            &mut self.regions[region].statements,
+            additional,
+        )?;
         let moved = std::mem::take(self.statements_mut(inner.index()));
         let bytes = crate::output_budget::vector_bytes(&moved)?;
         self.statements_mut(region).splice(index..=index, moved);
@@ -463,7 +484,9 @@ impl Module {
             }
             placed += moves.len();
         }
-        if disordered { self.renumber(budget)?; }
+        if disordered {
+            self.renumber(budget)?;
+        }
         Ok(placed)
     }
 
@@ -831,7 +854,8 @@ impl Module {
         use crate::compilation_policy::WorkKind::Analysis;
         let mut phase = budget.scope();
         let budget = &mut phase;
-        let mut seen_expressions = budget.filled(AllocationClass::Scratch, self.expressions.len(), false)?;
+        let mut seen_expressions =
+            budget.filled(AllocationClass::Scratch, self.expressions.len(), false)?;
         let mut parents = vec![None; self.regions.len()];
         let mut regions = vec![self.root];
         let mut seen = vec![false; self.regions.len()];

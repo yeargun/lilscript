@@ -1276,9 +1276,21 @@ enum Encoding<'d> {
 
 impl Module {
     fn const_data_argument(&self, value: ExprId) -> Option<ExprId> {
-        let Expr::Call { callee, arguments, .. } = &self.expressions[value.index()] else { return None; };
-        let Expr::Binding(binding) = self.expressions[callee.index()] else { return None; };
-        (arguments.len() == 1 && self.const_freezers.iter().any(|(_, helper)| *helper == binding)).then(|| arguments[0])
+        let Expr::Call {
+            callee, arguments, ..
+        } = &self.expressions[value.index()]
+        else {
+            return None;
+        };
+        let Expr::Binding(binding) = self.expressions[callee.index()] else {
+            return None;
+        };
+        (arguments.len() == 1
+            && self
+                .const_freezers
+                .iter()
+                .any(|(_, helper)| *helper == binding))
+        .then(|| arguments[0])
     }
 
     /// The constant data a literal denotes, if it is only constant data
@@ -1363,8 +1375,12 @@ impl Module {
     /// scheduler's next round: its site is already recorded. Returns how
     /// many tables are encoded.
     pub(crate) fn encode_tables(
-        &mut self, choices: &ChoiceMap, budget: &mut AllocationBudget<'_>,
-    ) -> Result<usize, AllocationError> { self.encode_tables_with_laziness(choices, false, budget) }
+        &mut self,
+        choices: &ChoiceMap,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<usize, AllocationError> {
+        self.encode_tables_with_laziness(choices, false, budget)
+    }
 
     pub(crate) fn encode_tables_with_laziness(
         &mut self,
@@ -1390,7 +1406,9 @@ impl Module {
             ) {
                 continue;
             }
-            if self.contains_pooled_string(value, budget)? { continue; }
+            if self.contains_pooled_string(value, budget)? {
+                continue;
+            }
             let mut nodes = 0;
             let node = self.datum(value, 0, &mut nodes);
             budget.work(Analysis, nodes)?;
@@ -1416,9 +1434,16 @@ impl Module {
         let mut encodings = Vec::new();
         for (index, binding, node) in &sites {
             let raw_literal = literal_length(node) as i64;
-            let estimate_codec = self.data_estimator.map_or(crate::config::CompressionCostModel::Raw, |row| row.0);
-            let literal = match self.data_estimator.filter(|(codec, _)| *codec != crate::config::CompressionCostModel::Raw) {
-                Some((codec, settings)) => estimate_fragment(Some(node), None, false, codec, settings, budget)? as i64,
+            let estimate_codec = self
+                .data_estimator
+                .map_or(crate::config::CompressionCostModel::Raw, |row| row.0);
+            let literal = match self
+                .data_estimator
+                .filter(|(codec, _)| *codec != crate::config::CompressionCostModel::Raw)
+            {
+                Some((codec, settings)) => {
+                    estimate_fragment(Some(node), None, false, codec, settings, budget)? as i64
+                }
                 None => raw_literal,
             };
             // Planning and verifying every alternative is linear in the
@@ -1468,22 +1493,51 @@ impl Module {
                     }
                 }
             }
-            if plans.is_empty() { continue; }
+            if plans.is_empty() {
+                continue;
+            }
             if lazy && self.lazy_table_eligible(*binding, budget)? {
                 for index in 0..plans.len() {
                     let (alternative, plan) = &plans[index];
-                    let name = match *alternative { FRONT_CODED => "lazy-front-coded", COLUMNS => "lazy-columns", _ => "lazy-dictionary" };
-                    let saving = alternatives.iter().find(|row| row.alternative == *alternative).unwrap().saving - 40;
+                    let name = match *alternative {
+                        FRONT_CODED => "lazy-front-coded",
+                        COLUMNS => "lazy-columns",
+                        _ => "lazy-dictionary",
+                    };
+                    let saving = alternatives
+                        .iter()
+                        .find(|row| row.alternative == *alternative)
+                        .unwrap()
+                        .saving
+                        - 40;
                     let alternative = AltId(alternative.0 + 4);
                     let plan = plan.clone();
-                    alternatives.push(ChoiceAlternative { alternative, name, saving });
+                    alternatives.push(ChoiceAlternative {
+                        alternative,
+                        name,
+                        saving,
+                    });
                     plans.push((alternative, plan));
                 }
             }
-            if let Some((codec, settings)) = self.data_estimator.filter(|(codec, _)| *codec != crate::config::CompressionCostModel::Raw) {
+            if let Some((codec, settings)) = self
+                .data_estimator
+                .filter(|(codec, _)| *codec != crate::config::CompressionCostModel::Raw)
+            {
                 for (alternative, plan) in &plans {
-                    let length = estimate_fragment(None, Some(plan), alternative.0 >= 4, codec, settings, budget)?;
-                    alternatives.iter_mut().find(|offered| offered.alternative == *alternative).unwrap().saving = literal - length as i64;
+                    let length = estimate_fragment(
+                        None,
+                        Some(plan),
+                        alternative.0 >= 4,
+                        codec,
+                        settings,
+                        budget,
+                    )?;
+                    alternatives
+                        .iter_mut()
+                        .find(|offered| offered.alternative == *alternative)
+                        .unwrap()
+                        .saving = literal - length as i64;
                 }
             }
             // A negative estimate orders a legal alternative; it cannot erase
@@ -1509,7 +1563,7 @@ impl Module {
                 .unwrap_or(seed);
             self.choice_sites.push(ChoiceSite {
                 estimate_codec,
-            pinned: false,
+                pinned: false,
                 key,
                 name: self.bindings[binding.index()].spelling.clone(),
                 alternatives,
@@ -1569,7 +1623,10 @@ impl Module {
                 Encoding::Columns(columns) => {
                     let schema = columns.schema();
                     budget.work(Analysis, decoders.len() as u64 + 1)?;
-                    let decoder = match decoders.iter().find(|(module, known, _)| *module == owner && *known == schema) {
+                    let decoder = match decoders
+                        .iter()
+                        .find(|(module, known, _)| *module == owner && *known == schema)
+                    {
                         Some(&(_, _, decoder)) => decoder,
                         None => {
                             let (decoder, function) = self.columns_decoder(&schema, budget)?;
@@ -1585,12 +1642,21 @@ impl Module {
                 let (helper, function) = self.lazy_table_helper(binding, call, budget)?;
                 self.lazy_table_reads(binding, helper, budget)?;
                 functions.push((function, RootRow::synthetic(owner)));
-                if let Statement::Let { value, .. } = &mut self.statements_mut(root)[index] { *value = None; }
+                if let Statement::Let { value, .. } = &mut self.statements_mut(root)[index] {
+                    *value = None;
+                }
                 continue;
             }
-            let original = match self.regions[root].statements[index] { Statement::Let { value: Some(value), .. } => value, _ => unreachable!() };
+            let original = match self.regions[root].statements[index] {
+                Statement::Let {
+                    value: Some(value), ..
+                } => value,
+                _ => unreachable!(),
+            };
             if self.const_data_argument(original).is_some() {
-                if let Expr::Call { arguments, .. } = self.expression_mut(original) { arguments[0] = call; }
+                if let Expr::Call { arguments, .. } = self.expression_mut(original) {
+                    arguments[0] = call;
+                }
             } else if let Statement::Let { value, .. } = &mut self.statements_mut(root)[index] {
                 *value = Some(call);
             }
@@ -1598,8 +1664,18 @@ impl Module {
         // Helpers belong to the module that first uses them, and are shared
         // only inside that owner. Ordinary demand/dependency placement carries
         // them with the corresponding data, including preserved/lazy modules.
-        budget.reserve_vec(AllocationClass::Retained, &mut self.regions[root].statements, functions.len())?;
-        if !self.root_rows.is_empty() { budget.reserve_vec(AllocationClass::Retained, &mut self.root_rows, functions.len())?; }
+        budget.reserve_vec(
+            AllocationClass::Retained,
+            &mut self.regions[root].statements,
+            functions.len(),
+        )?;
+        if !self.root_rows.is_empty() {
+            budget.reserve_vec(
+                AllocationClass::Retained,
+                &mut self.root_rows,
+                functions.len(),
+            )?;
+        }
         let (statements, rows): (Vec<_>, Vec<_>) = functions.into_iter().unzip();
         self.prepend_roots(statements, rows);
         self.renumber(budget)?;
@@ -1648,7 +1724,10 @@ impl Module {
         let split_values = emit.split(values, separator)?;
         let empty_object = if null_proto {
             let null = emit.node(Expr::Literal(Literal::Null))?;
-            emit.node(Expr::Object(vec![(Property::Named("__proto__".into()), null)]))?
+            emit.node(Expr::Object(vec![(
+                Property::Named("__proto__".into()),
+                null,
+            )]))?
         } else {
             emit.node(Expr::Object(vec![]))?
         };
@@ -1833,34 +1912,59 @@ impl Module {
 /// Gzip uses its configured settings; Brotli uses min(quality, 5), preserving
 /// mode/window. Estimates never prune a legal representation.
 fn estimate_fragment(
-    literal: Option<&Node>, encoding: Option<&Encoding<'_>>, lazy: bool,
-    codec: crate::config::CompressionCostModel, settings: crate::compression::CodecSettings,
+    literal: Option<&Node>,
+    encoding: Option<&Encoding<'_>>,
+    lazy: bool,
+    codec: crate::config::CompressionCostModel,
+    settings: crate::compression::CodecSettings,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<usize, AllocationError> {
     let mut phase = budget.scope();
     let mut module = Module::new_in(&mut phase)?;
     module.pristine_builtins = true;
     let (definition, value) = match encoding {
-        None => (None, Emit { module: &mut module, budget: &mut phase }.datum(literal.unwrap())?),
+        None => (
+            None,
+            Emit {
+                module: &mut module,
+                budget: &mut phase,
+            }
+            .datum(literal.unwrap())?,
+        ),
         Some(Encoding::FrontCoded(front)) => {
             let (decoder, definition) = module.table_decoder(front.null_proto, &mut phase)?;
-            let mut emit = Emit { module: &mut module, budget: &mut phase };
+            let mut emit = Emit {
+                module: &mut module,
+                budget: &mut phase,
+            };
             let keys = emit.string(&front.keys)?;
             let values = emit.string(&front.values)?;
             let separator = emit.string(&front.separator.to_string())?;
             let callee = emit.read(decoder)?;
-            let value = emit.node(Expr::Call { callee, arguments: vec![keys, values, separator], invocation: Invocation::Value })?;
+            let value = emit.node(Expr::Call {
+                callee,
+                arguments: vec![keys, values, separator],
+                invocation: Invocation::Value,
+            })?;
             (Some(definition), value)
         }
         Some(Encoding::Columns(columns)) => {
             let (decoder, definition) = module.columns_decoder(&columns.schema(), &mut phase)?;
-            let mut emit = Emit { module: &mut module, budget: &mut phase };
-            let mut arguments = emit.budget.vector(AllocationClass::Retained, columns.columns.len() + 2)?;
+            let mut emit = Emit {
+                module: &mut module,
+                budget: &mut phase,
+            };
+            let mut arguments = emit
+                .budget
+                .vector(AllocationClass::Retained, columns.columns.len() + 2)?;
             for column in &columns.columns {
                 let value = match &column.data {
                     Data::Nodes(nodes) => {
-                        let mut items = emit.budget.vector(AllocationClass::Retained, nodes.len())?;
-                        for node in nodes { items.push(emit.datum(node)?); }
+                        let mut items =
+                            emit.budget.vector(AllocationClass::Retained, nodes.len())?;
+                        for node in nodes {
+                            items.push(emit.datum(node)?);
+                        }
                         emit.node(Expr::Array(items))?
                     }
                     _ => emit.stream(column)?,
@@ -1871,42 +1975,93 @@ fn estimate_fragment(
                 arguments.push(emit.dictionary(dictionary)?);
             }
             let callee = emit.read(decoder)?;
-            let value = emit.node(Expr::Call { callee, arguments, invocation: Invocation::Value })?;
+            let value = emit.node(Expr::Call {
+                callee,
+                arguments,
+                invocation: Invocation::Value,
+            })?;
             (Some(definition), value)
         }
     };
     if let Some(definition) = definition {
-        phase.push(AllocationClass::Retained, &mut module.regions[0].statements, definition)?;
+        phase.push(
+            AllocationClass::Retained,
+            &mut module.regions[0].statements,
+            definition,
+        )?;
     }
     let value = if lazy {
         let scope = module.regions[module.root.index()].scope;
-        let table = Emit { module: &mut module, budget: &mut phase }.binding(scope, "table")?;
-        phase.push(AllocationClass::Retained, &mut module.regions[0].statements, Statement::Let { binding: table, value: None })?;
+        let table = Emit {
+            module: &mut module,
+            budget: &mut phase,
+        }
+        .binding(scope, "table")?;
+        phase.push(
+            AllocationClass::Retained,
+            &mut module.regions[0].statements,
+            Statement::Let {
+                binding: table,
+                value: None,
+            },
+        )?;
         let (helper, function) = module.lazy_table_helper(table, value, &mut phase)?;
-        phase.push(AllocationClass::Retained, &mut module.regions[0].statements, function)?;
-        let mut emit = Emit { module: &mut module, budget: &mut phase };
+        phase.push(
+            AllocationClass::Retained,
+            &mut module.regions[0].statements,
+            function,
+        )?;
+        let mut emit = Emit {
+            module: &mut module,
+            budget: &mut phase,
+        };
         let table = emit.read(table)?;
         let key = emit.string("key")?;
         let callee = emit.read(helper)?;
-        emit.node(Expr::Call { callee, arguments: vec![table, key], invocation: Invocation::Value })?
-    } else { value };
-    phase.push(AllocationClass::Retained, &mut module.regions[0].statements, Statement::Evaluate(value))?;
+        emit.node(Expr::Call {
+            callee,
+            arguments: vec![table, key],
+            invocation: Invocation::Value,
+        })?
+    } else {
+        value
+    };
+    phase.push(
+        AllocationClass::Retained,
+        &mut module.regions[0].statements,
+        Statement::Evaluate(value),
+    )?;
     let output_error = |error: super::extract::OutputError| match error {
         super::extract::OutputError::Admission(error) => error,
         _ => AllocationError::Capacity,
     };
     let structure = super::verify::verify_in(&module, &mut phase).map_err(output_error)?;
-    let basis = super::naming::Basis::new_in(&module, &structure, &mut phase).map_err(output_error)?;
-    let names = basis.names_in(&super::naming::Plan::new(super::naming::Style::Global), &mut phase).map_err(output_error)?;
-    let bytes = super::print::render_admitted(&module, &names, usize::MAX, &mut phase).map_err(|error| match error {
-        super::print::PrintError::Admission(error) => error,
-        _ => AllocationError::Capacity,
-    })?;
-    let size = crate::compression::measure_admitted_at(bytes.as_bytes(), codec, &settings,
-        crate::compression::Role::Proxy, &mut phase).map_err(|error| match error {
-            crate::compression::CodecError::Admission(error) => error,
+    let basis =
+        super::naming::Basis::new_in(&module, &structure, &mut phase).map_err(output_error)?;
+    let names = basis
+        .names_in(
+            &super::naming::Plan::new(super::naming::Style::Global),
+            &mut phase,
+        )
+        .map_err(output_error)?;
+    let bytes = super::print::render_admitted(&module, &names, usize::MAX, &mut phase).map_err(
+        |error| match error {
+            super::print::PrintError::Admission(error) => error,
             _ => AllocationError::Capacity,
-        })?.size;
+        },
+    )?;
+    let size = crate::compression::measure_admitted_at(
+        bytes.as_bytes(),
+        codec,
+        &settings,
+        crate::compression::Role::Proxy,
+        &mut phase,
+    )
+    .map_err(|error| match error {
+        crate::compression::CodecError::Admission(error) => error,
+        _ => AllocationError::Capacity,
+    })?
+    .size;
     Ok(size)
 }
 
@@ -2243,12 +2398,22 @@ impl Emit<'_, '_, '_> {
             Value::Bool(value) => self.node(Expr::Literal(Literal::Bool(*value))),
             Value::Null => self.node(Expr::Literal(Literal::Null)),
             Value::Array(values) => {
-                let mut items = self.budget.vector(AllocationClass::Retained, values.len())?;
-                for value in values { items.push(self.datum(value)?); }
+                let mut items = self
+                    .budget
+                    .vector(AllocationClass::Retained, values.len())?;
+                for value in values {
+                    items.push(self.datum(value)?);
+                }
                 self.node(Expr::Array(items))
             }
-            Value::Object { null_proto, entries } => {
-                let mut items = self.budget.vector(AllocationClass::Retained, entries.len() + usize::from(*null_proto))?;
+            Value::Object {
+                null_proto,
+                entries,
+            } => {
+                let mut items = self.budget.vector(
+                    AllocationClass::Retained,
+                    entries.len() + usize::from(*null_proto),
+                )?;
                 if *null_proto {
                     let value = self.node(Expr::Literal(Literal::Null))?;
                     items.push((Property::Named("__proto__".into()), value));

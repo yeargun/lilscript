@@ -2,8 +2,8 @@
 //! callable parameter owns its spelling. Adapters evaluate each operand once.
 use super::*;
 use crate::check::{
-    AbsencePin, FunctionParameter, binary_types::TypeConstructionAdmission,
-    type_admission::TypeQueryAdmission,
+    binary_types::TypeConstructionAdmission, type_admission::TypeQueryAdmission, AbsencePin,
+    FunctionParameter,
 };
 
 impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
@@ -219,14 +219,21 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     // Stored products keep their private layout. A separate
                     // public graph is initialized beside this cell below.
                     if self.program.cells[cell.index()].declared_const
-                        && super::public_structs::carries_product(ty, self.budget)? {
+                        && super::public_structs::carries_product(ty, self.budget)?
+                    {
                         return Ok(value);
                     }
                     let value = self.public_value(ty, value, false)?;
-                    return if self.program.cells[cell.index()].declared_const && super::super::rules::const_data::aggregate(ty) {
-                        if !self.module.pristine_builtins { self.anchor = js::Anchor::Anchored; }
+                    return if self.program.cells[cell.index()].declared_const
+                        && super::super::rules::const_data::aggregate(ty)
+                    {
+                        if !self.module.pristine_builtins {
+                            self.anchor = js::Anchor::Anchored;
+                        }
                         self.freeze_const_boundary(value)
-                    } else { Ok(value) };
+                    } else {
+                        Ok(value)
+                    };
                 }
             }
         }
@@ -255,11 +262,19 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         body: js::RegionId,
         condition: js::ExprId,
     ) -> Result<(), FormationError> {
-        self.boundary_reject(body, condition, "wrong absence spelling at a declared boundary (R2)")
+        self.boundary_reject(
+            body,
+            condition,
+            "wrong absence spelling at a declared boundary (R2)",
+        )
     }
 
-    pub(super) fn boundary_reject(&mut self, body: js::RegionId, condition: js::ExprId, message: &str)
-        -> Result<(), FormationError> {
+    pub(super) fn boundary_reject(
+        &mut self,
+        body: js::RegionId,
+        condition: js::ExprId,
+        message: &str,
+    ) -> Result<(), FormationError> {
         let scope = self.module.regions[body.index()].scope;
         let fail = self.module.region_in(scope, self.budget)?;
         let callee = self.host_path(&["TypeError"])?;

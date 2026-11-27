@@ -68,7 +68,11 @@ fn q4_const_mutation_rejects_alias_parameter_and_nested_container() {
 }
 #[test]
 fn n2_const_readers_preserve_mutable_outer_copies() {
-    execute(r#"const int[] data=[1,2];int[] copy=data.slice();copy[0]=9;copy.push(3);print(data.join(","));print(copy.join(","));const Record<string> recordData=record{b:"B",a:"A"};string[] values=Object.values(recordData);values[0]="changed";print(JSON.stringify(recordData));print(Object.keys(recordData).join(","));print(Object.hasOwn(recordData,"a"));print(values.join(","));"#, &configuration(""), "1,2\n9,2,3\n{\"b\":\"B\",\"a\":\"A\"}\nb,a\ntrue\nchanged,A\n");
+    execute(
+        r#"const int[] data=[1,2];int[] copy=data.slice();copy[0]=9;copy.push(3);print(data.join(","));print(copy.join(","));const Record<string> recordData=record{b:"B",a:"A"};string[] values=Object.values(recordData);values[0]="changed";print(JSON.stringify(recordData));print(Object.keys(recordData).join(","));print(Object.hasOwn(recordData,"a"));print(values.join(","));"#,
+        &configuration(""),
+        "1,2\n9,2,3\n{\"b\":\"B\",\"a\":\"A\"}\nb,a\ntrue\nchanged,A\n",
+    );
 }
 #[test]
 fn q4_const_required_failures_and_configured_bounds_are_diagnostic() {
@@ -292,13 +296,24 @@ fn q4_many_const_initializers_reuse_one_sparse_frame() {
 fn d2_public_const_products_preserve_private_layout_and_reference_aliases() {
     let source = "struct Point{int x;}export const Point point=Point{3};export const Point[] child=[point];export const Record<Point[]> data=record{left:child,right:child};export int read(){return point.x+child[0].x+(data[\"right\"]??child)[0].x;}";
     for effort in [0, 13] {
-        let mut config = configuration(""); config.effort.level = effort;
+        let mut config = configuration("");
+        config.effort.level = effort;
         let built = compile_source(source, &config, ServiceOptions::default()).unwrap();
-        let code = built.javascript(crate::js::selection::Objective::Raw).unwrap().javascript();
+        let code = built
+            .javascript(crate::js::selection::Objective::Raw)
+            .unwrap()
+            .javascript();
         let script = format!("const m=await import('data:text/javascript,'+encodeURIComponent({}));if(m.point.x!==3||m.child[0].x!==3||m.read()!==9||m.child!==m.data.left||m.data.left!==m.data.right)throw Error('layout/alias');for(const v of [m.point,m.child,m.child[0],m.data])if(!Object.isFrozen(v))throw Error('mutable');if(Object.getPrototypeOf(m.data)!==null)throw Error('record prototype');console.log('ok');",serde_json::to_string(code).unwrap());
-        let result = Command::new("node").args(["--input-type=module", "-e", &script]).output().unwrap();
-        assert!(result.status.success(), "{}\n{code}", String::from_utf8_lossy(&result.stderr));
-        assert_eq!(result.stdout,b"ok\n");
+        let result = Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{code}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, b"ok\n");
     }
 }
 

@@ -410,14 +410,20 @@ impl Module {
         let mut disordered = false;
         for index in 0..self.expressions.len() {
             budget.work(Analysis, 1)?;
-            let Expr::Class { constructor: Some(constructor), .. } = &self.expressions[index] else {
+            let Expr::Class {
+                constructor: Some(constructor),
+                ..
+            } = &self.expressions[index]
+            else {
                 continue;
             };
             let body = self.functions[constructor.index()].body;
             let statements = &self.regions[body.index()].statements;
             // A derived class's defaults follow its `super(...)`.
             let mut start = 0;
-            while start < statements.len() && !matches!(statements[start], Statement::Evaluate(store) if self.this_store(store).is_some()) {
+            while start < statements.len()
+                && !matches!(statements[start], Statement::Evaluate(store) if self.this_store(store).is_some())
+            {
                 if self.statement_observes_this(&statements[start], budget)? {
                     break;
                 }
@@ -427,9 +433,15 @@ impl Module {
             let mut at = start;
             while at < statements.len() {
                 budget.work(Analysis, 1)?;
-                let Statement::Evaluate(store) = statements[at] else { break };
-                let Some((name, value)) = self.this_store(store) else { break };
-                if !self.placeholder_value(value, budget)? || defaults.iter().any(|(_, seen)| *seen == name) {
+                let Statement::Evaluate(store) = statements[at] else {
+                    break;
+                };
+                let Some((name, value)) = self.this_store(store) else {
+                    break;
+                };
+                if !self.placeholder_value(value, budget)?
+                    || defaults.iter().any(|(_, seen)| *seen == name)
+                {
                     break;
                 }
                 defaults.push((at, name));
@@ -462,7 +474,9 @@ impl Module {
             let mut keep = defaults.len();
             let mut next: Option<usize> = None;
             while keep > 0 {
-                let Some(position) = first[keep - 1] else { break };
+                let Some(position) = first[keep - 1] else {
+                    break;
+                };
                 if next.is_some_and(|next| position >= next) {
                     break;
                 }
@@ -479,8 +493,13 @@ impl Module {
             for (k, &(at, _)) in defaults[..keep].iter().enumerate() {
                 budget.work(Analysis, 1)?;
                 let Some(position) = first[k] else { continue };
-                let Statement::Evaluate(store) = self.regions[body.index()].statements[position] else { continue };
-                let Some((_, value)) = self.this_store(store) else { continue };
+                let Statement::Evaluate(store) = self.regions[body.index()].statements[position]
+                else {
+                    continue;
+                };
+                let Some((_, value)) = self.this_store(store) else {
+                    continue;
+                };
                 let parameter = match self.expressions[value.index()] {
                     Expr::Binding(binding) if parameters.contains(&binding) => binding,
                     _ => continue,
@@ -516,15 +535,26 @@ impl Module {
                     }
                 }
                 if !written {
-                    let Statement::Evaluate(placeholder) = self.regions[body.index()].statements[at] else { continue };
+                    let Statement::Evaluate(placeholder) =
+                        self.regions[body.index()].statements[at]
+                    else {
+                        continue;
+                    };
                     moved.push((position, at, placeholder));
                     let _ = value;
                 }
             }
             for &(position, _, placeholder) in &moved {
-                let Statement::Evaluate(store) = self.regions[body.index()].statements[position] else { continue };
-                let Some((_, value)) = self.this_store(store) else { continue };
-                let Expr::Assign { target, .. } = self.expressions[placeholder.index()] else { continue };
+                let Statement::Evaluate(store) = self.regions[body.index()].statements[position]
+                else {
+                    continue;
+                };
+                let Some((_, value)) = self.this_store(store) else {
+                    continue;
+                };
+                let Expr::Assign { target, .. } = self.expressions[placeholder.index()] else {
+                    continue;
+                };
                 // The value node stands later in the arena than the store it
                 // now belongs to: expression order is restored below.
                 self.set_expression(placeholder, Expr::Assign { target, value });
@@ -549,16 +579,25 @@ impl Module {
         let Expr::Assign { target, value } = self.expressions[store.index()] else {
             return None;
         };
-        let Expr::Member { object, property: Property::Named(name) } = &self.expressions[target.index()] else {
+        let Expr::Member {
+            object,
+            property: Property::Named(name),
+        } = &self.expressions[target.index()]
+        else {
             return None;
         };
-        (matches!(self.expressions[object.index()], Expr::This) && name != "__proto__").then_some((name.as_str(), value))
+        (matches!(self.expressions[object.index()], Expr::This) && name != "__proto__")
+            .then_some((name.as_str(), value))
     }
 
     /// A default whose evaluation does nothing: a literal, or an array or
     /// object of them (`inert_value` without its functions, which close over
     /// `this` in an arrow).
-    fn placeholder_value(&self, value: ExprId, budget: &mut AllocationBudget<'_>) -> Result<bool, AllocationError> {
+    fn placeholder_value(
+        &self,
+        value: ExprId,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<bool, AllocationError> {
         if self.expression_observes_this(value, budget)? {
             return Ok(false);
         }
@@ -572,7 +611,11 @@ impl Module {
                 if arguments.iter().all(|argument| matches!(self.expressions[argument.index()], Expr::Literal(_)))))
     }
 
-    fn expression_observes_this(&self, value: ExprId, budget: &mut AllocationBudget<'_>) -> Result<bool, AllocationError> {
+    fn expression_observes_this(
+        &self,
+        value: ExprId,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<bool, AllocationError> {
         let mut pending = vec![value];
         let mut regions: Vec<RegionId> = Vec::new();
         loop {
@@ -580,8 +623,14 @@ impl Module {
                 budget.work(Analysis, 1)?;
                 let expression = &self.expressions[id.index()];
                 match expression {
-                    Expr::This | Expr::SuperCall { .. } | Expr::Function(_) | Expr::Class { .. } => return Ok(true),
-                    Expr::Call { invocation: Invocation::DirectEval, .. } => return Ok(true),
+                    Expr::This
+                    | Expr::SuperCall { .. }
+                    | Expr::Function(_)
+                    | Expr::Class { .. } => return Ok(true),
+                    Expr::Call {
+                        invocation: Invocation::DirectEval,
+                        ..
+                    } => return Ok(true),
                     _ => {}
                 }
                 expression.visit_children(|child| {
@@ -601,7 +650,11 @@ impl Module {
 
     /// Whether a statement mentions the instance anywhere, in its nested
     /// blocks and in any function it creates included.
-    fn statement_observes_this(&self, statement: &Statement, budget: &mut AllocationBudget<'_>) -> Result<bool, AllocationError> {
+    fn statement_observes_this(
+        &self,
+        statement: &Statement,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<bool, AllocationError> {
         if matches!(statement, Statement::Function { .. }) {
             return Ok(true);
         }

@@ -796,8 +796,11 @@ fn module_graph_schedule_and_late_interface_work_refusals_keep_actual_attributio
     let storage = ModuleStorage::new(&programs, &modules);
     let mut meter = ledger(WORK, MEMORY);
     let [(graph_end, graph_peak), (signature_end, signature_peak)] =
-        modules::interface_phase_costs_for_test(&programs, &modules,
-            &mut AllocationBudget::new(Some((&mut meter, WorkDomain::Baseline))));
+        modules::interface_phase_costs_for_test(
+            &programs,
+            &modules,
+            &mut AllocationBudget::new(Some((&mut meter, WorkDomain::Baseline))),
+        );
     let graph_work = (modules.modules.len()
         + modules
             .modules

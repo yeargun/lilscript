@@ -168,7 +168,10 @@ fn no_library_names_in_compiler_source_beyond_the_ledger() {
         "NO3's retired allowlist must remain empty; retain measurement history outside compiler policy"
     );
     let found = mentions();
-    assert!(found.is_empty(), "NO3: compiler sources contain library names: {found:#?}");
+    assert!(
+        found.is_empty(),
+        "NO3: compiler sources contain library names: {found:#?}"
+    );
 }
 
 #[test]

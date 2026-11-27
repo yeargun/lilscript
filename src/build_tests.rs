@@ -9,9 +9,15 @@ fn q2_recursive_conditionals_terminate_with_each_objective_and_reuse_mode() {
     let source = "export bool even(int n){if(n==0){return true;}return odd(n-1);}bool odd(int n){if(n==0){return false;}return even(n-1);}";
     for reuse in [false, true] {
         let settings: ProjectConfig = toml::from_str(&format!("[optimization]\npreset='maximum'\n[effort]\nlevel=13\n[cache]\nnormalization_reuse={reuse}")).unwrap();
-        let built = compile_source(source, &settings, ServiceOptions {
-            objectives: Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
         for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             let js = built.javascript(codec).unwrap().javascript();
             assert_eq!(execute_javascript(js, "", "console.log(JSON.stringify([library.even(0),library.even(9),library.even(10),library.even(100)]));"), "[true,false,true,true]\n");
@@ -30,69 +36,136 @@ fn s4_public_abi_checks_match_build_diagnostics_before_search() {
         "struct P{int x;}export int read(P[] values,JsValue incoming){int first=values[0].x;P p=JS.assume(incoming);return first+values[0].x+p.x;}",
         "struct P{int x;}extern Task<int> tick();export async int read(P[] values){int first=values[0].x;await tick();return first+values[0].x;}",
     ];
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
         for source in cases {
-            let checked=check_source(source,&settings).unwrap_err();
-            let compiled=compile_source(source,&settings,ServiceOptions::default()).unwrap_err();
-            assert_eq!(checked.phase,"check","{checked}\n{source}");
-            assert!(checked.to_string().contains("public value-struct ABI adaptation"),"{checked}\n{source}");
+            let checked = check_source(source, &settings).unwrap_err();
+            let compiled =
+                compile_source(source, &settings, ServiceOptions::default()).unwrap_err();
+            assert_eq!(checked.phase, "check", "{checked}\n{source}");
+            assert!(
+                checked
+                    .to_string()
+                    .contains("public value-struct ABI adaptation"),
+                "{checked}\n{source}"
+            );
             assert!(checked.diagnostic.is_some());
-            assert_eq!(compiled.phase,checked.phase);
-            assert_eq!(compiled.message,checked.message);
+            assert_eq!(compiled.phase, checked.phase);
+            assert_eq!(compiled.message, checked.message);
         }
     }
 }
 
 #[test]
 fn s4_public_abi_checks_keep_the_reexported_declarations_source_module() {
-    let scratch=Scratch::new();
-    let source="struct P{int x;}struct Q{int y;}export P|Q copy(P|Q value){return value;}";
-    std::fs::write(scratch.0.join("boundary.lil"),source).unwrap();
-    std::fs::write(scratch.0.join("entry.lil"),"import {copy} from \"./boundary.lil\";export {copy};").unwrap();
-    let settings=config("");
-    let checked=check_path(&scratch.0.join("entry.lil"),None,&settings).unwrap_err();
-    let compiled=compile_path(&scratch.0.join("entry.lil"),&settings,ServiceOptions::default()).unwrap_err();
-    assert_eq!(checked.phase,"check","{checked}");
-    assert!(checked.to_string().contains("boundary.lil"),"{checked}");
-    assert!(checked.to_string().contains("public value-struct ABI adaptation"),"{checked}");
-    assert_eq!(compiled.message,checked.message);
+    let scratch = Scratch::new();
+    let source = "struct P{int x;}struct Q{int y;}export P|Q copy(P|Q value){return value;}";
+    std::fs::write(scratch.0.join("boundary.lil"), source).unwrap();
+    std::fs::write(
+        scratch.0.join("entry.lil"),
+        "import {copy} from \"./boundary.lil\";export {copy};",
+    )
+    .unwrap();
+    let settings = config("");
+    let checked = check_path(&scratch.0.join("entry.lil"), None, &settings).unwrap_err();
+    let compiled = compile_path(
+        &scratch.0.join("entry.lil"),
+        &settings,
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(checked.phase, "check", "{checked}");
+    assert!(checked.to_string().contains("boundary.lil"), "{checked}");
+    assert!(
+        checked
+            .to_string()
+            .contains("public value-struct ABI adaptation"),
+        "{checked}"
+    );
+    assert_eq!(compiled.message, checked.message);
 }
 
 #[test]
 fn s4_public_abi_closed_array_snapshots_and_private_bodies_remain_supported() {
     let source="struct P{int x;}export int total(P[] values){int n=0;for(P p of values){n+=p.x;}return n;}export int first(P[] values){P p=JS.assume(values[0]);return p.x;}";
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        check_source(source,&settings).unwrap();
-        let built=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",r#"
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        check_source(source, &settings).unwrap();
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    built.javascript(codec).unwrap().javascript(),
+                    "",
+                    r#"
                 let reads=0;const values=[{get x(){reads++;return 3}},{get x(){reads++;return 4}}];
                 console.log(JSON.stringify([library.total(values),reads,library.first([{x:9}])]));
-            "#),"[7,2,9]\n");
+            "#
+                ),
+                "[7,2,9]\n"
+            );
         }
     }
     // Source accessibility is not a public ABI in an application request.
     let source="struct P{int x;}export void grow(P[] values){values.push(P{2});}P[] values=[];grow(values);print(values[0].x);";
-    let built=compile_source(source,&config(""),ServiceOptions{preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_javascript(built.javascript(Objective::Brotli).unwrap().javascript(),"",""),"2\n");
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            built.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            ""
+        ),
+        "2\n"
+    );
 }
 
 #[test]
 fn s4_public_abi_unused_real_decodes_still_read_the_host_fields() {
     let source="struct P{int x;}pure P same(P p){return JS.assume(p);}P decode(JsValue p){return JS.assume(p);}export void run(JsValue p){same(P{1});decode(p);}";
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",r#"
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                built.javascript(codec).unwrap().javascript(),
+                "",
+                r#"
             let reads=0;library.run({get x(){reads++;return 2}});console.log(reads);
-        "#),"1\n");
+        "#
+            ),
+            "1\n"
+        );
     }
 }
 
 #[test]
 fn s4_product_unions_preserve_public_schemas_and_private_narrowing() {
-    let source=r#"
+    let source = r#"
         struct Point{int x;int y;}
         struct Box<T>{T value;}
         export Point|string change(Point|string value){if(value is string){return value+"!";}Point p=value;p.x+=1;return p;}
@@ -104,10 +177,21 @@ fn s4_product_unions_preserve_public_schemas_and_private_narrowing() {
         T pick<T>(T|string value,T fallback){if(value is string){return fallback;}return value;}
         export int internal(){Point p=pick("other",Point{7,8});Point|string value=change(p);if(value is string){return 0;}Point q=value;return p.x*10+q.x;}
     "#;
-    for effort in [0,13] {
-        let mut settings=config("[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'");settings.effort.level=effort;
-        let built=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    for effort in [0, 13] {
+        let mut settings = config(
+            "[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'",
+        );
+        settings.effort.level = effort;
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",r#"
                 const events=[],p={get x(){events.push('x');return 3},get y(){events.push('y');return 4}};
                 const changed=library.change(p),opaque=library.opaque(p);
@@ -135,19 +219,34 @@ fn s4_product_unions_refuse_ambiguous_codecs_and_backing_observations() {
 #[test]
 fn s4_product_unions_development_and_absence_use_the_selected_codec() {
     let source="struct Point{int x;}export Point|int read(Point|int value){return value;}export Point|string|null maybe(Point|string|null value){return value;}";
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(codec).unwrap().javascript(),
+                "",
+                r#"
             let reads=0;const point=library.read({get x(){reads++;return 9}}),bad=[];
             for(const value of [true,2.5,'wrong',null,{x:'wrong'}]){try{library.read(value);bad.push(false)}catch(e){bad.push(e instanceof TypeError)}}
             console.log(JSON.stringify([point,reads,library.read(3),library.maybe(null),library.maybe('s'),library.maybe({x:4}),bad]));
-        "#),"[{\"x\":9},1,3,null,\"s\",{\"x\":4},[true,true,true,true,true]]\n");
+        "#
+            ),
+            "[{\"x\":9},1,3,null,\"s\",{\"x\":4},[true,true,true,true,true]]\n"
+        );
     }
 }
 
 #[test]
 fn s4_public_callbacks_adapt_structs_without_observing_callable_identity() {
-    let source=r#"
+    let source = r#"
         struct Point{int x;int y;}
         export Point apply(func(Point)->Point f,Point p){auto alias=f;Point a=alias(p);p.x=90;return alias(a);}
         export int sum(func(Point...)->Point f){Point p=f(Point{2,3},Point{5,7});return p.x+p.y;}
@@ -155,10 +254,21 @@ fn s4_public_callbacks_adapt_structs_without_observing_callable_identity() {
         export Point defaulted(func(Point)->Point f=add){return f(Point{4,8});}
         export int internal(){Point p=apply(add,Point{1,2});return p.x+p.y;}
     "#;
-    for effort in [0,13] {
-        let mut settings=config("[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'");settings.effort.level=effort;
-        let result=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    for effort in [0, 13] {
+        let mut settings = config(
+            "[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'",
+        );
+        settings.effort.level = effort;
+        let result = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",r#"
                 const events=[],p={x:2,y:3};
                 function callback(value){events.push([value.x,value.y]);value.x+=4;
@@ -184,15 +294,21 @@ fn s4_public_callbacks_keep_identity_and_escape_boundaries_explicit() {
         "auto alias=f;observe(alias);return 0;",
     ] {
         let source=format!("struct Point{{int x;}}extern void observe(JsValue f);export int run(func(Point)->int f){{{body}}}");
-        let mut settings=config("[policy.tactics]\ninlining='off'\nconstant-folding='off'");settings.effort.level=0;
-        let error=compile_source(&source,&settings,ServiceOptions::default()).unwrap_err();
-        assert!(error.to_string().contains("public value-struct ABI adaptation"),"{error}");
+        let mut settings = config("[policy.tactics]\ninlining='off'\nconstant-folding='off'");
+        settings.effort.level = 0;
+        let error = compile_source(&source, &settings, ServiceOptions::default()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("public value-struct ABI adaptation"),
+            "{error}"
+        );
     }
 }
 
 #[test]
 fn s4_public_callbacks_capture_private_adapters_in_escaped_nested_closures() {
-    let source=r"
+    let source = r"
         struct Point{int x;}
         export int immediate(func(Point)->int f){auto nested=()=>f(Point{1});return nested();}
         export func(int)->int make(func(Point)->Point f,int offset){
@@ -203,18 +319,36 @@ fn s4_public_callbacks_capture_private_adapters_in_escaped_nested_closures() {
         export func()->int defaulted(func(Point)->Point f=add){return ()=>{Point got=f(Point{3});return got.x;};}
         export func()->int replace(func(Point)->Point f){auto nested=()=>{Point got=f(Point{5});return got.x;};f=add;return nested;}
     ";
-    for effort in [0,13] {
-        let mut settings=config("[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'");settings.effort.level=effort;
-        let built=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",r#"
+    for effort in [0, 13] {
+        let mut settings = config(
+            "[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'",
+        );
+        settings.effort.level = effort;
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    built.javascript(codec).unwrap().javascript(),
+                    "",
+                    r#"
                 const events=[];
                 const first=library.make(p=>{events.push(p.x);return {get x(){events.push('x');return p.x+10}}},2);
                 const second=library.make(p=>({x:p.x*2}),5);
                 const delayed=library.make(()=>{throw 'delayed'},0);let thrown=false;
                 try{delayed(1)}catch(e){thrown=e==='delayed'}
                 console.log(JSON.stringify([library.immediate(p=>p.x+1),first(3),first(4),second(3),events,library.defaulted()(),library.defaulted(p=>({x:p.x+20}))(),library.replace(()=>{throw 'unused'})(),thrown]));
-            "#),"[2,15,16,16,[5,\"x\",6,\"x\"],7,23,9,true]\n");
+            "#
+                ),
+                "[2,15,16,16,[5,\"x\",6,\"x\"],7,23,9,true]\n"
+            );
         }
         check_scores(&built);
     }
@@ -223,36 +357,66 @@ fn s4_public_callbacks_capture_private_adapters_in_escaped_nested_closures() {
 #[test]
 fn s4_public_callbacks_capture_development_checks_at_invocation() {
     let source="struct Point{int x;}export func()->int make(func(Point)->Point f){auto alias=f;return ()=>{Point p=alias(Point{4});return p.x;};}";
-    let built=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",r#"
+    let built = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                built.javascript(codec).unwrap().javascript(),
+                "",
+                r#"
             let calls=0,reads=0;const f=library.make(p=>{calls++;return {get x(){reads++;return p.x+3}}});
             const before=[calls,reads],value=f(),bad=[];
             try{library.make(3);bad.push(false)}catch(e){bad.push(e instanceof TypeError)}
             const delayed=library.make(()=>({x:'wrong'}));
             try{delayed();bad.push(false)}catch(e){bad.push(e instanceof TypeError)}
             console.log(JSON.stringify([before,value,calls,reads,bad]));
-        "#),"[[0,0],7,1,1,[true,true]]\n");
+        "#
+            ),
+            "[[0,0],7,1,1,[true,true]]\n"
+        );
     }
 }
 
 #[test]
 fn s4_public_callbacks_development_validates_the_original_values_once() {
     let source="struct Point{int x;}export int run(func(Point)->Point f){Point result=f(Point{3});return result.x;}export int unused(func(Point)->Point f){return 8;}";
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(codec).unwrap().javascript(),
+                "",
+                r#"
             let reads=0;const valid=library.run(()=>({get x(){reads++;return 7}}));
             const checks=[];for(const bad of [null,3,'wrong',{}]){try{library.unused(bad);checks.push(false)}catch(e){checks.push(e instanceof TypeError)}}
             for(const bad of [null,3,{x:'wrong'},{x:2.5}]){try{library.run(()=>bad);checks.push(false)}catch(e){checks.push(e instanceof TypeError)}}
             console.log(JSON.stringify([valid,reads,checks]));
-        "#),"[7,1,[true,true,true,true,true,true,true,true]]\n");
+        "#
+            ),
+            "[7,1,[true,true,true,true,true,true,true,true]]\n"
+        );
     }
 }
 
 #[test]
 fn s4_erased_transport_preserves_branch_collection_nested_and_recursive_values() {
-    let source=r#"
+    let source = r#"
         struct Point{int x;}
         struct Pair<T>{T first;T second;}
         T pick<T>(T a,T b,bool first){if(first){return a;}return b;}
@@ -277,13 +441,23 @@ fn s4_erased_transport_preserves_branch_collection_nested_and_recursive_values()
         }
         print(run(3));print(run(10));
     "#;
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let compiled=compile_source(source,&settings,ServiceOptions {
-            objectives:Some(Objectives::All),..ServiceOptions::default()
-        }).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(compiled.javascript(codec).unwrap().javascript(),"",""),"191\n254\n");
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let compiled = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(compiled.javascript(codec).unwrap().javascript(), "", ""),
+                "191\n254\n"
+            );
         }
         check_scores(&compiled);
     }
@@ -300,18 +474,25 @@ fn s4_erased_transport_refuses_opaque_egress_and_reports_the_source_operation() 
         "if(flag){observe(value);}return value;",
     ] {
         let source=format!("struct Point{{int x;}}extern void observe(JsValue value);extern JsValue input;extern bool flag;T relay<T>(T value){{{body}}}Point p=relay(Point{{7}});print(p.x);");
-        let mut settings=config("");settings.effort.level=0;
-        let error=compile_source(&source,&settings,ServiceOptions::default()).unwrap_err();
-        assert!(error.to_string().contains("closed typed interface"),"{error}\n{source}");
+        let mut settings = config("");
+        settings.effort.level = 0;
+        let error = compile_source(&source, &settings, ServiceOptions::default()).unwrap_err();
+        assert!(
+            error.to_string().contains("closed typed interface"),
+            "{error}\n{source}"
+        );
         // The refusal identifies the operation in the source generic body,
         // rather than a synthesized operation at the beginning of the file.
-        assert!(!format!("{error:?}").contains("Span { start: 0, end: 0 }"),"{error:?}");
+        assert!(
+            !format!("{error:?}").contains("Span { start: 0, end: 0 }"),
+            "{error:?}"
+        );
     }
 }
 
 #[test]
 fn s4_erased_transport_uses_complete_concrete_callback_inputs() {
-    let source=r#"
+    let source = r#"
         struct Point{int x;}
         T apply<T>(func(T)->T f,T value){return f(value);}
         Point increment(Point value){value.x+=2;return value;}
@@ -319,16 +500,33 @@ fn s4_erased_transport_uses_complete_concrete_callback_inputs() {
             Point second=apply((Point value)=>{value.x+=3;return value;},original);
             return original.x*100+first.x*10+second.x;}
     "#;
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let compiled=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(compiled.javascript(codec).unwrap().javascript(),"","console.log(library.run(4));console.log(library.run(8));"),"467\n911\n");
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let compiled = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    compiled.javascript(codec).unwrap().javascript(),
+                    "",
+                    "console.log(library.run(4));console.log(library.run(8));"
+                ),
+                "467\n911\n"
+            );
         }
     }
     let source="struct Point{int x;}extern Point host(Point value);T apply<T>(func(T)->T f,T value){return f(value);}Point p=apply(host,Point{7});print(p.x);";
-    let mut settings=config("");settings.effort.level=0;
-    assert!(compile_source(source,&settings,ServiceOptions::default()).is_err());
+    let mut settings = config("");
+    settings.effort.level = 0;
+    assert!(compile_source(source, &settings, ServiceOptions::default()).is_err());
 }
 
 fn config(extra: &str) -> ProjectConfig {
@@ -797,10 +995,16 @@ fn execute_native(c: &str) -> String {
     let mut config = ProjectConfig::default();
     config.target.native.objective = crate::config::NativeObjective::Balanced;
     config.target.native.compiler = std::env::var_os("LILSCRIPT_NATIVE_CC").map(PathBuf::from);
-    crate::native_toolchain::NativeToolchain::resolve(&config, None).unwrap()
-        .compile(c, None, &executable).unwrap();
+    crate::native_toolchain::NativeToolchain::resolve(&config, None)
+        .unwrap()
+        .compile(c, None, &executable)
+        .unwrap();
     let output = Command::new(&executable).output().unwrap();
-    assert!(output.status.success(), "native execution failed: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "native execution failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -1250,7 +1454,11 @@ fn script_containers_refuse_module_exports_and_imports() {
             ServiceOptions::default(),
         )
         .unwrap_err();
-        assert!(error.message.contains("delivery.global") || error.message.contains("application script"), "{error}");
+        assert!(
+            error.message.contains("delivery.global")
+                || error.message.contains("application script"),
+            "{error}"
+        );
     }
     let error = compile_source(
         "print(7);",
@@ -1562,9 +1770,18 @@ fn stable_rule_scheduling_preserves_searched_artifacts_and_behavior() {
         for (normal, dense) in runs[0].1.into_iter().zip(runs[1].1) {
             assert!(normal <= dense, "{codec}: reuse must save analysis work");
         }
-        assert!(runs[0].2 <= runs[1].2, "{codec}: reuse must not increase aggregate site visits");
-        assert_eq!(runs[1].3, [0; 3], "dense audit bypasses every reuse shortcut");
-        assert!(runs[0].3.iter().all(|&count| count > 0), "fixture must exercise reuse");
+        assert!(
+            runs[0].2 <= runs[1].2,
+            "{codec}: reuse must not increase aggregate site visits"
+        );
+        assert_eq!(
+            runs[1].3, [0; 3],
+            "dense audit bypasses every reuse shortcut"
+        );
+        assert!(
+            runs[0].3.iter().all(|&count| count > 0),
+            "fixture must exercise reuse"
+        );
     }
 }
 
@@ -3210,10 +3427,16 @@ fn s4_assumed_generic_and_nullable_structs_snapshot_public_fields_once() {
             return n;
         }
     "#;
-    let result=compile_source(source,&config(""),ServiceOptions {
-        objectives:Some(Objectives::All),..ServiceOptions::default()
-    }).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let result = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",
             "let reads=0;const p={get x(){reads++;return 3;}};console.log(JSON.stringify([library.read(null),library.read(undefined),library.read({value:p}),reads,library.sum([null,p,undefined,{x:4}]),reads]));"),
             "[-1,-1,34,1,7,2]\n");
@@ -3227,10 +3450,16 @@ fn s4_checked_binary_reads_and_development_traps_reach_public_routes() {
         export int read(int i){Uint8Array a=new Uint8Array(1);a[0]=255;return a[i];}
         export int unit(int i){return "𐐀".codeUnitAt(i);}
     "#;
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions {
-        objectives:Some(Objectives::All),..ServiceOptions::default()
-    }).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",
             "const outcomes=[library.get(-1),library.get(0),library.get(1),library.read(0),library.unit(0),library.unit(1)];for(const fn of [library.read,library.unit])for(const i of [-1,9]){try{fn(i);outcomes.push('missed');}catch(e){outcomes.push(e instanceof RangeError);}}console.log(JSON.stringify(outcomes));"),
             "[-3,2.5,-3,255,55297,56320,true,true,true,true]\n");
@@ -3255,21 +3484,35 @@ fn s4_host_callbacks_keep_struct_defaults_rest_and_primitive_receivers() {
         observe(callback,method,nullable);
     "#;
     for script in [false, true] {
-        let result = compile_source(source,&config(""),ServiceOptions {
-            preserve_root_exports: !script,
-            objectives: Some(Objectives::All),..ServiceOptions::default()
-        }).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+        let result = compile_source(
+            source,
+            &config(""),
+            ServiceOptions {
+                preserve_root_exports: !script,
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             let javascript = result.javascript(codec).unwrap().javascript();
             let code = format!(
                 "globalThis.observe=(f,g,h)=>{{const q={{x:3}};console.log(JSON.stringify([f.length,f(),f(undefined,q),g.length,g.call(5),g.call(5,q,q),h(null,q),q]));}};{javascript}"
             );
             let mut command = Command::new("node");
-            if !script {command.arg("--input-type=module");}
+            if !script {
+                command.arg("--input-type=module");
+            }
             let output = command.args(["-e", &code]).output().unwrap();
-            assert!(output.status.success(), "{}\n{javascript}", String::from_utf8_lossy(&output.stderr));
-            assert_eq!(String::from_utf8(output.stdout).unwrap(),
-                "[0,{\"x\":4},{\"x\":7},0,{\"x\":7},{\"x\":11},{\"x\":3},{\"x\":3}]\n");
+            assert!(
+                output.status.success(),
+                "{}\n{javascript}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                "[0,{\"x\":4},{\"x\":7},0,{\"x\":7},{\"x\":11},{\"x\":3},{\"x\":3}]\n"
+            );
         }
     }
 }
@@ -3278,18 +3521,33 @@ fn s4_host_callbacks_keep_struct_defaults_rest_and_primitive_receivers() {
 fn s4_dual_class_imports_and_reexports_preserve_runtime_identity() {
     let scratch = Scratch::new();
     for (file, source) in [
-        ("entry.lil", r#"import {Crate} from "./barrel";
+        (
+            "entry.lil",
+            r#"import {Crate} from "./barrel";
             export {Crate};export constructor Crate;
             export int read(){Crate box=new Crate(9);return box.value;}
-            export async JsValue load(){auto ns=await import("./box");return ns.Box;}"#),
-        ("barrel.lil", r#"import {Box as Crate} from "./box";export {Crate};export constructor Crate;"#),
-        ("box.lil", "export class Box{int value;init(int value){this.value=value;}}export constructor Box;"),
+            export async JsValue load(){auto ns=await import("./box");return ns.Box;}"#,
+        ),
+        (
+            "barrel.lil",
+            r#"import {Box as Crate} from "./box";export {Crate};export constructor Crate;"#,
+        ),
+        (
+            "box.lil",
+            "export class Box{int value;init(int value){this.value=value;}}export constructor Box;",
+        ),
     ] {
         std::fs::write(scratch.0.join(file), source).unwrap();
     }
-    let result = compile_path(&scratch.0.join("entry.lil"), &config(""), ServiceOptions {
-        objectives: Some(Objectives::All), ..ServiceOptions::default()
-    }).unwrap();
+    let result = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
     for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(), "",
             "const box=new library.Crate(4);console.log(JSON.stringify([box.value,box.constructor===library.Crate,box instanceof library.Crate,library.read(),await library.load()===library.Crate]));"),
@@ -3415,71 +3673,145 @@ fn s4_receiver_and_class_rest_exports_preserve_public_calling_conventions() {
 
 #[test]
 fn s4_explicit_field_contract_is_target_and_effort_independent() {
-    let source="class C{int x;init(bool early){if(early){return;}this.x=3;}}print(new C(true).x);";
-    for target in [ServiceTarget::JavaScript,ServiceTarget::Native,ServiceTarget::All] {
-        for effort in [0,13] {
-            let mut settings=ProjectConfig::default();
-            settings.language.field_initialization=crate::config::FieldInitialization::Explicit;
-            settings.effort.level=effort;
-            let error=compile_source(source,&settings,ServiceOptions{target,preserve_root_exports:false,..ServiceOptions::default()}).unwrap_err();
-            assert_eq!(error.phase,"check","{error:?}");
-            assert!(error.message.contains("field `x`") && error.message.contains("R3"),"{error:?}");
-            let diagnostic=error.diagnostic.unwrap();
+    let source =
+        "class C{int x;init(bool early){if(early){return;}this.x=3;}}print(new C(true).x);";
+    for target in [
+        ServiceTarget::JavaScript,
+        ServiceTarget::Native,
+        ServiceTarget::All,
+    ] {
+        for effort in [0, 13] {
+            let mut settings = ProjectConfig::default();
+            settings.language.field_initialization = crate::config::FieldInitialization::Explicit;
+            settings.effort.level = effort;
+            let error = compile_source(
+                source,
+                &settings,
+                ServiceOptions {
+                    target,
+                    preserve_root_exports: false,
+                    ..ServiceOptions::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.phase, "check", "{error:?}");
+            assert!(
+                error.message.contains("field `x`") && error.message.contains("R3"),
+                "{error:?}"
+            );
+            let diagnostic = error.diagnostic.unwrap();
             assert!(source[diagnostic.span.start..diagnostic.span.end].contains('x'));
         }
     }
     let valid="class C{int x;init(bool early){try{if(early){return;}}finally{this.x=3;}}}print(new C(true).x);";
-    let mut settings=ProjectConfig::default();
-    settings.language.field_initialization=crate::config::FieldInitialization::Explicit;
-    let result=compile_source(valid,&settings,ServiceOptions{preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_javascript(result.javascript(Objective::Brotli).unwrap().javascript(),"",""),"3\n");
-    let legacy=compile_source(source,&ProjectConfig::default(),ServiceOptions{preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_javascript(legacy.javascript(Objective::Brotli).unwrap().javascript(),"",""),"0\n");
+    let mut settings = ProjectConfig::default();
+    settings.language.field_initialization = crate::config::FieldInitialization::Explicit;
+    let result = compile_source(
+        valid,
+        &settings,
+        ServiceOptions {
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            result.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            ""
+        ),
+        "3\n"
+    );
+    let legacy = compile_source(
+        source,
+        &ProjectConfig::default(),
+        ServiceOptions {
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            legacy.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            ""
+        ),
+        "0\n"
+    );
 }
 
 #[test]
 fn s4_explicit_field_contract_reaches_imported_modules_and_check_api() {
-    let scratch=Scratch::new();
-    std::fs::write(scratch.0.join("entry.lil"),"import {C} from \"./child\";print(new C().x);").unwrap();
-    std::fs::write(scratch.0.join("child.lil"),"export class C{int x;}").unwrap();
-    let settings:ProjectConfig=toml::from_str("[language]\nfield_initialization='explicit'").unwrap();
-    let error=compile_path(&scratch.0.join("entry.lil"),&settings,ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check");
+    let scratch = Scratch::new();
+    std::fs::write(
+        scratch.0.join("entry.lil"),
+        "import {C} from \"./child\";print(new C().x);",
+    )
+    .unwrap();
+    std::fs::write(scratch.0.join("child.lil"), "export class C{int x;}").unwrap();
+    let settings: ProjectConfig =
+        toml::from_str("[language]\nfield_initialization='explicit'").unwrap();
+    let error = compile_path(
+        &scratch.0.join("entry.lil"),
+        &settings,
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check");
     assert!(error.diagnostic.unwrap().path.ends_with("child.lil"));
-    let error=check_path(&scratch.0.join("entry.lil"),None,&settings).unwrap_err();
-    assert_eq!(error.phase,"check");
+    let error = check_path(&scratch.0.join("entry.lil"), None, &settings).unwrap_err();
+    assert_eq!(error.phase, "check");
     assert!(error.message.contains("field `x`"));
 }
 
 #[test]
 fn s4_field_contract_is_strictly_parsed_and_fingerprinted() {
     use crate::compilation_policy::CompilationRequest;
-    let legacy=ProjectConfig::default();
-    let explicit:ProjectConfig=toml::from_str("[language]\nfield_initialization='explicit'").unwrap();
-    for request in [CompilationRequest::Native,CompilationRequest::JavaScript{preserve_root_exports:true}] {
-        let before=legacy.resolve_policy(request.clone()).unwrap();
-        let after=explicit.resolve_policy(request).unwrap();
-        assert_ne!(before.fingerprint(),after.fingerprint());
-        assert_eq!(after.receipt()["source_contract"]["field_initialization"],"explicit");
+    let legacy = ProjectConfig::default();
+    let explicit: ProjectConfig =
+        toml::from_str("[language]\nfield_initialization='explicit'").unwrap();
+    for request in [
+        CompilationRequest::Native,
+        CompilationRequest::JavaScript {
+            preserve_root_exports: true,
+        },
+    ] {
+        let before = legacy.resolve_policy(request.clone()).unwrap();
+        let after = explicit.resolve_policy(request).unwrap();
+        assert_ne!(before.fingerprint(), after.fingerprint());
+        assert_eq!(
+            after.receipt()["source_contract"]["field_initialization"],
+            "explicit"
+        );
     }
-    for bad in ["[language]\nfield_initialization='auto'","[language]\nfield_initializations='explicit'"]{
+    for bad in [
+        "[language]\nfield_initialization='auto'",
+        "[language]\nfield_initializations='explicit'",
+    ] {
         assert!(toml::from_str::<ProjectConfig>(bad).is_err());
     }
 }
 
-
 #[test]
 fn s4_development_bounds_survive_unused_results_and_inlined_calls() {
-    let source=r#"
+    let source = r#"
         void local(int i){int[] a=[1];a[i];}
         void binary(int i){Uint8Array a=new Uint8Array(1);a[i];}
         void unit(int i){"x".codeUnitAt(i);}
         export void run(int kind,int index){if(kind==0){local(index);}else if(kind==1){binary(index);}else{unit(index);}}
     "#;
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions {
-        objectives:Some(Objectives::All),..ServiceOptions::default()
-    }).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(result.javascript(codec).unwrap().javascript(),"",
             "const r=[];for(let kind=0;kind<3;kind++)for(const i of [0,-1,1]){try{library.run(kind,i);r.push('ok');}catch(e){r.push(e instanceof RangeError);}}console.log(JSON.stringify(r));"),
             "[\"ok\",true,true,\"ok\",true,true,\"ok\",true,true]\n");
@@ -3488,26 +3820,42 @@ fn s4_development_bounds_survive_unused_results_and_inlined_calls() {
 
 #[test]
 fn s4_private_constructor_exports_dissolve_but_observed_values_keep_their_abi() {
-    let scratch=Scratch::new();
+    let scratch = Scratch::new();
     std::fs::write(scratch.0.join("box.lil"),
         "export class Box{int longPrivateField;init(int n){this.longPrivateField=n;}int read(int add=2){return this.longPrivateField+add;}}export constructor Box;"
     ).unwrap();
-    std::fs::write(scratch.0.join("barrel.lil"),
-        r#"import {Box as Crate} from "./box";export {Crate};export constructor Crate;"#
-    ).unwrap();
-    for observation in ["", "export JsValue ctor(){return Crate;}", "export constructor Crate;", "export async JsValue ctor(){auto ns=await import(\"./box\");return ns.Box;}"] {
+    std::fs::write(
+        scratch.0.join("barrel.lil"),
+        r#"import {Box as Crate} from "./box";export {Crate};export constructor Crate;"#,
+    )
+    .unwrap();
+    for observation in [
+        "",
+        "export JsValue ctor(){return Crate;}",
+        "export constructor Crate;",
+        "export async JsValue ctor(){auto ns=await import(\"./box\");return ns.Box;}",
+    ] {
         std::fs::write(scratch.0.join("entry.lil"),format!(
             "import {{Crate}} from \"./barrel\";export int run(int n){{Crate b=new Crate(n);return b.read();}}{observation}"
         )).unwrap();
-        let compiled=compile_path(&scratch.0.join("entry.lil"),&config(""),ServiceOptions {
-            objectives:Some(Objectives::All),..ServiceOptions::default()
-        }).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            let javascript=compiled.javascript(objective).unwrap().javascript();
+        let compiled = compile_path(
+            &scratch.0.join("entry.lil"),
+            &config(""),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            let javascript = compiled.javascript(objective).unwrap().javascript();
             if observation.is_empty() {
-                assert!(!javascript.contains("longPrivateField"),"{javascript}");
-                assert!(!javascript.contains("class "),"{javascript}");
-                assert_eq!(execute_javascript(javascript,"","console.log(library.run(5));"),"7\n");
+                assert!(!javascript.contains("longPrivateField"), "{javascript}");
+                assert!(!javascript.contains("class "), "{javascript}");
+                assert_eq!(
+                    execute_javascript(javascript, "", "console.log(library.run(5));"),
+                    "7\n"
+                );
             } else {
                 assert_eq!(execute_javascript(javascript,"",
                     "const C=library.Crate??await library.ctor();const b=new C(6);console.log(JSON.stringify([library.run(5),b.longPrivateField,b.read(),b.read(4),b.constructor===C,b instanceof C,Object.keys(b),C.length,C.prototype.read.length]));"),
@@ -3633,7 +3981,7 @@ fn s4_type_only_generic_exports_use_the_same_native_interface_as_module_graphs()
 
 #[test]
 fn s4_shapes_preserve_declared_spreads_accessors_and_optional_keys() {
-    let source=r#"
+    let source = r#"
         shape Token{data string kind;data int start;data int? end;accessor int width;}
         export Token sample(){return Token{kind:"text",start:2,width:5};}
         export Token copy(Token source,int? end){return Token{...source,end:end};}
@@ -3641,9 +3989,17 @@ fn s4_shapes_preserve_declared_spreads_accessors_and_optional_keys() {
         export void dropWidth(Token source){source.width;}
         export int touch(Token source){source.width+=1;return source.width;}
     "#;
-    for checks in ["production","development"] {
-        let result=compile_source(source,&config(&format!("checks='{checks}'")),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    for checks in ["production", "development"] {
+        let result = compile_source(
+            source,
+            &config(&format!("checks='{checks}'")),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
                 let reads=0,writes=0,extra=0,width=8,prototypeWrites=0;
                 const input={kind:'host',start:4,get width(){reads++;return width},set width(v){writes++;width=v},get extra(){extra++;return 99}};
@@ -3660,16 +4016,28 @@ fn s4_shapes_preserve_declared_spreads_accessors_and_optional_keys() {
 
 #[test]
 fn s4_shapes_join_views_and_keep_recursive_data_checks() {
-    let source=r#"
+    let source = r#"
         shape Left{data int x;}shape Right{data string label;}
         shape Node{data int value;data Node? next;}
         export Left & Right merge(Left left,Right right){return {...left,...right};}
         export int sum(Left & Right both){return both.x+both.label.length;}
         export int read(Node node){return node.value;}
     "#;
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                r#"
             const both=library.merge({x:4,unused:3},{label:'hey'}),node={value:7};node.next=node;
             let access=0;const outcomes=[both,library.sum(both),library.read(node)];
             for(const value of [{get value(){access++;return 3}}, {value:'bad'}, {value:2,next:{value:false}}]){
@@ -3677,31 +4045,55 @@ fn s4_shapes_join_views_and_keep_recursive_data_checks() {
             }
             node.value='changed';try{library.read(node);outcomes.push('missed')}catch(e){outcomes.push(e instanceof TypeError)}
             outcomes.push(access);console.log(JSON.stringify(outcomes));
-        "#),"[{\"x\":4,\"label\":\"hey\"},7,7,true,true,true,true,0]\n");
+        "#
+            ),
+            "[{\"x\":4,\"label\":\"hey\"},7,7,true,true,true,true,0]\n"
+        );
     }
 }
 
 #[test]
 fn s4_shapes_refuse_invalid_construction_and_admit_native_storage() {
-    for (source,fragment) in [
-        ("shape A{data int x;}A a=A{};","must provide"),
-        ("shape A{data int x;}A a=A{wrong:1};","no field"),
-        ("shape A{data int x;}A a=new A();","keyed literal"),
-        ("shape A{data int x;}shape B{accessor int x;}void f(A & B value){}","same type and data/accessor"),
-        ("shape A{data int x;}shape B{data string x;}void f(A & B value){}","same type and data/accessor"),
-        ("shape A{data int x;}export constructor A;","constructor exports"),
-        ("shape A{accessor int x;}pure int read(A a){return a.x;}","observable side effect"),
+    for (source, fragment) in [
+        ("shape A{data int x;}A a=A{};", "must provide"),
+        ("shape A{data int x;}A a=A{wrong:1};", "no field"),
+        ("shape A{data int x;}A a=new A();", "keyed literal"),
+        (
+            "shape A{data int x;}shape B{accessor int x;}void f(A & B value){}",
+            "same type and data/accessor",
+        ),
+        (
+            "shape A{data int x;}shape B{data string x;}void f(A & B value){}",
+            "same type and data/accessor",
+        ),
+        (
+            "shape A{data int x;}export constructor A;",
+            "constructor exports",
+        ),
+        (
+            "shape A{accessor int x;}pure int read(A a){return a.x;}",
+            "observable side effect",
+        ),
     ] {
-        let error=compile_source(source,&config(""),ServiceOptions::default()).unwrap_err();
-        assert_eq!(error.phase,"check","{error:?}");assert!(error.message.contains(fragment),"{error:?}");
+        let error = compile_source(source, &config(""), ServiceOptions::default()).unwrap_err();
+        assert_eq!(error.phase, "check", "{error:?}");
+        assert!(error.message.contains(fragment), "{error:?}");
     }
-    let compiled=compile_source("shape A{data int x;}A a=A{x:1};print(a.x);",&config(""),ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap();
+    let compiled = compile_source(
+        "shape A{data int x;}A a=A{x:1};print(a.x);",
+        &config(""),
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
     assert!(compiled.native_c().is_some());
 }
 
 #[test]
 fn s4_shapes_keep_generic_defaults_reference_identity_and_mangling_vetoes() {
-    let source=r#"
+    let source = r#"
         int count=0;int stamp(){count+=1;return count;}
         shape Box<T>{data T longPayloadName;data int createdStamp=stamp();}
         export func()->int make(int n){
@@ -3709,20 +4101,26 @@ fn s4_shapes_keep_generic_defaults_reference_identity_and_mangling_vetoes() {
             return ()=>{alias.longPayloadName+=1;return value.longPayloadName*100+value.createdStamp;};
         }
     "#;
-    for permission in ["off","on"] {
+    for permission in ["off", "on"] {
         let result=compile_source(source,&config(&format!("[policy.tactics]\nproperty-mangling='{permission}'\nscalar-replacement='off'\ninlining='off'\nconstant-folding='off'")),
             ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            let code=result.javascript(objective).unwrap().javascript();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            let code = result.javascript(objective).unwrap().javascript();
             assert_eq!(execute_javascript(code,"","const first=library.make(3),second=library.make(7);console.log(JSON.stringify([first(),first(),second()]));"),"[401,501,802]\n");
-            if objective==Objective::Raw {assert_eq!(code.contains("longPayloadName"),permission=="off","{code}");}
+            if objective == Objective::Raw {
+                assert_eq!(
+                    code.contains("longPayloadName"),
+                    permission == "off",
+                    "{code}"
+                );
+            }
         }
     }
 }
 
 #[test]
 fn s4_shapes_adapt_public_products_and_preserve_reentrant_places() {
-    let source=r#"
+    let source = r#"
         struct Point{int x;int y;}
         shape Holder{data Point position;accessor Point observed;data Point? spare;}
         shape Extra{data int label;}
@@ -3734,10 +4132,17 @@ fn s4_shapes_adapt_public_products_and_preserve_reentrant_places() {
         export Point? assign(Holder h,Point? p){return h.spare=p;}
         export Holder & Extra merge(Holder h,Extra e){return {...h,...e};}
     "#;
-    for checks in ["production","development"] {
-        let result=compile_source(source,&config(&format!("checks='{checks}'")),
-            ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    for checks in ["production", "development"] {
+        let result = compile_source(
+            source,
+            &config(&format!("checks='{checks}'")),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
                 const h=library.make(3);let reads=0,writes=0,current={x:4,y:8};
                 Object.defineProperty(h,'observed',{enumerable:true,configurable:true,
@@ -3759,25 +4164,43 @@ fn s4_shapes_reject_forward_intersection_conflicts_and_malformed_product_data() 
         "shape Use{data A & B value;}shape A{data int x;}shape B{data string x;}",
         "struct Use{A & B value;}shape A{data int x;}shape B{accessor int x;}",
     ] {
-        let error=compile_source(source,&config(""),ServiceOptions::default()).unwrap_err();
-        assert_eq!(error.phase,"check","{error:?}");
-        assert!(error.message.contains("same type and data/accessor"),"{error:?}");
+        let error = compile_source(source, &config(""), ServiceOptions::default()).unwrap_err();
+        assert_eq!(error.phase, "check", "{error:?}");
+        assert!(
+            error.message.contains("same type and data/accessor"),
+            "{error:?}"
+        );
     }
     let source="struct Point{int x;int y;}shape Holder{data Point p;}export int read(Holder h){return h.p.x;}";
-    let result=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::One(Objective::Raw)),..ServiceOptions::default()}).unwrap();
-    let code=result.javascript(Objective::Raw).unwrap().javascript();
-    assert_eq!(execute_javascript(code,"",r#"
+    let result = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::One(Objective::Raw)),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    let code = result.javascript(Objective::Raw).unwrap().javascript();
+    assert_eq!(
+        execute_javascript(
+            code,
+            "",
+            r#"
         let getters=0;const out=[];
         for(const p of [{x:'bad',y:2},{x:3},{get x(){getters++;return 3},y:2}]){
             try{out.push(library.read({p}))}catch(e){out.push(e instanceof TypeError)}
         }
         out.push(getters);console.log(JSON.stringify(out));
-    "#),"[true,true,true,0]\n");
+    "#
+        ),
+        "[true,true,true,0]\n"
+    );
 }
 
 #[test]
 fn s4_shape_tags_and_spread_defaults_keep_their_checked_contracts() {
-    let source=r#"
+    let source = r#"
         int count=0;int stamp(){count+=1;return count;}
         shape Token{tag string kind="text";data int value;}
         shape Partial{data int? next;}
@@ -3792,10 +4215,17 @@ fn s4_shape_tags_and_spread_defaults_keep_their_checked_contracts() {
         export Hostile hostile(Hostile p){return Hostile{...p};}
         export int calls(){return count;}
     "#;
-    for checks in ["production","development"] {
-        let result=compile_source(source,&config(&format!("checks='{checks}'")),
-            ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    for checks in ["production", "development"] {
+        let result = compile_source(
+            source,
+            &config(&format!("checks='{checks}'")),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
                 let reads=0;const accessor={get kind(){reads++;return 'text'}};
                 const made=library.make(),tests=[library.test(made),library.test(null),library.test(4),library.test({kind:'other'})];
@@ -3806,24 +4236,39 @@ fn s4_shape_tags_and_spread_defaults_keep_their_checked_contracts() {
             "#),"[{\"kind\":\"text\",\"value\":7},[true,false,false,false,true,2],7,-1,[{\"next\":1},{\"next\":9},{},1],{\"__proto__\":6},true]\n");
         }
     }
-    for (source,fragment) in [
-        ("shape T{tag string kind=\"a\";}T t=T{kind:\"b\"};","declared literal"),
-        ("shape T{tag string kind=\"a\";}T t=T{};t.kind=\"b\";","immutable"),
-        ("shape T{tag string kind=\"a\";}shape U{tag string kind=\"b\";}void f(T & U t){}","discriminants must agree"),
-        ("shape T{tag string kind=\"a\";}shape U{data string kind;}T f(U u){return T{...u};}","preserve the destination"),
-        ("shape T{tag string kind;}T t=T{};","literal initializer"),
+    for (source, fragment) in [
+        (
+            "shape T{tag string kind=\"a\";}T t=T{kind:\"b\"};",
+            "declared literal",
+        ),
+        (
+            "shape T{tag string kind=\"a\";}T t=T{};t.kind=\"b\";",
+            "immutable",
+        ),
+        (
+            "shape T{tag string kind=\"a\";}shape U{tag string kind=\"b\";}void f(T & U t){}",
+            "discriminants must agree",
+        ),
+        (
+            "shape T{tag string kind=\"a\";}shape U{data string kind;}T f(U u){return T{...u};}",
+            "preserve the destination",
+        ),
+        ("shape T{tag string kind;}T t=T{};", "literal initializer"),
     ] {
-        let error=compile_source(source,&config(""),ServiceOptions::default()).unwrap_err();
-        assert_eq!(error.phase,"check","{error:?}");assert!(error.message.contains(fragment),"{error:?}");
+        let error = compile_source(source, &config(""), ServiceOptions::default()).unwrap_err();
+        assert_eq!(error.phase, "check", "{error:?}");
+        assert!(error.message.contains(fragment), "{error:?}");
     }
 }
 
 #[test]
 fn s4_shapes_require_concrete_public_presence_and_keep_public_class_product_storage() {
-    let refused="shape Box<T>{data T value;}export Box<T> make<T>(T value){return Box{value:value};}";
-    let error=compile_source(refused,&config(""),ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");assert!(error.message.contains("optional-key storage"),"{error:?}");
-    let source=r#"
+    let refused =
+        "shape Box<T>{data T value;}export Box<T> make<T>(T value){return Box{value:value};}";
+    let error = compile_source(refused, &config(""), ServiceOptions::default()).unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
+    assert!(error.message.contains("optional-key storage"), "{error:?}");
+    let source = r#"
         struct Point{int x;int y;}
         class Holder{Point p=Point{1,2};init(){}int read(){return this.p.x;}void set(Point p){this.p=p;}}
         export constructor Holder;
@@ -3834,19 +4279,34 @@ fn s4_shapes_require_concrete_public_presence_and_keep_public_class_product_stor
         export Box<int?> optional(int? value){return Box{value:value};}
         export Box<JsValue> opaque(JsValue value){return Box{value:value};}
     "#;
-    let result=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                r#"
             const h=new library.Holder(),p={x:5,y:6};h.set(p);p.x=90;
             const read=h.read(),assigned=library.expression(h);assigned.x=10;
             console.log(JSON.stringify([read,h.p,assigned,library.count(),library.optional(null),library.optional(3),library.opaque(null)]));
-        "#),"[5,{\"x\":1,\"y\":9},{\"x\":10,\"y\":9},1,{},{\"value\":3},{\"value\":null}]\n");
+        "#
+            ),
+            "[5,{\"x\":1,\"y\":9},{\"x\":10,\"y\":9},1,{},{\"value\":3},{\"value\":null}]\n"
+        );
     }
 }
 
 #[test]
 fn s4_absence_unifies_defaults_and_keeps_boundary_pins() {
-    let source=r#"
+    let source = r#"
         int count=0;
         int next(){count+=1;return count;}
         int choose(int value=next()){return value;}
@@ -3856,18 +4316,33 @@ fn s4_absence_unifies_defaults_and_keeps_boundary_pins() {
         export int? inferred(){return undefined;}
         export int defaulted(int value=7){return value;}
     "#;
-    let settings=config("[language]\nabsence='unified'");
-    let result=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    let settings = config("[language]\nabsence='unified'");
+    let result = compile_source(
+        source,
+        &settings,
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                r#"
             console.log(JSON.stringify([library.exercise(),library.absentU()===undefined,library.absentN()===null,library.inferred()===null,library.defaulted(),library.defaulted(undefined),library.defaulted(0),library.defaulted.length]));
-        "#),"[112,true,true,true,7,7,0,0]\n");
+        "#
+            ),
+            "[112,true,true,true,7,7,0,0]\n"
+        );
     }
 }
 
 #[test]
 fn s4_absence_keeps_public_optional_keys_and_pinned_fields() {
-    let source=r#"
+    let source = r#"
         shape S{data int? missing;data int | null n;data int | undefined u;}
         class C{int? value;init(){this.value=null;}void set(int? value){this.value=value;}}
         export constructor C;
@@ -3876,15 +4351,30 @@ fn s4_absence_keeps_public_optional_keys_and_pinned_fields() {
         struct P{int? x;int | null y;}
         export P pair(){return P{undefined,null};}
     "#;
-    let result=compile_source(source,&config("[language]\nabsence='unified'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config("[language]\nabsence='unified'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                r#"
             const s=library.make(),c=new library.C(),p=library.pair();
             const outcomes=[Object.keys(s),s.n===null,s.u===undefined,Object.keys(c),Object.keys(p),p.y===null];
             library.set(s,3);c.set(2);outcomes.push(s.missing,c.value);
             library.set(s,null);c.set(undefined);outcomes.push(Object.keys(s),Object.keys(c),s.n===null,s.u===undefined);
             console.log(JSON.stringify(outcomes));
-        "#),"[[\"n\",\"u\"],true,true,[],[\"y\"],true,3,2,[\"n\",\"u\"],[],true,true]\n");
+        "#
+            ),
+            "[[\"n\",\"u\"],true,true,[],[\"y\"],true,3,2,[\"n\",\"u\"],[],true,true]\n"
+        );
     }
 }
 
@@ -3901,19 +4391,39 @@ fn s4_absence_refuses_spelling_observations_and_keeps_dynamic_tests() {
         "Set<int?> s=new Set<int?>();",
         "Map<int?,int> m=new Map<int?,int>();",
     ] {
-        for target in [ServiceTarget::JavaScript,ServiceTarget::Native] {
-            let error=compile_source(source,&config("[language]\nabsence='unified'"),ServiceOptions{target,..ServiceOptions::default()}).unwrap_err();
-            assert_eq!(error.phase,"check","{source}: {error:?}");
-            assert!(error.message.contains("R2"),"{source}: {error:?}");
+        for target in [ServiceTarget::JavaScript, ServiceTarget::Native] {
+            let error = compile_source(
+                source,
+                &config("[language]\nabsence='unified'"),
+                ServiceOptions {
+                    target,
+                    ..ServiceOptions::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.phase, "check", "{source}: {error:?}");
+            assert!(error.message.contains("R2"), "{source}: {error:?}");
         }
     }
-    let result=compile_source("export bool exact(JsValue x){return x===null;}",&config("[language]\nabsence='unified'"),ServiceOptions::default()).unwrap();
-    assert_eq!(execute_javascript(result.javascript(Objective::Brotli).unwrap().javascript(),"","console.log(library.exact(null),library.exact(undefined));"),"true false\n");
+    let result = compile_source(
+        "export bool exact(JsValue x){return x===null;}",
+        &config("[language]\nabsence='unified'"),
+        ServiceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            result.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            "console.log(library.exact(null),library.exact(undefined));"
+        ),
+        "true false\n"
+    );
 }
 
 #[test]
 fn s4_absence_adapts_host_defaults_callbacks_and_checks_pins() {
-    let source=r#"
+    let source = r#"
         extern int host(int n=9);
         extern bool inspect(func(int | undefined)->int | null callback);
         int? callback(int? x){return x;}
@@ -3923,22 +4433,37 @@ fn s4_absence_adapts_host_defaults_callbacks_and_checks_pins() {
         export int optional(int x=7){return x;}
         export int invoke(func(int | undefined)->int | null callback){return callback(null)??3;}
     "#;
-    let result=compile_source(source,&config("checks='development'\n[language]\nabsence='unified'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),r#"
+    let result = compile_source(
+        source,
+        &config("checks='development'\n[language]\nabsence='unified'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                r#"
             globalThis.host=(n=9)=>n;
             globalThis.inspect=callback=>callback(undefined)===null;
-        "#,r#"
+        "#,
+                r#"
             const outcomes=[library.run(null),library.run(0),library.visit(),library.take(null),library.optional(),library.invoke(x=>x===undefined?null:999)];
             for(const f of [()=>library.take(undefined),()=>library.optional(null)]){try{f();outcomes.push(false)}catch(e){outcomes.push(e instanceof TypeError)}}
             console.log(JSON.stringify(outcomes));
-        "#),"[9,0,true,5,7,3,true,true]\n");
+        "#
+            ),
+            "[9,0,true,5,7,3,true,true]\n"
+        );
     }
 }
 
 #[test]
 fn s4_absence_preserves_mutable_collection_aliases_and_later_writes() {
-    let source=r#"
+    let source = r#"
         export (int | undefined)[] values=[null,2];
         export Map<string,int | null> valuesByName=new Map<string,int | null>();
         export void change((int | undefined)[] target){target[1]=null;target.push(null);}
@@ -3946,41 +4471,80 @@ fn s4_absence_preserves_mutable_collection_aliases_and_later_writes() {
         export (int | undefined)[] copy((int | null)[] source){return [...source];}
         export int?[] mapped(int[] source){return source.map((int value)=>{int? x=undefined;return x;});}
     "#;
-    let result=compile_source(source,&config("[language]\nabsence='unified'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    let result = compile_source(
+        source,
+        &config("[language]\nabsence='unified'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                r#"
             const a=library.values,m=library.valuesByName;library.change(a);library.changeMap(m);
             console.log(JSON.stringify([a===library.values,a.length,a.every(x=>x===undefined),m===library.valuesByName,m.get('a')===null,library.mapped([1,2]).every(x=>x===null),library.copy([null,null]).every(x=>x===undefined)]));
-        "#),"[true,3,true,true,true,true,true]\n");
+        "#
+            ),
+            "[true,3,true,true,true,true,true]\n"
+        );
     }
-    let error=compile_source("void f((int | undefined)[] a){(int | null)[] b=a;}",&config("[language]\nabsence='unified'"),ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check");
+    let error = compile_source(
+        "void f((int | undefined)[] a){(int | null)[] b=a;}",
+        &config("[language]\nabsence='unified'"),
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check");
 }
 
 #[test]
 fn s4_absence_config_types_and_native_omission_share_the_contract() {
-    let legacy=ProjectConfig::default();
-    let unified:ProjectConfig=toml::from_str("[language]\nabsence='unified'").unwrap();
-    assert_ne!(legacy.language,unified.language);
+    let legacy = ProjectConfig::default();
+    let unified: ProjectConfig = toml::from_str("[language]\nabsence='unified'").unwrap();
+    assert_ne!(legacy.language, unified.language);
     assert!(toml::from_str::<ProjectConfig>("[language]\nabsence='guess'").is_err());
-    for effort in [0,13] {
-        let mut settings=unified.clone();settings.effort.level=effort;
+    for effort in [0, 13] {
+        let mut settings = unified.clone();
+        settings.effort.level = effort;
         let result=compile_source("int? pick(bool b){if(b){return undefined;}return 3;}int value(int x=9){return x;}print((pick(true)??4)+value());",
             &settings,ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap();
-        assert_eq!(execute_native(result.native_c().unwrap()),"13\n");
+        assert_eq!(execute_native(result.native_c().unwrap()), "13\n");
     }
-    let result=compile_source("int f(int x=1){return x;}int? x=null;print(f(x));",&unified,ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_native(result.native_c().unwrap()),"1\n");
+    let result = compile_source(
+        "int f(int x=1){return x;}int? x=null;print(f(x));",
+        &unified,
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execute_native(result.native_c().unwrap()), "1\n");
     let source="int? f(int? x){return x;}export int | undefined result(int | null x){return f(x);}export (int | undefined)[] list=[null];";
-    let arena=bumpalo::Bump::new();
-    let parsed=crate::parser::parse_source(&arena,source).unwrap();
-    let checked=crate::check::analyze(&parsed).unwrap();
-    let result=checked.symbols().iter().find(|symbol|symbol.name=="result").unwrap();
-    let crate::check::Type::Function(signature)=&result.ty else{panic!("function type")};
-    let crate::check::Type::Nullable(returns)=signature.return_type.as_ref() else{panic!("nullable result")};
-    let crate::check::Type::Nullable(parameter)=&signature.params[0].ty else{panic!("nullable parameter")};
-    assert_eq!(returns.boundary,crate::check::AbsencePin::Undefined);
-    assert_eq!(parameter.boundary,crate::check::AbsencePin::Null);
+    let arena = bumpalo::Bump::new();
+    let parsed = crate::parser::parse_source(&arena, source).unwrap();
+    let checked = crate::check::analyze(&parsed).unwrap();
+    let result = checked
+        .symbols()
+        .iter()
+        .find(|symbol| symbol.name == "result")
+        .unwrap();
+    let crate::check::Type::Function(signature) = &result.ty else {
+        panic!("function type")
+    };
+    let crate::check::Type::Nullable(returns) = signature.return_type.as_ref() else {
+        panic!("nullable result")
+    };
+    let crate::check::Type::Nullable(parameter) = &signature.params[0].ty else {
+        panic!("nullable parameter")
+    };
+    assert_eq!(returns.boundary, crate::check::AbsencePin::Undefined);
+    assert_eq!(parameter.boundary, crate::check::AbsencePin::Null);
 }
 
 #[test]
@@ -4000,13 +4564,26 @@ fn s4_absence_default_constructors_super_and_generics_share_the_call_contract() 
     "#;
     for checks in ["production", "development"] {
         let settings = config(&format!("checks='{checks}'\n[language]\nabsence='unified'"));
-        let result = compile_source(source, &settings, ServiceOptions {
-            objectives: Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
+        let result = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
         for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
-            assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(), "", r#"
+            assert_eq!(
+                execute_javascript(
+                    result.javascript(objective).unwrap().javascript(),
+                    "",
+                    r#"
                 console.log(JSON.stringify([library.run(null),library.run(2),new library.C().value,new library.D(null).value,library.legacySpelling()]));
-            "#), "[44,19,7,7,12]\n");
+            "#
+                ),
+                "[44,19,7,7,12]\n"
+            );
         }
     }
     for source in [
@@ -4029,18 +4606,38 @@ fn s4_char_code_number_keeps_nan_utf16_and_explicit_integer_conversion() {
         export int unit(string value,int index){return value.codeUnitAt(index);}
     "#;
     for checks in ["production", "development"] {
-        let settings = config(&format!("checks='{checks}'\n[language]\nchar_code_at='number'"));
-        let result = compile_source(source, &settings, ServiceOptions {
-            objectives: Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
+        let settings = config(&format!(
+            "checks='{checks}'\n[language]\nchar_code_at='number'"
+        ));
+        let result = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
         for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
-            assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(), "", r#"
+            assert_eq!(
+                execute_javascript(
+                    result.javascript(objective).unwrap().javascript(),
+                    "",
+                    r#"
                 console.log(JSON.stringify([library.read('😀',0),library.read('😀',1),library.read('\ud800',0),Number.isNaN(library.read('a',-1)),Number.isNaN(library.read('a',1)),Number.isNaN(library.folded()),library.integer('a',9),library.unit('😀',1)]));
-            "#), "[55357,56832,55296,true,true,true,0,56832]\n");
+            "#
+                ),
+                "[55357,56832,55296,true,true,true,0,56832]\n"
+            );
         }
     }
     let settings = config("[language]\nchar_code_at='number'");
-    let error = compile_source("int code(string s){return s.charCodeAt(0);}", &settings, ServiceOptions::default()).unwrap_err();
+    let error = compile_source(
+        "int code(string s){return s.charCodeAt(0);}",
+        &settings,
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
     assert_eq!(error.phase, "check");
     assert!(toml::from_str::<ProjectConfig>("[language]\nchar_code_at='fast'").is_err());
 }
@@ -4057,14 +4654,31 @@ fn s4_char_code_native_uses_the_same_number_contract_before_and_after_folding() 
         let mut settings = config("[language]\nchar_code_at='number'");
         settings.effort.level = effort;
         if !folding {
-            settings.policy.get_or_insert_with(PolicyConfig::default)
-                .tactics.insert(TacticId::ConstantFolding, TacticPermission::Off);
+            settings
+                .policy
+                .get_or_insert_with(PolicyConfig::default)
+                .tactics
+                .insert(TacticId::ConstantFolding, TacticPermission::Off);
         }
-        let result = compile_source(source, &settings, ServiceOptions {
-            target: ServiceTarget::Native, ..ServiceOptions::default()
-        }).unwrap();
-        if !folding { assert!(result.native_c().unwrap().contains("ls_char_code_at_number")); }
-        assert_eq!(execute_native(result.native_c().unwrap()), "true\n56832\n55296\n0\n55357\n");
+        let result = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::Native,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        if !folding {
+            assert!(result
+                .native_c()
+                .unwrap()
+                .contains("ls_char_code_at_number"));
+        }
+        assert_eq!(
+            execute_native(result.native_c().unwrap()),
+            "true\n56832\n55296\n0\n55357\n"
+        );
     }
 }
 
@@ -4093,9 +4707,17 @@ fn s4_enums_keep_abi_values_ordinals_collections_and_effect_order() {
         export bool same(Kind[] values){return values.includes(Kind.Text);}
     "#;
     for checks in ["production", "development"] {
-        let result = compile_source(source, &config(&format!("checks='{checks}'\n[language]\nenum_abi='explicit'")), ServiceOptions {
-            objectives: Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
+        let result = compile_source(
+            source,
+            &config(&format!(
+                "checks='{checks}'\n[language]\nenum_abi='explicit'"
+            )),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
         for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
             assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(), "globalThis.count=0;globalThis.supply=()=>{count++;return 'break'};", r#"
                 const values=['text'],token=library.make();library.update(token,values);
@@ -4103,11 +4725,18 @@ fn s4_enums_keep_abi_values_ordinals_collections_and_effect_order() {
             "#), "[\"text\",null,\"break\",1,1,\"text\",93,65,null,5,5,null,-2147483648,true,false,3,\"missing\",\"text\",{\"kind\":\"break\",\"access\":5},[\"text\",\"\"],1,true]\n");
         }
         if checks == "development" {
-            assert_eq!(execute_javascript(result.javascript(Objective::Raw).unwrap().javascript(), "globalThis.supply=()=>'';", r#"
+            assert_eq!(
+                execute_javascript(
+                    result.javascript(Objective::Raw).unwrap().javascript(),
+                    "globalThis.supply=()=>'';",
+                    r#"
                 const results=[];let hooks=0;
                 for(const f of [()=>library.ordinal('bad'),()=>library.numeric(0),()=>library.combine(2,1),()=>library.combine({valueOf(){hooks++;return 1}},1),()=>library.read({kind:'bad',access:1})]){try{f();results.push(false)}catch(e){results.push(e instanceof TypeError)}}
                 results.push(hooks);console.log(JSON.stringify(results));
-            "#), "[true,true,true,true,true,0]\n");
+            "#
+                ),
+                "[true,true,true,true,true,0]\n"
+            );
         }
     }
 }
@@ -4124,9 +4753,21 @@ fn s4_enums_native_and_shared_folding_preserve_declared_domains() {
         print(Access.from(2)==null);print(Access.from(-2147483648)!=null);print(Kind.Text);print(Kind.Text.abi);
     "#;
     for effort in [0, 13] {
-        let mut settings = config("[language]\nenum_abi='explicit'");settings.effort.level=effort;
-        let result = compile_source(source, &settings, ServiceOptions {target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap();
-        assert_eq!(execute_native(result.native_c().unwrap()), "1\n-1\n-7\n1\n5\ntrue\ntrue\ntrue\ntext\ntext\n");
+        let mut settings = config("[language]\nenum_abi='explicit'");
+        settings.effort.level = effort;
+        let result = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::Native,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            execute_native(result.native_c().unwrap()),
+            "1\n-1\n-7\n1\n5\ntrue\ntrue\ntrue\ntext\ntext\n"
+        );
     }
 }
 
@@ -4145,14 +4786,41 @@ fn s4_enums_reject_invalid_domains_and_unpinned_observations() {
         "enum E{A,B}print(JSON.stringify([E.A]));",
         "flags enum E:int{A=1,B=2}int f(E value){return match(value){E.A=>1,E.B=>2};}",
     ] {
-        let error = compile_source(source, &config("[language]\nenum_abi='explicit'"), ServiceOptions::default()).unwrap_err();
-        assert!(matches!(error.phase, "parse" | "check"), "{source}: {error:?}");
+        let error = compile_source(
+            source,
+            &config("[language]\nenum_abi='explicit'"),
+            ServiceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error.phase, "parse" | "check"),
+            "{source}: {error:?}"
+        );
     }
-    let result=compile_source("enum E{A,B}export int ordinal(){return E.B.ordinal;}",&config("[language]\nenum_abi='explicit'"),ServiceOptions::default()).unwrap();
-    assert_eq!(execute_javascript(result.javascript(Objective::Brotli).unwrap().javascript(),"","console.log(library.ordinal());"),"1\n");
+    let result = compile_source(
+        "enum E{A,B}export int ordinal(){return E.B.ordinal;}",
+        &config("[language]\nenum_abi='explicit'"),
+        ServiceOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            result.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            "console.log(library.ordinal());"
+        ),
+        "1\n"
+    );
     assert!(toml::from_str::<ProjectConfig>("[language]\nenum_abi='guessed'").is_err());
     let result = compile_source("enum Kind:string{A=\"a\"}class Converter{int from(int n){return n;}}export int shadow(){Converter Kind=new Converter();return Kind.from(7);}", &config("[language]\nenum_abi='explicit'"), ServiceOptions::default()).unwrap();
-    assert_eq!(execute_javascript(result.javascript(Objective::Brotli).unwrap().javascript(), "", "console.log(library.shadow());"), "7\n");
+    assert_eq!(
+        execute_javascript(
+            result.javascript(Objective::Brotli).unwrap().javascript(),
+            "",
+            "console.log(library.shadow());"
+        ),
+        "7\n"
+    );
 }
 
 const S4_PAYLOAD_CLASSES: &str = r#"
@@ -4194,74 +4862,168 @@ const S4_VIRTUAL_CLASSES: &str = r#"
 #[test]
 fn s4_variants_payload_scopes_closures_and_native_identity() {
     let source=format!("{S4_PAYLOAD_CLASSES}print(run(true));print(run(false));print(captured(true));print(captured(false));print(count());print(loop());print(single());");
-    let expected="5\n9\n5\n9\n4\n12\n6\n";
-    let arena=bumpalo::Bump::new();let parsed=crate::parser::parse_source(&arena,&source).unwrap();let checked=crate::check::analyze(&parsed).unwrap();
-    assert_eq!(crate::interpreter::interpret_program(&parsed,&checked).unwrap(),expected);
-    let result=compile_source(&source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",""),expected);
+    let expected = "5\n9\n5\n9\n4\n12\n6\n";
+    let arena = bumpalo::Bump::new();
+    let parsed = crate::parser::parse_source(&arena, &source).unwrap();
+    let checked = crate::check::analyze(&parsed).unwrap();
+    assert_eq!(
+        crate::interpreter::interpret_program(&parsed, &checked).unwrap(),
+        expected
+    );
+    let result = compile_source(
+        &source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(result.javascript(objective).unwrap().javascript(), "", ""),
+            expected
+        );
     }
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let native=compile_source(&source.replace("export ",""),&settings,ServiceOptions{target:ServiceTarget::Native,preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-        assert_eq!(execute_native(native.native_c().unwrap()),expected);
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let native = compile_source(
+            &source.replace("export ", ""),
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::Native,
+                preserve_root_exports: false,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(execute_native(native.native_c().unwrap()), expected);
     }
 }
 
 #[test]
 fn s4_variants_virtual_defaults_closures_rest_and_native_dispatch() {
     let source=format!("{S4_VIRTUAL_CLASSES}print(order(0));print(order(1));print(order(2));print(captured(0));print(captured(1));print(captured(2));print(rest(0));print(rest(1));print(rest(2));");
-    let expected="5123\n24124\n205125\n618\n629\n640\n13\n59\n59\n";
-    let arena=bumpalo::Bump::new();let parsed=crate::parser::parse_source(&arena,&source).unwrap();let checked=crate::check::analyze(&parsed).unwrap();
-    assert_eq!(crate::interpreter::interpret_program(&parsed,&checked).unwrap(),expected);
-    for checks in ["production","development"] {
-        let result=compile_source(&source,&config(&format!("checks='{checks}'")),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",""),expected);
+    let expected = "5123\n24124\n205125\n618\n629\n640\n13\n59\n59\n";
+    let arena = bumpalo::Bump::new();
+    let parsed = crate::parser::parse_source(&arena, &source).unwrap();
+    let checked = crate::check::analyze(&parsed).unwrap();
+    assert_eq!(
+        crate::interpreter::interpret_program(&parsed, &checked).unwrap(),
+        expected
+    );
+    for checks in ["production", "development"] {
+        let result = compile_source(
+            &source,
+            &config(&format!("checks='{checks}'")),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(result.javascript(objective).unwrap().javascript(), "", ""),
+                expected
+            );
         }
     }
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let native=compile_source(&source.replace("export ",""),&settings,ServiceOptions{target:ServiceTarget::Native,preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-        assert_eq!(execute_native(native.native_c().unwrap()),expected);
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let native = compile_source(
+            &source.replace("export ", ""),
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::Native,
+                preserve_root_exports: false,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(execute_native(native.native_c().unwrap()), expected);
     }
 }
 
 #[test]
 fn s4_variants_tagged_payloads_validate_and_mutate_the_original() {
-    let source=r#"
+    let source = r#"
         shape Text{tag string kind="text";data string value;}
         shape Count{tag string kind="count";data int value;}
         int advance(Count count){count.value++;return count.value;}
         export int read(Text|Count value){return match(value){Text(item)=>item.value.length,Count(item)=>advance(item)};}
         export int fallback(Text|Count value){return match(value){Text(item)=>item.value.length,_=>-1};}
     "#;
-    for checks in ["production","development"] {
-        let result=compile_source(source,&config(&format!("checks='{checks}'")),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"",r#"
+    for checks in ["production", "development"] {
+        let result = compile_source(
+            source,
+            &config(&format!("checks='{checks}'")),
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    result.javascript(objective).unwrap().javascript(),
+                    "",
+                    r#"
                 const a={kind:'text',value:'hello'},b={kind:'count',value:8};
                 console.log(JSON.stringify([library.read(a),library.read(b),b.value,library.fallback(a),library.fallback(b)]));
-            "#),"[5,9,9,5,-1]\n");
+            "#
+                ),
+                "[5,9,9,5,-1]\n"
+            );
         }
     }
 }
 
 #[test]
 fn s4_variants_ref_arguments_keep_their_preparation_order() {
-    let source=r#"
+    let source = r#"
         int change(ref int n,int value){n+=value;return n;}
         sealed class Base{virtual int score(int n){return n+1;}}
         class Derived extends Base{override int score(int n){return n+2;}}
         Base choose(bool b){if(b){return new Derived();}return new Base();}
         export int run(bool b){Base value=choose(b);int n=1;int result=value.score(change(ref n,n+=2));return result*10+n;}
     "#;
-    let result=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(result.javascript(objective).unwrap().javascript(),"","console.log(library.run(false));console.log(library.run(true));"),"76\n86\n");
+    let result = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                result.javascript(objective).unwrap().javascript(),
+                "",
+                "console.log(library.run(false));console.log(library.run(true));"
+            ),
+            "76\n86\n"
+        );
     }
-    let native=compile_source(&format!("{}print(run(false));print(run(true));",source.replace("export ","")),&config(""),ServiceOptions{target:ServiceTarget::Native,preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_native(native.native_c().unwrap()),"76\n86\n");
+    let native = compile_source(
+        &format!(
+            "{}print(run(false));print(run(true));",
+            source.replace("export ", "")
+        ),
+        &config(""),
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execute_native(native.native_c().unwrap()), "76\n86\n");
 }
 
 #[test]
@@ -4287,14 +5049,19 @@ fn s4_variants_refuse_ambiguous_incomplete_or_incompatible_contracts() {
 
 #[test]
 fn s4_variants_reference_enum_model_uses_abi_values() {
-    let source=r#"enum Kind:string{Text="text",Break="break"}flags enum Bits:int{A=1,B=4}print(Kind.Text);print(Kind.Break.ordinal);print(Kind.from("text")!=null);print(Kind.from("bad")==null);print((Bits.A|Bits.B).abi);print((Bits.A|Bits.B).has(Bits.B));"#;
-    let arena=bumpalo::Bump::new();let parsed=crate::parser::parse_source(&arena,source).unwrap();let checked=crate::check::analyze(&parsed).unwrap();
-    assert_eq!(crate::interpreter::interpret_program(&parsed,&checked).unwrap(),"text\n1\ntrue\ntrue\n5\ntrue\n");
+    let source = r#"enum Kind:string{Text="text",Break="break"}flags enum Bits:int{A=1,B=4}print(Kind.Text);print(Kind.Break.ordinal);print(Kind.from("text")!=null);print(Kind.from("bad")==null);print((Bits.A|Bits.B).abi);print((Bits.A|Bits.B).has(Bits.B));"#;
+    let arena = bumpalo::Bump::new();
+    let parsed = crate::parser::parse_source(&arena, source).unwrap();
+    let checked = crate::check::analyze(&parsed).unwrap();
+    assert_eq!(
+        crate::interpreter::interpret_program(&parsed, &checked).unwrap(),
+        "text\n1\ntrue\ntrue\n5\ntrue\n"
+    );
 }
 
 #[test]
 fn s4_variants_dispatch_before_subclass_initialization_and_public_prototypes() {
-    let source=r#"
+    let source = r#"
         export sealed class Base{virtual int read(int n=1){return n;}}
         export int read(Base value){return value.read();}
         print(read(new Base()));
@@ -4302,28 +5069,54 @@ fn s4_variants_dispatch_before_subclass_initialization_and_public_prototypes() {
         export constructor Base;export constructor Derived;
         print(read(new Derived()));
     "#;
-    let scratch=Scratch::new();
-    std::fs::write(scratch.0.join("types.lil"),source).unwrap();
+    let scratch = Scratch::new();
+    std::fs::write(scratch.0.join("types.lil"), source).unwrap();
     std::fs::write(scratch.0.join("entry.lil"),"import {Base,Derived,read} from \"./types.lil\";export {Base,Derived,read};export constructor Base;export constructor Derived;").unwrap();
-    for graph in [false,true] {
-        let options=ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()};
-        let compiled=if graph {compile_path(&scratch.0.join("entry.lil"),&config(""),options)}else{compile_source(source,&config(""),options)}.unwrap();
-        for objective in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(compiled.javascript(objective).unwrap().javascript(),"",r#"
+    for graph in [false, true] {
+        let options = ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        };
+        let compiled = if graph {
+            compile_path(&scratch.0.join("entry.lil"), &config(""), options)
+        } else {
+            compile_source(source, &config(""), options)
+        }
+        .unwrap();
+        for objective in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    compiled.javascript(objective).unwrap().javascript(),
+                    "",
+                    r#"
                 const a=new library.Base(),b=new library.Derived();
                 console.log(JSON.stringify([library.read(a),library.read(b),a.read(7),b.read(7),b instanceof library.Base]));
-            "#),"1\n20\n[1,20,7,70,true]\n");
+            "#
+                ),
+                "1\n20\n[1,20,7,70,true]\n"
+            );
         }
         check_scores(&compiled);
     }
-    let native_source=source.replace("export constructor Base;export constructor Derived;","").replace("export ","");
-    let native=compile_source(&native_source,&config(""),ServiceOptions{target:ServiceTarget::Native,preserve_root_exports:false,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_native(native.native_c().unwrap()),"1\n20\n");
+    let native_source = source
+        .replace("export constructor Base;export constructor Derived;", "")
+        .replace("export ", "");
+    let native = compile_source(
+        &native_source,
+        &config(""),
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(execute_native(native.native_c().unwrap()), "1\n20\n");
 }
 
 #[test]
 fn s4_erased_variants_generic_virtual_binders_defaults_and_native_boxing() {
-    let source=r#"
+    let source = r#"
         sealed class Base<T>{T stored;init(T value){this.stored=value;}
             virtual T pick(T value,bool stored=false){if(stored){return this.stored;}return value;}
             virtual U echo<U>(U value){return value;}
@@ -4340,41 +5133,86 @@ fn s4_erased_variants_generic_virtual_binders_defaults_and_native_boxing() {
         int method(){Base<string> value=new Child<string>("x");auto fn=value.echo((int n)=>n+1);return value.echo(7)+fn(2);}
         print(choose(false));print(choose(true));print(numeric());print(method());
     "#;
-    let arena=bumpalo::Bump::new();let parsed=crate::parser::parse_source(&arena,source).unwrap();let checked=crate::check::analyze(&parsed).unwrap();
-    let expected="given\nchild\n48\n10\n";
-    assert_eq!(crate::interpreter::interpret_program(&parsed,&checked).unwrap(),expected);
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",""),expected);
+    let arena = bumpalo::Bump::new();
+    let parsed = crate::parser::parse_source(&arena, source).unwrap();
+    let checked = crate::check::analyze(&parsed).unwrap();
+    let expected = "given\nchild\n48\n10\n";
+    assert_eq!(
+        crate::interpreter::interpret_program(&parsed, &checked).unwrap(),
+        expected
+    );
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(built.javascript(codec).unwrap().javascript(), "", ""),
+            expected
+        );
     }
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let native=compile_source(source,&settings,ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap();
-        assert_eq!(execute_native(native.native_c().unwrap()),expected);
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let native = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::Native,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(execute_native(native.native_c().unwrap()), expected);
     }
 }
 
 #[test]
 fn s4_erased_variants_applied_payloads_use_nominal_identity_only() {
-    let source=r#"
+    let source = r#"
         class Left<T>{T value;init(T value){this.value=value;}}
         class Right<T>{T value;init(T value){this.value=value;}}
         Left<int>|Right<string> choose(bool left){if(left){return new Left<int>(7);}return new Right<string>("hello");}
         int read(bool left){return match(choose(left)){Left(item)=>item.value,Right(item)=>item.value.length};}
         print(read(true));print(read(false));
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),target:ServiceTarget::All,..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",""),"7\n5\n");
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            target: ServiceTarget::All,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(built.javascript(codec).unwrap().javascript(), "", ""),
+            "7\n5\n"
+        );
     }
-    assert_eq!(execute_native(built.native_c().unwrap()),"7\n5\n");
-    let source=r#"
+    assert_eq!(execute_native(built.native_c().unwrap()), "7\n5\n");
+    let source = r#"
         shape Left<T>{tag string kind="left";data T value;}
         shape Right<T>{tag string kind="right";data T value;}
         export int read(Left<int>|Right<string> value){return match(value){Left(item)=>item.value,Right(item)=>item.value.length};}
     "#;
-    let built=compile_source(source,&config("checks='development'"),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let built = compile_source(
+        source,
+        &config("checks='development'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"","console.log(library.read({kind:'left',value:7}));console.log(library.read({kind:'right',value:'hello'}));"),"7\n5\n");
     }
     for source in [
@@ -4389,14 +5227,22 @@ fn s4_erased_variants_applied_payloads_use_nominal_identity_only() {
 
 #[test]
 fn s4_erased_variants_await_keeps_the_original_promise_schedule() {
-    let source=r#"
+    let source = r#"
         extern Task<int> tick(int n);
         class Left{int value=7;}class Right{int value=9;}
         Left|Right choose(bool left){if(left){return new Left();}return new Right();}
         export async int run(bool left){return match(choose(left)){Left(item)=>item.value+await tick(3),Right(item)=>(await tick(item.value))+1};}
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"globalThis.events=[];globalThis.tick=n=>{events.push('tick'+n);return Promise.resolve(n);};",r#"
             async function reference(left){return left?7+await tick(3):(await tick(9))+1;}
             async function trace(fn,left){events.length=0;const pending=fn(left);queueMicrotask(()=>events.push('queued'));pending.then(n=>events.push('done'+n));await pending;await 0;return [...events];}
@@ -4408,7 +5254,7 @@ fn s4_erased_variants_await_keeps_the_original_promise_schedule() {
 
 #[test]
 fn s4_erased_variants_suspending_captures_have_fresh_shared_cells() {
-    let source=r#"
+    let source = r#"
         extern Task<int> save(func()->int read,func()->int write,int n);
         extern Task<int> saveNested(func()->func()->int factory,int n);
         class Left{int value;init(int n){this.value=n;}}
@@ -4428,13 +5274,21 @@ fn s4_erased_variants_suspending_captures_have_fresh_shared_cells() {
             sum+=match(new Left(i)){Left(item)=>await saveNested(()=>()=>item.value,i)};
         }return sum;}
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    let setup=r#"
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    let setup = r#"
         globalThis.events=[];globalThis.readers=[];globalThis.writers=[];globalThis.factories=[];
         globalThis.save=(read,write,n)=>{readers.push(read);writers.push(write);events.push('save'+read());return Promise.resolve(n);};
         globalThis.saveNested=(factory,n)=>{factories.push(factory);events.push('nested'+n);return Promise.resolve(n);};
     "#;
-    let oracle=r#"
+    let oracle = r#"
         async function reference(mode){let sum=0;for(let i=0;i<3;i++){
             let item={value:i};
             if(mode==='nested'){sum+=await saveNested(()=>()=>item.value,i);continue;}
@@ -4455,134 +5309,285 @@ fn s4_erased_variants_suspending_captures_have_fresh_shared_cells() {
         }
         console.log('same');
     "#;
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),setup,oracle),"same\n");
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(built.javascript(codec).unwrap().javascript(), setup, oracle),
+            "same\n"
+        );
     }
 }
 
 #[test]
 fn s4_host_catalog_generic_extern_schemas_and_subclasses() {
-    let source=r#"
+    let source = r#"
         extern class Host<T>{init(T value);T value;T choose(T other);U echo<U>(U other);}
         extern class Extended<T> extends Host<T>{string label;}
         extern Extended<string> existing;
         class Child extends Host<string>{init(string value){super(value);}string read(){return this.value;}}
         export string run(){Child child=new Child("child");existing.value="changed";return existing.choose("pick")+existing.label+child.read()+existing.echo(7).toString();}
     "#;
-    let setup=r#"
+    let setup = r#"
         globalThis.Host=class {constructor(value){this.value=value;}choose(other){return this.value+other;}echo(other){return other;}};
         globalThis.Extended=class extends Host {constructor(value){super(value);this.label='label';}};
         globalThis.existing=new Extended('initial');
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),setup,"console.log(library.run());console.log(existing.value);"),"changedpicklabelchild7\nchanged\n");
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        assert_eq!(
+            execute_javascript(
+                built.javascript(codec).unwrap().javascript(),
+                setup,
+                "console.log(library.run());console.log(existing.value);"
+            ),
+            "changedpicklabelchild7\nchanged\n"
+        );
     }
 }
 
 #[test]
 fn s4_host_catalog_modules_share_declarations_and_preserve_host_receivers() {
-    let scratch=Scratch::new();
-    std::fs::write(scratch.0.join("helper.lil"),r#"import {document} from "lil:dom";export string title(){return document.title;}"#).unwrap();
-    let source=r#"
+    let scratch = Scratch::new();
+    std::fs::write(
+        scratch.0.join("helper.lil"),
+        r#"import {document} from "lil:dom";export string title(){return document.title;}"#,
+    )
+    .unwrap();
+    let source = r#"
         import {document as page} from "lil:dom";
         import {console as logger, performance as clock, queueMicrotask} from "lil:ecmascript";
         import {title} from "./helper";
         export string run(){auto element=page.createElement("button");element.setAttribute("id","go");logger.info(title());return (element.getAttribute("id")??"missing")+clock.now().toInt().toString();}
         export void later(){queueMicrotask(()=>{logger.info("later");});}
     "#;
-    std::fs::write(scratch.0.join("entry.lil"),source).unwrap();
-    let setup=r#"
+    std::fs::write(scratch.0.join("entry.lil"), source).unwrap();
+    let setup = r#"
         globalThis.events=[];
         globalThis.document={title:'catalog',createElement(name){if(this!==document)throw Error('document receiver');events.push(name);return {values:{},setAttribute(k,v){this.values[k]=v;},getAttribute(k){return this.values[k]??null;}};}};
         globalThis.performance={now(){if(this!==performance)throw Error('performance receiver');return 12;}};
         globalThis.console.info=function(value){if(this!==console)throw Error('console receiver');events.push(value);};
     "#;
-    let built=compile_path(&scratch.0.join("entry.lil"),&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
+    let built = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
         assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),setup,"console.log(library.run());library.later();await 0;console.log(JSON.stringify(events));"),"go12\n[\"button\",\"catalog\",\"later\"]\n");
     }
-    std::fs::write(scratch.0.join("entry.lil"),"import {document} from \"lil:dom\";print(3);").unwrap();
-    let unused=compile_path(&scratch.0.join("entry.lil"),&config(""),ServiceOptions::default()).unwrap();
-    let plain=compile_source("print(3);",&config(""),ServiceOptions::default()).unwrap();
-    assert_eq!(unused.javascript(Objective::Brotli).unwrap().javascript(),plain.javascript(Objective::Brotli).unwrap().javascript());
-    let error=compile_path(&scratch.0.join("entry.lil"),&config(""),ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");
+    std::fs::write(
+        scratch.0.join("entry.lil"),
+        "import {document} from \"lil:dom\";print(3);",
+    )
+    .unwrap();
+    let unused = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config(""),
+        ServiceOptions::default(),
+    )
+    .unwrap();
+    let plain = compile_source("print(3);", &config(""), ServiceOptions::default()).unwrap();
+    assert_eq!(
+        unused.javascript(Objective::Brotli).unwrap().javascript(),
+        plain.javascript(Objective::Brotli).unwrap().javascript()
+    );
+    let error = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config(""),
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
 }
 
 #[test]
 fn s4_host_catalog_invalid_names_and_eval_are_source_diagnostics() {
-    let scratch=Scratch::new();
-    std::fs::write(scratch.0.join("entry.lil"),"import {missing} from \"lil:missing\";print(1);").unwrap();
-    let error=compile_path(&scratch.0.join("entry.lil"),&config(""),ServiceOptions::default()).unwrap_err();
-    assert!(format!("{error:?}").contains("unknown platform catalog"),"{error:?}");
-    let error=compile_source("extern int eval(string source);",&config(""),ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");
-    assert!(format!("{error:?}").contains("direct eval"),"{error:?}");
+    let scratch = Scratch::new();
+    std::fs::write(
+        scratch.0.join("entry.lil"),
+        "import {missing} from \"lil:missing\";print(1);",
+    )
+    .unwrap();
+    let error = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config(""),
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        format!("{error:?}").contains("unknown platform catalog"),
+        "{error:?}"
+    );
+    let error = compile_source(
+        "extern int eval(string source);",
+        &config(""),
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
+    assert!(format!("{error:?}").contains("direct eval"), "{error:?}");
 }
 
 #[test]
 fn s4_host_catalog_toml_paths_keep_checked_identity_and_call_order() {
-    let source=r#"
+    let source = r#"
         extern int first(int n);extern int second(int n);extern int next();
         extern class Host{init(int n);int value;int read();}
         class Child extends Host{init(int n){super(n);}}
         export int run(){return first(next())*100+second(next())+new Child(3).read();}
     "#;
     let flags="[host.javascript]\nfirst='second'\nsecond='Runtime.second'\nnext='Runtime.next'\nHost='Runtime.Base'";
-    let setup=r#"
+    let setup = r#"
         globalThis.trace=[];let n=0;
         Object.defineProperty(globalThis,'second',{configurable:true,get(){trace.push('first');return x=>{trace.push('call1:'+x);return x+10;};}});
         globalThis.Runtime={get second(){trace.push('second');return x=>{trace.push('call2:'+x);return x+20;};},next(){trace.push('next');return ++n;},Base:class{constructor(n){this.value=n;}read(){return this.value;}}};
     "#;
-    for effort in [0,13] {
-        let mut settings=config(flags);settings.effort.level=effort;
-        let built=compile_source(source,&settings,ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),setup,"trace.length=0;console.log(library.run());console.log(JSON.stringify(trace));"),"1125\n[\"first\",\"next\",\"call1:1\",\"second\",\"next\",\"call2:2\"]\n");
+    for effort in [0, 13] {
+        let mut settings = config(flags);
+        settings.effort.level = effort;
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(
+                    built.javascript(codec).unwrap().javascript(),
+                    setup,
+                    "trace.length=0;console.log(library.run());console.log(JSON.stringify(trace));"
+                ),
+                "1125\n[\"first\",\"next\",\"call1:1\",\"second\",\"next\",\"call2:2\"]\n"
+            );
         }
     }
-    let request=CompilationRequest::JavaScript{preserve_root_exports:true};
-    assert_ne!(config("").resolve_policy(request).unwrap().fingerprint(),config(flags).resolve_policy(request).unwrap().fingerprint());
+    let request = CompilationRequest::JavaScript {
+        preserve_root_exports: true,
+    };
+    assert_ne!(
+        config("").resolve_policy(request).unwrap().fingerprint(),
+        config(flags).resolve_policy(request).unwrap().fingerprint()
+    );
 }
 
 #[test]
 fn s4_host_catalog_native_provider_configuration_delivers_a_matching_header() {
     let source="extern int compute(int n);extern T identity<T>(T value);print(compute(7));print(identity(12));print(identity(\"ok\"));auto values=identity([3,4]);print(values[1]);";
     let settings=config("[host.javascript]\ncompute='Runtime.compute'\nidentity='Runtime.identity'\n[host.native]\ncompute='host_compute'\nidentity='host_identity'");
-    let built=compile_source(source,&settings,ServiceOptions{target:ServiceTarget::All,..ServiceOptions::default()}).unwrap();
-    assert_eq!(execute_javascript(built.javascript(Objective::Brotli).unwrap().javascript(),"globalThis.Runtime={compute:n=>n*3,identity:value=>value};",""),"21\n12\nok\n4\n");
-    let scratch=Scratch::new();let source_path=scratch.0.join("main.c");
-    std::fs::write(&source_path,built.native_c().unwrap()).unwrap();
-    std::fs::write(scratch.0.join("main.h"),built.native_header().unwrap()).unwrap();
+    let built = compile_source(
+        source,
+        &settings,
+        ServiceOptions {
+            target: ServiceTarget::All,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        execute_javascript(
+            built.javascript(Objective::Brotli).unwrap().javascript(),
+            "globalThis.Runtime={compute:n=>n*3,identity:value=>value};",
+            ""
+        ),
+        "21\n12\nok\n4\n"
+    );
+    let scratch = Scratch::new();
+    let source_path = scratch.0.join("main.c");
+    std::fs::write(&source_path, built.native_c().unwrap()).unwrap();
+    std::fs::write(scratch.0.join("main.h"), built.native_header().unwrap()).unwrap();
     std::fs::write(scratch.0.join("provider.c"),"#include \"main.h\"\nint32_t host_compute(int32_t n){return n*3;}\nhost_identity_result host_identity(host_identity_arg0 value){ls_value_retain(value);return value;}\n").unwrap();
-    let executable=scratch.0.join("main");
-    let cc=std::env::var_os("LILSCRIPT_NATIVE_CC").unwrap_or_else(||"cc".into());
-    let output=Command::new(cc).args(["-std=c11","-O1","-fno-fast-math","-ffp-contract=off"])
-        .arg(&source_path).arg(scratch.0.join("provider.c")).args(["-lm","-o"]).arg(&executable).output().unwrap();
-    assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
-    let output=Command::new(executable).output().unwrap();assert!(output.status.success());
-    assert_eq!(String::from_utf8(output.stdout).unwrap(),"21\n12\nok\n4\n");
-    let error=compile_source(source,&config(""),ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");assert!(format!("{error:?}").contains("host.native"));
-    let error=compile_source("extern int compute(int n=1);print(compute());",&settings,ServiceOptions{target:ServiceTarget::Native,..ServiceOptions::default()}).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");
+    let executable = scratch.0.join("main");
+    let cc = std::env::var_os("LILSCRIPT_NATIVE_CC").unwrap_or_else(|| "cc".into());
+    let output = Command::new(cc)
+        .args(["-std=c11", "-O1", "-fno-fast-math", "-ffp-contract=off"])
+        .arg(&source_path)
+        .arg(scratch.0.join("provider.c"))
+        .args(["-lm", "-o"])
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = Command::new(executable).output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "21\n12\nok\n4\n");
+    let error = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
+    assert!(format!("{error:?}").contains("host.native"));
+    let error = compile_source(
+        "extern int compute(int n=1);print(compute());",
+        &settings,
+        ServiceOptions {
+            target: ServiceTarget::Native,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
 }
 
 #[test]
 fn s4_host_catalog_binding_configuration_refuses_ambiguous_or_invalid_contracts() {
-    for flags in ["[host.javascript]\nf='x;evil()'", "[host.javascript]\nf='eval'", "[host.native]\nf='not_reserved'", "[host.native]\nf='host_same'\ng='host_same'"] {
-        assert!(config(flags).validate().is_err(),"{flags}");
+    for flags in [
+        "[host.javascript]\nf='x;evil()'",
+        "[host.javascript]\nf='eval'",
+        "[host.native]\nf='not_reserved'",
+        "[host.native]\nf='host_same'\ng='host_same'",
+    ] {
+        assert!(config(flags).validate().is_err(), "{flags}");
     }
-    let error=compile_source("int f(){return 1;}print(f());",&config("[host.javascript]\nf='runtime.f'"),ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");
-    let scratch=Scratch::new();
-    std::fs::write(scratch.0.join("entry.lil"),"import extern {f} from \"./host.js\";extern int f();print(f());").unwrap();
-    std::fs::write(scratch.0.join("host.js"),"export function f(){return 1;}").unwrap();
-    let error=compile_path(&scratch.0.join("entry.lil"),&config("[host.javascript]\nf='runtime.f'"),ServiceOptions::default()).unwrap_err();
-    assert_eq!(error.phase,"check","{error:?}");assert!(format!("{error:?}").contains("conflicts with its import extern"));
+    let error = compile_source(
+        "int f(){return 1;}print(f());",
+        &config("[host.javascript]\nf='runtime.f'"),
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
+    let scratch = Scratch::new();
+    std::fs::write(
+        scratch.0.join("entry.lil"),
+        "import extern {f} from \"./host.js\";extern int f();print(f());",
+    )
+    .unwrap();
+    std::fs::write(scratch.0.join("host.js"), "export function f(){return 1;}").unwrap();
+    let error = compile_path(
+        &scratch.0.join("entry.lil"),
+        &config("[host.javascript]\nf='runtime.f'"),
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.phase, "check", "{error:?}");
+    assert!(format!("{error:?}").contains("conflicts with its import extern"));
 }
-
 
 const INLINE_FOR_CAPTURES: &str = r#"
     (func()->int)[] reads=[];
@@ -4615,35 +5620,62 @@ const INLINE_FOR_EXPECTED: &str = "113\n114\n223\n224\n218\n218\n216\n223\n329\n
 
 #[test]
 fn s4_inline_for_expands_with_independent_captures_on_both_targets() {
-    for effort in [0,13] {
-        let mut settings=config("[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'");
-        settings.effort.level=effort;
-        let built=compile_source(INLINE_FOR_CAPTURES,&settings,ServiceOptions {
-            target: ServiceTarget::All, objectives:Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",""),INLINE_FOR_EXPECTED);
+    for effort in [0, 13] {
+        let mut settings = config(
+            "[policy.tactics]\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'",
+        );
+        settings.effort.level = effort;
+        let built = compile_source(
+            INLINE_FOR_CAPTURES,
+            &settings,
+            ServiceOptions {
+                target: ServiceTarget::All,
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(built.javascript(codec).unwrap().javascript(), "", ""),
+                INLINE_FOR_EXPECTED
+            );
         }
-        assert_eq!(execute_native(built.native_c().unwrap()),INLINE_FOR_EXPECTED);
+        assert_eq!(
+            execute_native(built.native_c().unwrap()),
+            INLINE_FOR_EXPECTED
+        );
         check_scores(&built);
     }
 }
 
 #[test]
 fn s4_inline_for_permission_conflicts_are_source_diagnostics() {
-    let settings=config("[policy.tactics]\nloop-unrolling='off'");
-    for target in [ServiceTarget::JavaScript,ServiceTarget::Native,ServiceTarget::All] {
-        let error=compile_source("inline for(int x of [1,2]){print(x);}",&settings,ServiceOptions {
-            target, ..ServiceOptions::default()
-        }).unwrap_err();
-        assert!(error.to_string().contains("loop-unrolling='off'"),"{error}");
+    let settings = config("[policy.tactics]\nloop-unrolling='off'");
+    for target in [
+        ServiceTarget::JavaScript,
+        ServiceTarget::Native,
+        ServiceTarget::All,
+    ] {
+        let error = compile_source(
+            "inline for(int x of [1,2]){print(x);}",
+            &settings,
+            ServiceOptions {
+                target,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("loop-unrolling='off'"),
+            "{error}"
+        );
     }
 }
 
-
 #[test]
 fn s4_pool_pins_survive_folding_inlining_and_every_objective() {
-    let source=r#"
+    let source = r#"
         @pool string small(){return "x";}
         @pool func()->string captured(string value="default"){return ()=>`prefix:${value}`;}
         class Labels { @pool string one(){return "one";} }
@@ -4653,52 +5685,98 @@ fn s4_pool_pins_survive_folding_inlining_and_every_objective() {
         @pool string empty(){return ``;}
         print(lone().codeUnitAt(0));print(label(true));print(label(false));print(get()());print(empty().length);
     "#;
-    for effort in [0,13] {
-        let mut settings=config("");settings.effort.level=effort;
-        let built=compile_source(source,&settings,ServiceOptions {
-            target:if effort==0 {ServiceTarget::All} else {ServiceTarget::JavaScript},
-            preserve_root_exports:false, objectives:Some(Objectives::All), ..ServiceOptions::default()
-        }).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            assert_eq!(execute_javascript(built.javascript(codec).unwrap().javascript(),"",""),"55296\nx\none\nprefix:default\n0\n");
+    for effort in [0, 13] {
+        let mut settings = config("");
+        settings.effort.level = effort;
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                target: if effort == 0 {
+                    ServiceTarget::All
+                } else {
+                    ServiceTarget::JavaScript
+                },
+                preserve_root_exports: false,
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            assert_eq!(
+                execute_javascript(built.javascript(codec).unwrap().javascript(), "", ""),
+                "55296\nx\none\nprefix:default\n0\n"
+            );
         }
-        if let Some(native)=built.native_c() {assert_eq!(execute_native(native),"55296\nx\none\nprefix:default\n0\n");}
+        if let Some(native) = built.native_c() {
+            assert_eq!(execute_native(native), "55296\nx\none\nprefix:default\n0\n");
+        }
         check_scores(&built);
     }
 }
 
 #[test]
 fn s4_pool_diagnoses_source_conflicts_and_misplaced_attributes() {
-    let settings=config("[policy.tactics]\nstring-pooling='off'");
-    let error=compile_source("@pool string value(){return \"small\";}print(value());",&settings,ServiceOptions::default()).unwrap_err();
-    assert!(error.to_string().contains("string-pooling='off'"),"{error}");
-    for source in ["@pool extern string f();","@pool class C{}","@pool struct S{}","@pool enum E{A}","@pool shape S{}","class C{@pool string x;}"] {
-        let arena=bumpalo::Bump::new();
-        assert!(crate::parse_source(&arena,source).is_err(),"{source}");
+    let settings = config("[policy.tactics]\nstring-pooling='off'");
+    let error = compile_source(
+        "@pool string value(){return \"small\";}print(value());",
+        &settings,
+        ServiceOptions::default(),
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("string-pooling='off'"),
+        "{error}"
+    );
+    for source in [
+        "@pool extern string f();",
+        "@pool class C{}",
+        "@pool struct S{}",
+        "@pool enum E{A}",
+        "@pool shape S{}",
+        "class C{@pool string x;}",
+    ] {
+        let arena = bumpalo::Bump::new();
+        assert!(crate::parse_source(&arena, source).is_err(), "{source}");
     }
 }
 
 #[test]
 fn s4_choose_keeps_neighboring_quote_pins_through_inlining_and_each_objective() {
-    let source=r#"
+    let source = r#"
         @choose(quote_delimiter=0) string first(string value){return "q\"a"+value;}
         @choose(quote_delimiter=1) string second(string value){return "plain"+value;}
         string both(string value){return first(value)+second(value);}
         print(both("x"));
     "#;
-    for effort in [0,13] {
-        let mut settings=config("[policy.tactics]\nconstant-folding='off'");settings.effort.level=effort;
-        let built=compile_source(source,&settings,ServiceOptions {
-            target:if effort==0 {ServiceTarget::All} else {ServiceTarget::JavaScript},
-            preserve_root_exports:false,objectives:Some(Objectives::All),..ServiceOptions::default()
-        }).unwrap();
-        for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-            let code=built.javascript(codec).unwrap().javascript();
-            assert_eq!(execute_javascript(code,"",""),"q\"axplainx\n");
-            assert!(code.contains(r#""q\"a""#),"{effort}/{codec:?}: {code}");
-            assert!(code.contains("'plain'"),"{effort}/{codec:?}: {code}");
+    for effort in [0, 13] {
+        let mut settings = config("[policy.tactics]\nconstant-folding='off'");
+        settings.effort.level = effort;
+        let built = compile_source(
+            source,
+            &settings,
+            ServiceOptions {
+                target: if effort == 0 {
+                    ServiceTarget::All
+                } else {
+                    ServiceTarget::JavaScript
+                },
+                preserve_root_exports: false,
+                objectives: Some(Objectives::All),
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+            let code = built.javascript(codec).unwrap().javascript();
+            assert_eq!(execute_javascript(code, "", ""), "q\"axplainx\n");
+            assert!(code.contains(r#""q\"a""#), "{effort}/{codec:?}: {code}");
+            assert!(code.contains("'plain'"), "{effort}/{codec:?}: {code}");
         }
-        if let Some(native)=built.native_c() {assert_eq!(execute_native(native),"q\"axplainx\n");}
+        if let Some(native) = built.native_c() {
+            assert_eq!(execute_native(native), "q\"axplainx\n");
+        }
         check_scores(&built);
     }
 }
@@ -4713,27 +5791,46 @@ fn s4_choose_diagnoses_unknown_misplaced_duplicate_and_forbidden_choices() {
         "@choose(quote_delimiter=1) class C{}",
         "class C{@choose(quote_delimiter=1) string field;}",
     ] {
-        let arena=bumpalo::Bump::new();assert!(crate::parse_source(&arena,source).is_err(),"{source}");
+        let arena = bumpalo::Bump::new();
+        assert!(crate::parse_source(&arena, source).is_err(), "{source}");
     }
     for flag in ["statement-spellings", "target-compaction"] {
-        let settings=config(&format!("[policy.tactics]\n{flag}='off'"));
-        let error=compile_source("@choose(quote_delimiter=1) string label(){return \"x\";}print(label());",&settings,ServiceOptions::default()).unwrap_err();
-        assert!(error.to_string().contains("@choose conflicts"),"{error}");
-        compile_source("@choose(quote_delimiter=0) string label(){return \"x\";}print(label());",&settings,ServiceOptions::default()).unwrap();
+        let settings = config(&format!("[policy.tactics]\n{flag}='off'"));
+        let error = compile_source(
+            "@choose(quote_delimiter=1) string label(){return \"x\";}print(label());",
+            &settings,
+            ServiceOptions::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("@choose conflicts"), "{error}");
+        compile_source(
+            "@choose(quote_delimiter=0) string label(){return \"x\";}print(label());",
+            &settings,
+            ServiceOptions::default(),
+        )
+        .unwrap();
     }
 }
 
 #[test]
 fn s4_choose_canonical_return_survives_shared_normalization() {
-    let source=r#"
+    let source = r#"
         @choose(conditional_returns=0) int first(bool flag,int n){if(flag){return n+1;}return n+2;}
         @choose(conditional_returns=1) int second(bool flag,int n){if(flag){return n+3;}return n+4;}
         export {first,second};
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions {objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        let code=built.javascript(codec).unwrap().javascript();
-        assert!(code.contains("if(") && code.contains('?'),"{code}");
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        let code = built.javascript(codec).unwrap().javascript();
+        assert!(code.contains("if(") && code.contains('?'), "{code}");
         assert_eq!(execute_javascript(code,"","console.log(library.first(true,5),library.first(false,5),library.second(true,5),library.second(false,5));"),"6 7 8 9\n");
     }
     check_scores(&built);
@@ -4741,32 +5838,64 @@ fn s4_choose_canonical_return_survives_shared_normalization() {
 
 #[test]
 fn s4_choose_and_pool_keep_distinct_conflicting_quote_classes() {
-    let source=r#"
+    let source = r#"
         @pool @choose(quote_delimiter=0) string first(string value){return "shared\"text"+value;}
         @pool @choose(quote_delimiter=1) string second(string value){return "shared\"text"+value;}
         export {first,second};
     "#;
-    let built=compile_source(source,&config(""),ServiceOptions{objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        let code=built.javascript(codec).unwrap().javascript();
-        assert!(code.contains(r#""shared\"text""#) && code.contains("'shared\"text'"),"{code}");
-        assert_eq!(execute_javascript(code,"","console.log(library.first('a'),library.second('b'));"),"shared\"texta shared\"textb\n");
+    let built = compile_source(
+        source,
+        &config(""),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        let code = built.javascript(codec).unwrap().javascript();
+        assert!(
+            code.contains(r#""shared\"text""#) && code.contains("'shared\"text'"),
+            "{code}"
+        );
+        assert_eq!(
+            execute_javascript(
+                code,
+                "",
+                "console.log(library.first('a'),library.second('b'));"
+            ),
+            "shared\"texta shared\"textb\n"
+        );
     }
     check_scores(&built);
 }
 
 #[test]
 fn s4_choose_prevents_sharing_helpers_with_incompatible_pins() {
-    let source=r#"
+    let source = r#"
         @choose(quote_delimiter=0) string first(string x){return "same\"text"+x;}
         @choose(quote_delimiter=1) string second(string x){return "same\"text"+x;}
         export string both(string x){return first(x)+second(x)+first(x+x)+second(x+x);}
     "#;
-    let built=compile_source(source,&config("[policy.tactics]\ninlining='off'\nhelper-sharing='on'"),ServiceOptions {objectives:Some(Objectives::All),..ServiceOptions::default()}).unwrap();
-    for codec in [Objective::Raw,Objective::Gzip,Objective::Brotli] {
-        let code=built.javascript(codec).unwrap().javascript();
-        assert!(code.contains(r#""same\"text""#) && code.contains("'same\"text'"),"{code}");
-        assert_eq!(execute_javascript(code,"","console.log(library.both('z'));"),"same\"textzsame\"textzsame\"textzzsame\"textzz\n");
+    let built = compile_source(
+        source,
+        &config("[policy.tactics]\ninlining='off'\nhelper-sharing='on'"),
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    for codec in [Objective::Raw, Objective::Gzip, Objective::Brotli] {
+        let code = built.javascript(codec).unwrap().javascript();
+        assert!(
+            code.contains(r#""same\"text""#) && code.contains("'same\"text'"),
+            "{code}"
+        );
+        assert_eq!(
+            execute_javascript(code, "", "console.log(library.both('z'));"),
+            "same\"textzsame\"textzsame\"textzzsame\"textzz\n"
+        );
     }
     check_scores(&built);
 }
@@ -4776,8 +5905,15 @@ mod delivery_formats;
 
 #[test]
 fn n1_native_check_and_compile_share_source_qualified_representation_refusals() {
-    let options = ServiceOptions { target: ServiceTarget::Native, preserve_root_exports: false, ..ServiceOptions::default() };
-    let settings: ProjectConfig = toml::from_str("effort.level=0\n[target.native]\ncompiler='/no/compiler/is/needed/to/check'").unwrap();
+    let options = ServiceOptions {
+        target: ServiceTarget::Native,
+        preserve_root_exports: false,
+        ..ServiceOptions::default()
+    };
+    let settings: ProjectConfig = toml::from_str(
+        "effort.level=0\n[target.native]\ncompiler='/no/compiler/is/needed/to/check'",
+    )
+    .unwrap();
     check_source_for_target("print(42);", &settings, options).unwrap();
     for source in [
         "struct Box<T> { T value; }\nBox<int> b=Box{1};print(b.value);",
@@ -4802,43 +5938,77 @@ fn n1_native_check_and_compile_share_source_qualified_representation_refusals() 
         assert!(diagnostic.span.end <= source.len());
     }
     let scratch = Scratch::new();
-    let entry = scratch.0.join("main.lil"); let dependency = scratch.0.join("value.lil");
+    let entry = scratch.0.join("main.lil");
+    let dependency = scratch.0.join("value.lil");
     std::fs::write(&entry, "import {run} from \"./value.lil\";run();").unwrap();
     let source = r#"export void run(){JsValue value=JS.object("x",1);print(value);}"#;
     std::fs::write(&dependency, source).unwrap();
-    let error = check_entries_for_target(&[EntrySource::of(&entry)], &settings, options).unwrap_err();
+    let error =
+        check_entries_for_target(&[EntrySource::of(&entry)], &settings, options).unwrap_err();
     let diagnostic = error.diagnostic.unwrap();
-    assert_eq!(diagnostic.path, dependency.canonicalize().unwrap(), "{diagnostic:?}");
+    assert_eq!(
+        diagnostic.path,
+        dependency.canonicalize().unwrap(),
+        "{diagnostic:?}"
+    );
     assert_eq!(diagnostic.source, source);
     assert!(diagnostic.span.end > diagnostic.span.start);
 }
 
 #[test]
 fn n1_native_check_retains_no_output_and_releases_its_borrowed_source_index() {
-    let options = ServiceOptions { target: ServiceTarget::Native, preserve_root_exports: false, ..ServiceOptions::default() };
-    let ((), finished) = with_checked_source("int twice(int x){return x*2;}print(twice(21));", &config(""), options, |session| {
-        let before = session.compilation().ledger().retained_bytes();
-        session.check_native(session.source()).unwrap();
-        assert_eq!(session.compilation().ledger().retained_bytes(), before);
-    }).unwrap();
+    let options = ServiceOptions {
+        target: ServiceTarget::Native,
+        preserve_root_exports: false,
+        ..ServiceOptions::default()
+    };
+    let ((), finished) = with_checked_source(
+        "int twice(int x){return x*2;}print(twice(21));",
+        &config(""),
+        options,
+        |session| {
+            let before = session.compilation().ledger().retained_bytes();
+            session.check_native(session.source()).unwrap();
+            assert_eq!(session.compilation().ledger().retained_bytes(), before);
+        },
+    )
+    .unwrap();
     assert!(finished.report["native_sha256"].is_null());
     assert_eq!(finished.report["resources"]["optional_work"], 0);
     assert_eq!(finished.ledger.retained_bytes(), 0);
     assert_eq!(finished.report["resources"]["codec_work"], 0);
-    assert!(finished.report["phases_ns"]["rules"]["folded_calls"].as_u64().unwrap() > 0);
+    assert!(
+        finished.report["phases_ns"]["rules"]["folded_calls"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
 }
 
 #[test]
 fn n1_native_global_guards_consume_shared_initialization_and_keep_reentry_hazards() {
-    let options = ServiceOptions { target: ServiceTarget::Native, preserve_root_exports: false, ..ServiceOptions::default() };
+    let options = ServiceOptions {
+        target: ServiceTarget::Native,
+        preserve_root_exports: false,
+        ..ServiceOptions::default()
+    };
     // A mutable global cannot be folded away; each call follows its initializer.
     let source = "int counter=1;int next(){counter+=1;return counter;}print(next());print(next());";
     for enabled in [false, true] {
         let settings: ProjectConfig = toml::from_str(&format!("effort.level=0\n[policy.tactics]\ndead-code-elimination='{}'\ninlining='off'\nconstant-folding='off'\nscalar-replacement='off'", if enabled {"on"} else {"off"})).unwrap();
         let built = compile_source(source, &settings, options).unwrap();
         assert_eq!(execute_native(built.native_c().unwrap()), "2\n3\n");
-        assert_eq!(built.report()["native_delivery"]["initialization_guards_removed"].as_u64().unwrap() > 0, enabled);
-        assert_eq!(built.native_c().unwrap().contains("ls_native_unbound"), !enabled);
+        assert_eq!(
+            built.report()["native_delivery"]["initialization_guards_removed"]
+                .as_u64()
+                .unwrap()
+                > 0,
+            enabled
+        );
+        assert_eq!(
+            built.native_c().unwrap().contains("ls_native_unbound"),
+            !enabled
+        );
     }
     // A provider may call this callback immediately. Its foreign body is not
     // assumed to defer reentry until the later module initializer completes.
@@ -4846,5 +6016,8 @@ fn n1_native_global_guards_consume_shared_initialization_and_keep_reentry_hazard
     let settings: ProjectConfig = toml::from_str("effort.level=0\n[policy.tactics]\ndead-code-elimination='on'\ninlining='off'\n[host.native]\ninstall='host_install'").unwrap();
     let built = compile_source(source, &settings, options).unwrap();
     assert!(built.native_c().unwrap().contains("ls_native_unbound"));
-    assert_eq!(built.report()["native_delivery"]["initialization_guards_removed"], 0);
+    assert_eq!(
+        built.report()["native_delivery"]["initialization_guards_removed"],
+        0
+    );
 }

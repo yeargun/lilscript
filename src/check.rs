@@ -17,12 +17,12 @@ use crate::ast::{
 use crate::span::Span;
 use crate::typed_array::TypedArrayKind;
 
-pub(crate) mod binary_types;
 pub(crate) mod absence;
+pub(crate) mod binary_types;
 pub(crate) mod capabilities;
+mod enums;
 mod field_initialization;
 mod shapes;
-mod enums;
 mod variants;
 pub use shapes::ShapeTag;
 mod modules;
@@ -32,16 +32,16 @@ pub(crate) mod type_admission;
 mod type_identity;
 mod type_pool;
 pub use type_pool::CheckedTypeId;
+pub(crate) mod task_types;
 pub(crate) mod type_payload;
 pub(crate) mod type_relation;
 pub(crate) mod type_substitution;
-pub(crate) mod task_types;
-pub(crate) use modules::{with_analyzed_modules, with_analyzed_modules_with_contract};
-pub(crate) use modules::{analyze_modules_cached, AdmittedModuleCheckError, ElaborationCache};
 pub use modules::{
     analyze_modules, CheckedModules, InterfaceTarget, ModuleCheckError, ModuleExport, ModuleImport,
     ModuleInterface,
 };
+pub(crate) use modules::{analyze_modules_cached, AdmittedModuleCheckError, ElaborationCache};
+pub(crate) use modules::{with_analyzed_modules, with_analyzed_modules_with_contract};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SymbolId(pub u32);
@@ -234,17 +234,25 @@ impl<'src> NullableType<'src> {
     pub fn new(inner: Box<Type<'src>>, boundary: AbsencePin) -> Self {
         Self { inner, boundary }
     }
-    pub fn into_inner(self) -> Type<'src> { *self.inner }
+    pub fn into_inner(self) -> Type<'src> {
+        *self.inner
+    }
 }
 impl<'src> std::ops::Deref for NullableType<'src> {
     type Target = Type<'src>;
-    fn deref(&self) -> &Self::Target { &self.inner }
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 impl<'src> AsRef<Type<'src>> for NullableType<'src> {
-    fn as_ref(&self) -> &Type<'src> { &self.inner }
+    fn as_ref(&self) -> &Type<'src> {
+        &self.inner
+    }
 }
 impl fmt::Display for NullableType<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { self.inner.fmt(f) }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.inner.fmt(f)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,7 +321,9 @@ impl<'src> Type<'src> {
     pub fn pinned_nullable(inner: Box<Self>, boundary: AbsencePin) -> Self {
         match *inner {
             Self::Nullable(mut nullable) => {
-                if boundary != AbsencePin::Auto { nullable.boundary = boundary; }
+                if boundary != AbsencePin::Auto {
+                    nullable.boundary = boundary;
+                }
                 Self::Nullable(nullable)
             }
             Self::Null => Self::Null,
@@ -353,7 +363,8 @@ impl Type<'_> {
             | Self::Generator(value) => value.mentions_unknown(),
             Self::Nullable(value) => value.mentions_unknown(),
             Self::Map(key, value) => key.mentions_unknown() || value.mentions_unknown(),
-            Self::Union(values) | Self::Intersection(values)
+            Self::Union(values)
+            | Self::Intersection(values)
             | Self::StructInstance { args: values, .. }
             | Self::ClassInstance { args: values, .. } => values.iter().any(Self::mentions_unknown),
             Self::Function(signature) => signature_mentions_unknown(signature),
@@ -373,7 +384,9 @@ impl Type<'_> {
             Self::Set(value) => Self::Set(Box::new(value.without_unknown())),
             Self::Task(value) => Self::Task(Box::new(value.without_unknown())),
             Self::Generator(value) => Self::Generator(Box::new(value.without_unknown())),
-            Self::Nullable(value) => Self::pinned_nullable(Box::new(value.without_unknown()), value.boundary),
+            Self::Nullable(value) => {
+                Self::pinned_nullable(Box::new(value.without_unknown()), value.boundary)
+            }
             Self::Map(key, value) => Self::Map(
                 Box::new(key.without_unknown()),
                 Box::new(value.without_unknown()),
@@ -408,7 +421,8 @@ impl Type<'_> {
                     | Type::Generator(_)
                     | Type::Nullable(_)
                     | Type::Map(_, _)
-                    | Type::Union(_) | Type::Intersection(_)
+                    | Type::Union(_)
+                    | Type::Intersection(_)
                     | Type::StructInstance { .. }
                     | Type::ClassInstance { .. }
                     | Type::Function(_)
@@ -438,7 +452,8 @@ impl Type<'_> {
                     current = key;
                     continue;
                 }
-                Self::Union(values) | Self::Intersection(values)
+                Self::Union(values)
+                | Self::Intersection(values)
                 | Self::StructInstance { args: values, .. }
                 | Self::ClassInstance { args: values, .. } => {
                     pending.extend(values.iter().filter(|ty| nested(ty)))
@@ -512,7 +527,15 @@ impl fmt::Display for Type<'_> {
             Self::Generator(value) => write!(f, "Generator<{value}>"),
             Self::ModuleNamespace(module) => write!(f, "module#{module}"),
             Self::ModuleLoadError => f.write_str("ModuleLoadError"),
-            Self::Nullable(inner) if inner.boundary != AbsencePin::Auto => write!(f, "({inner} | {})", if inner.boundary == AbsencePin::Null { "null" } else { "undefined" }),
+            Self::Nullable(inner) if inner.boundary != AbsencePin::Auto => write!(
+                f,
+                "({inner} | {})",
+                if inner.boundary == AbsencePin::Null {
+                    "null"
+                } else {
+                    "undefined"
+                }
+            ),
             Self::Nullable(inner) => match inner.as_ref() {
                 Self::Union(_) | Self::Intersection(_) => write!(f, "({inner})?"),
                 _ => write!(f, "{inner}?"),
@@ -520,7 +543,11 @@ impl fmt::Display for Type<'_> {
             Self::Union(members) | Self::Intersection(members) => {
                 for (index, member) in members.iter().enumerate() {
                     if index != 0 {
-                        f.write_str(if matches!(self, Self::Intersection(_)) { " & " } else { " | " })?;
+                        f.write_str(if matches!(self, Self::Intersection(_)) {
+                            " & "
+                        } else {
+                            " | "
+                        })?;
                     }
                     write!(f, "{member}")?;
                 }
@@ -834,14 +861,24 @@ pub struct EnumType<'src> {
 
 impl<'src> std::ops::Deref for EnumType<'src> {
     type Target = NominalType<'src>;
-    fn deref(&self) -> &Self::Target { &self.declaration }
+    fn deref(&self) -> &Self::Target {
+        &self.declaration
+    }
 }
 
 impl EnumType<'_> {
-    pub(crate) fn is_string(self) -> bool { self.abi == crate::ast::EnumAbi::String }
-    pub(crate) fn is_flags(self) -> bool { self.abi == crate::ast::EnumAbi::Flags }
+    pub(crate) fn is_string(self) -> bool {
+        self.abi == crate::ast::EnumAbi::String
+    }
+    pub(crate) fn is_flags(self) -> bool {
+        self.abi == crate::ast::EnumAbi::Flags
+    }
     pub(crate) fn primitive(self) -> Type<'static> {
-        if self.is_string() { Type::String } else { Type::Int }
+        if self.is_string() {
+            Type::String
+        } else {
+            Type::Int
+        }
     }
 }
 
@@ -871,7 +908,10 @@ pub(crate) fn test_class(name: &str) -> NominalType<'_> {
 }
 #[cfg(test)]
 pub(crate) fn test_enum(name: &str) -> EnumType<'_> {
-    EnumType { declaration: test_nominal(NominalKind::Enum, name), abi: crate::ast::EnumAbi::Ordinal }
+    EnumType {
+        declaration: test_nominal(NominalKind::Enum, name),
+        abi: crate::ast::EnumAbi::Ordinal,
+    }
 }
 
 impl PartialEq for NominalType<'_> {
@@ -1130,7 +1170,10 @@ pub enum ExpressionResolution {
     #[default]
     None,
     Binding(SymbolId),
-    Enum { declaration: NominalId, operation: crate::primitive::EnumOperation },
+    Enum {
+        declaration: NominalId,
+        operation: crate::primitive::EnumOperation,
+    },
     Builtin(BuiltinCall),
     /// Syntax on a `JsValue` that is the dynamic operation its `JS.*`
     /// spelling names (R12). Its operands are the node's own parts: the
@@ -1870,8 +1913,12 @@ impl<'ast, 'src> CheckedModule<'ast, 'src> {
 }
 
 impl<'view, 'ast, 'src> CheckedView<'view, 'ast, 'src> {
-    pub(crate) fn source_contract(&self) -> crate::config::LanguageConfig { self.declarations.source_contract }
-    pub(crate) fn absence_abi(&self) -> bool { self.source_contract().unified_absence() || self.declarations.types.absence_pins }
+    pub(crate) fn source_contract(&self) -> crate::config::LanguageConfig {
+        self.declarations.source_contract
+    }
+    pub(crate) fn absence_abi(&self) -> bool {
+        self.source_contract().unified_absence() || self.declarations.types.absence_pins
+    }
     pub fn expression_type(&self, id: crate::ast::SourceNodeId) -> Option<&'view Type<'src>> {
         self.expression_type_id(id).map(|id| self.checked_type(id))
     }
@@ -2215,7 +2262,12 @@ pub(crate) fn with_analyzed_source<'ast, 'src, R>(
     budget: &mut AllocationBudget<'_>,
     client: impl FnOnce(&CheckedModule<'ast, 'src>, &mut AllocationBudget<'_>) -> R,
 ) -> Result<R, AdmittedCheckError> {
-    with_analyzed_source_with_contract(program, crate::config::LanguageConfig::default(), budget, client)
+    with_analyzed_source_with_contract(
+        program,
+        crate::config::LanguageConfig::default(),
+        budget,
+        client,
+    )
 }
 
 pub(crate) fn with_analyzed_source_with_contract<'ast, 'src, R>(
@@ -2317,7 +2369,8 @@ fn analyze_single_source_with_contract<'ast, 'src>(
             "imports require file-based compilation so the module graph can be resolved",
         ));
     }
-    let checked = modules::analyze_source_in(program, contract, budget).map_err(|failure| failure.error)?;
+    let checked =
+        modules::analyze_source_in(program, contract, budget).map_err(|failure| failure.error)?;
     let model = checked.into_single();
     #[cfg(debug_assertions)]
     assert!(
@@ -2633,7 +2686,8 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         struct_cycles::validate(&self.declarations.structs).map_err(|(_, error)| error)?;
         self.define_classes(program)?;
         self.define_extern_classes(program)?;
-        self.resolve_class_hierarchies().map_err(|(_, error)| error)?;
+        self.resolve_class_hierarchies()
+            .map_err(|(_, error)| error)?;
         self.declarations
             .mark_observed_classes()
             .map_err(|(_, error)| AdmittedCheckError::Semantic(error))?;
@@ -2696,8 +2750,11 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         }
         self.declarations.close_reflected();
         if self.declarations.classes.iter().any(|class| class.shape) {
-            CheckedView { declarations: self.declarations, facts: self.facts }
-                .validate_shapes(self.module, self.budget)?;
+            CheckedView {
+                declarations: self.declarations,
+                facts: self.facts,
+            }
+            .validate_shapes(self.module, self.budget)?;
         }
         Ok(())
     }
@@ -2875,8 +2932,14 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 NominalKind::Enum => {
                     let identity = NominalId::new(self.declarations.enums.len(), kind);
                     let declaration = EnumType {
-                        declaration: NominalType { identity, name: name.name },
-                        abi: match item { Item::Enum(declaration) => declaration.abi, _ => unreachable!() },
+                        declaration: NominalType {
+                            identity,
+                            name: name.name,
+                        },
+                        abi: match item {
+                            Item::Enum(declaration) => declaration.abi,
+                            _ => unreachable!(),
+                        },
                     };
                     self.budget.push(
                         AllocationClass::Scratch,
@@ -2941,7 +3004,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             }
 
             if base.as_ref().is_some_and(|base| self.view().is_shape(base)) {
-                return Err(AdmittedCheckError::new(decl.span, "a class cannot extend a plain shape"));
+                return Err(AdmittedCheckError::new(
+                    decl.span,
+                    "a class cannot extend a plain shape",
+                ));
             }
             let mut fields = IndexMap::new();
             let mut methods = IndexMap::new();
@@ -2965,12 +3031,18 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                         let index = fields.len();
                         if field.discriminant {
                             if discriminant.is_some() {
-                                return Err(AdmittedCheckError::new(field.span, "a shape declares one discriminant"));
+                                return Err(AdmittedCheckError::new(
+                                    field.span,
+                                    "a shape declares one discriminant",
+                                ));
                             }
                             let tag = field.initializer.as_ref().and_then(shapes::ShapeTag::literal)
                                 .ok_or_else(|| AdmittedCheckError::new(field.span, "a shape tag requires a string, int or bool literal initializer"))?;
                             if !tag.matches_type(&ty) {
-                                return Err(AdmittedCheckError::new(field.span, "shape tag literal disagrees with its declared type"));
+                                return Err(AdmittedCheckError::new(
+                                    field.span,
+                                    "shape tag literal disagrees with its declared type",
+                                ));
                             }
                             discriminant = Some((index, tag));
                         }
@@ -2994,10 +3066,16 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     ClassMember::Method(method) => {
                         use crate::ast::MethodDispatch;
                         if method.dispatch == MethodDispatch::Virtual && !decl.sealed {
-                            return Err(AdmittedCheckError::new(method.span, "a virtual method must be introduced by a sealed class"));
+                            return Err(AdmittedCheckError::new(
+                                method.span,
+                                "a virtual method must be introduced by a sealed class",
+                            ));
                         }
                         if method.dispatch == MethodDispatch::Override && decl.base.is_none() {
-                            return Err(AdmittedCheckError::new(method.span, "an override needs an inherited virtual method"));
+                            return Err(AdmittedCheckError::new(
+                                method.span,
+                                "an override needs an inherited virtual method",
+                            ));
                         }
                         if fields.contains_key(method.name.name)
                             || methods.contains_key(method.name.name)
@@ -3074,7 +3152,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             }
             self.pop_type_params();
 
-            if decl.shape { continue; }
+            if decl.shape {
+                continue;
+            }
             // The class's name as a value is its constructor: only a class
             // kept as a JavaScript class has one at run time, and LilScript
             // constructs with `new`, never by a call (conversion refuses both).
@@ -3124,7 +3204,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 ));
             }
             if base.as_ref().is_some_and(|base| self.view().is_shape(base)) {
-                return Err(AdmittedCheckError::new(decl.span, "an extern class cannot extend a plain shape"));
+                return Err(AdmittedCheckError::new(
+                    decl.span,
+                    "an extern class cannot extend a plain shape",
+                ));
             }
             let mut fields = IndexMap::new();
             let mut methods = IndexMap::new();
@@ -3244,7 +3327,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         Ok(())
     }
 
-    fn resolve_class_hierarchies(&mut self) -> Result<(), (Option<crate::module::ModuleId>, AdmittedCheckError)> {
+    fn resolve_class_hierarchies(
+        &mut self,
+    ) -> Result<(), (Option<crate::module::ModuleId>, AdmittedCheckError)> {
         let mut visiting = AHashSet::default();
         let mut complete = AHashSet::default();
         for index in 0..self.declarations.classes.len() {
@@ -3358,12 +3443,15 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         for (method_name, method) in &info.methods {
             use crate::ast::MethodDispatch;
             if let Some(inherited) = methods.get(method_name) {
-                if inherited.dispatch == MethodDispatch::Static || method.dispatch != MethodDispatch::Override {
+                if inherited.dispatch == MethodDispatch::Static
+                    || method.dispatch != MethodDispatch::Override
+                {
                     return Err(error(span,
                         format!("class `{name}` cannot override inherited member `{method_name}` without an explicit override of a virtual method")));
                 }
                 if !variants::override_signature(method, inherited)
-                    || inherited.declared_pure && !method.declared_pure {
+                    || inherited.declared_pure && !method.declared_pure
+                {
                     return Err(error(span, "a virtual override must preserve its parameter, result, ref/default/rest and purity contract".into()));
                 }
                 self.declarations.nominal_members[method.member.index()].slot =
@@ -3371,11 +3459,12 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 continue;
             }
             if method.dispatch == MethodDispatch::Override {
-                return Err(error(span, "an override needs an inherited virtual method".into()));
+                return Err(error(
+                    span,
+                    "an override needs an inherited virtual method".into(),
+                ));
             }
-            if fields.contains_key(method_name)
-                || info.fields.contains_key(method_name)
-            {
+            if fields.contains_key(method_name) || info.fields.contains_key(method_name) {
                 return Err(error(
                     span,
                     format!("class `{name}` cannot override inherited member `{method_name}`"),
@@ -3479,8 +3568,14 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                             signature: signature.clone(),
                         })
                     };
-                    let imported = program.foreign_imports.iter().any(|import| import.specifiers.iter().any(|binding| binding.local.name == extern_decl.name.name));
-                    let repeated = !imported && self.module.is_some()
+                    let imported = program.foreign_imports.iter().any(|import| {
+                        import
+                            .specifiers
+                            .iter()
+                            .any(|binding| binding.local.name == extern_decl.name.name)
+                    });
+                    let repeated = !imported
+                        && self.module.is_some()
                         && self
                             .declarations
                             .foreign_symbols
@@ -3527,7 +3622,12 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                             "foreign bindings do not support mutable-reference callable contracts",
                         ));
                     }
-                    let imported = program.foreign_imports.iter().any(|import| import.specifiers.iter().any(|binding| binding.local.name == global.name.name));
+                    let imported = program.foreign_imports.iter().any(|import| {
+                        import
+                            .specifiers
+                            .iter()
+                            .any(|binding| binding.local.name == global.name.name)
+                    });
                     self.declare_foreign(global.name, ty, false, imported)?;
                 }
                 _ => {}
@@ -3664,14 +3764,18 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 }
             }
         }
-        let initialization = if class.shape { FieldInitializationFacts::default() } else { field_initialization::analyze(
-            class,
-            CheckedView {
-                declarations: self.declarations,
-                facts: self.facts,
-            },
-            self.budget,
-        )? };
+        let initialization = if class.shape {
+            FieldInitializationFacts::default()
+        } else {
+            field_initialization::analyze(
+                class,
+                CheckedView {
+                    declarations: self.declarations,
+                    facts: self.facts,
+                },
+                self.budget,
+            )?
+        };
         self.declarations.classes[identity.index()].initialization = initialization;
         self.pop_type_params();
         Ok(())
@@ -3813,7 +3917,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         let body_return_type = if function.is_async {
             // The declaration describes what the body may return; task
             // resolution canonicalizes only the callable's settled result.
-            self.resolve_type(function.return_type,true,"return type")?
+            self.resolve_type(function.return_type, true, "return type")?
         } else if function.is_generator {
             Type::Void
         } else {
@@ -4454,9 +4558,17 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         &mut self,
         decl: &'ast VarDecl<'ast, 'src>,
     ) -> Result<(), AdmittedCheckError> {
-        if decl.declared_define && decl.ty.is_auto() { return Err(AdmittedCheckError::new(decl.span, "`define` requires an explicit scalar type")); }
+        if decl.declared_define && decl.ty.is_auto() {
+            return Err(AdmittedCheckError::new(
+                decl.span,
+                "`define` requires an explicit scalar type",
+            ));
+        }
         if decl.declared_const && decl.initializer.is_none() {
-            return Err(AdmittedCheckError::new(decl.span, "a `const` declaration requires an initializer"));
+            return Err(AdmittedCheckError::new(
+                decl.span,
+                "a `const` declaration requires an initializer",
+            ));
         }
         // A local may be declared without a value: every read must then be
         // definitely assigned (R3). A module's own bindings keep their
@@ -4504,8 +4616,16 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         };
         self.declarations.symbols[id.0 as usize].attributes.define = decl.declared_define;
         self.declarations.symbols[id.0 as usize].attributes.constant = decl.declared_const;
-        if decl.declared_define && !matches!(declared, Type::Int | Type::Float | Type::Bool | Type::String) {
-            return Err(AdmittedCheckError::new(decl.span, "`define` requires int, float, bool or string"));
+        if decl.declared_define
+            && !matches!(
+                declared,
+                Type::Int | Type::Float | Type::Bool | Type::String
+            )
+        {
+            return Err(AdmittedCheckError::new(
+                decl.span,
+                "`define` requires int, float, bool or string",
+            ));
         }
         let previous = self.initializing;
         self.initializing = Some((id, self.callable_depth));
@@ -4723,9 +4843,12 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 // JavaScript's `undefined`, a `JsValue` (R12): `JS.undefined()`.
                 self.resolve_dynamic(expr.id, BuiltinCall::JsUndefined);
                 if self.declarations.source_contract.unified_absence()
-                    && expected.is_some_and(|ty| matches!(ty, Type::Nullable(_) | Type::Null)) {
+                    && expected.is_some_and(|ty| matches!(ty, Type::Nullable(_) | Type::Null))
+                {
                     Type::Null
-                } else { Type::Dynamic }
+                } else {
+                    Type::Dynamic
+                }
             }
             Expr {
                 kind: ExprKind::Ident(ident),
@@ -4821,14 +4944,23 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 }
                 Type::Dynamic
             }
-            Expr { kind: ExprKind::RecordLiteral { name, entries, span }, .. }
-                if name.is_some() || expected.is_some_and(|ty| self.view().is_shape(ty)) => {
-                    self.analyze_shape_literal(*name, entries, expected, *span)?
-                }
-            Expr { kind: ExprKind::StructLiteral { name, values, span }, .. }
-                if values.is_empty() && self.shape_name(*name).is_some() => {
-                    self.analyze_shape_literal(Some(*name), &[], expected, *span)?
-                }
+            Expr {
+                kind:
+                    ExprKind::RecordLiteral {
+                        name,
+                        entries,
+                        span,
+                    },
+                ..
+            } if name.is_some() || expected.is_some_and(|ty| self.view().is_shape(ty)) => {
+                self.analyze_shape_literal(*name, entries, expected, *span)?
+            }
+            Expr {
+                kind: ExprKind::StructLiteral { name, values, span },
+                ..
+            } if values.is_empty() && self.shape_name(*name).is_some() => {
+                self.analyze_shape_literal(Some(*name), &[], expected, *span)?
+            }
             Expr {
                 kind: ExprKind::RecordLiteral { entries, span, .. },
                 ..
@@ -5080,7 +5212,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     self.facts.source_info[expr.id.index()].resolution =
                         ExpressionResolution::NominalConstruction(identity);
                     if info.shape {
-                        return Err(AdmittedCheckError::new(*span, "construct a shape with a keyed literal, not `new`"));
+                        return Err(AdmittedCheckError::new(
+                            *span,
+                            "construct a shape with a keyed literal, not `new`",
+                        ));
                     }
                     if info.external {
                         return Err(AdmittedCheckError::new(
@@ -5171,10 +5306,14 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     let mut actual_args = Vec::with_capacity(args.len());
                     for (index, arg) in args.iter().enumerate() {
                         let pattern = pattern(index, arg.spread);
-                        let optional = params[index.min(constructor.as_ref().unwrap().fixed_params())].optional
+                        let optional = params
+                            [index.min(constructor.as_ref().unwrap().fixed_params())]
+                        .optional
                             && self.declarations.source_contract.unified_absence();
                         let mut resolved = substitute_type(pattern, &substitutions);
-                        if optional { resolved = Type::nullable(Box::new(resolved)); }
+                        if optional {
+                            resolved = Type::nullable(Box::new(resolved));
+                        }
                         let expected = (!contains_type_parameter(&resolved, &parameter_names))
                             .then_some(&resolved);
                         let actual = if arg.spread {
@@ -5190,10 +5329,18 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                             _ => &actual,
                         };
                         if !optional || !matches!(present, Type::Null) {
-                            infer_type_arguments(pattern, present, &parameter_names, &mut substitutions, arg.span)?;
+                            infer_type_arguments(
+                                pattern,
+                                present,
+                                &parameter_names,
+                                &mut substitutions,
+                                arg.span,
+                            )?;
                         }
                         let mut resolved = substitute_type(pattern, &substitutions);
-                        if optional { resolved = Type::nullable(Box::new(resolved)); }
+                        if optional {
+                            resolved = Type::nullable(Box::new(resolved));
+                        }
                         if !contains_type_parameter(&resolved, &parameter_names) {
                             self.require_assignable(&resolved, &actual, arg.span)?;
                         }
@@ -5221,9 +5368,11 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                         self.declarations.reflect(argument);
                     }
                     for (index, (arg, actual)) in args.iter().zip(&actual_args).enumerate() {
-                        let mut resolved = substitute_type(pattern(index, arg.spread), &substitutions);
+                        let mut resolved =
+                            substitute_type(pattern(index, arg.spread), &substitutions);
                         if params[index.min(constructor.as_ref().unwrap().fixed_params())].optional
-                            && self.declarations.source_contract.unified_absence() {
+                            && self.declarations.source_contract.unified_absence()
+                        {
                             resolved = Type::nullable(Box::new(resolved));
                         }
                         self.require_assignable(&resolved, actual, arg.span)?;
@@ -5299,7 +5448,8 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                         ),
                     ));
                 };
-                let member = self.analyze_member_type(inner.into_inner(), *property, expr.id, *span)?;
+                let member =
+                    self.analyze_member_type(inner.into_inner(), *property, expr.id, *span)?;
                 self.check_member_value(expr.id, *span)?;
                 let id = self.declarations.types.intern(&member, self.budget)?;
                 self.facts.optional_present_types.insert(expr.id, id);
@@ -5961,7 +6111,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     self.facts.source_info[next.id.index()] = SourceInfo {
                         expression: Some(next),
                         resolution: ExpressionResolution::None,
-                    absent_default_argument: false,
+                        absent_default_argument: false,
                     };
                     next = lhs;
                     continue;
@@ -6124,7 +6274,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     ));
                 }
                 if self.declarations.symbols[id.0 as usize].attributes.constant {
-                    return Err(AdmittedCheckError::new(ident.span, "cannot assign or pass a mutable reference to a `const` binding"));
+                    return Err(AdmittedCheckError::new(
+                        ident.span,
+                        "cannot assign or pass a mutable reference to a `const` binding",
+                    ));
                 }
                 self.declarations.assigned_symbols.insert(id);
                 self.record_read_initialization(expression.id, id);
@@ -6182,10 +6335,21 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     }
                     other => self.analyze_member_type(other, *property, expression.id, *span)?,
                 };
-                if let ExpressionResolution::NominalMember(member) = self.facts.source_info[expression.id.index()].resolution {
-                    if let Some(NominalMember::Field { owner, field }) = self.view().nominal_member(member) {
-                        if self.view().nominal_class(owner).is_some_and(|class| class.discriminant.is_some_and(|(slot,_)| slot == field.index)) {
-                            return Err(AdmittedCheckError::new(*span, "a shape discriminant is immutable"));
+                if let ExpressionResolution::NominalMember(member) =
+                    self.facts.source_info[expression.id.index()].resolution
+                {
+                    if let Some(NominalMember::Field { owner, field }) =
+                        self.view().nominal_member(member)
+                    {
+                        if self.view().nominal_class(owner).is_some_and(|class| {
+                            class
+                                .discriminant
+                                .is_some_and(|(slot, _)| slot == field.index)
+                        }) {
+                            return Err(AdmittedCheckError::new(
+                                *span,
+                                "a shape discriminant is immutable",
+                            ));
                         }
                     }
                 }
@@ -6283,13 +6447,17 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
     /// their separate value semantics.
     fn check_member_value(&self, id: SourceNodeId, span: Span) -> Result<(), AdmittedCheckError> {
         if matches!(self.view().resolved_member(id), Some(NominalMember::Method { method, .. })
-            if method.dispatch != crate::ast::MethodDispatch::Static) {
+            if method.dispatch != crate::ast::MethodDispatch::Static)
+        {
             return Err(AdmittedCheckError::new(span, "a virtual method must be called through its receiver; use a closure to pass it as a value"));
         }
         if matches!(
             self.facts.source_info[id.index()].resolution,
             ExpressionResolution::Primitive(crate::primitive::ResolvedIntrinsic::Method(_))
-                | ExpressionResolution::Enum { operation: crate::primitive::EnumOperation::Has, .. }
+                | ExpressionResolution::Enum {
+                    operation: crate::primitive::EnumOperation::Has,
+                    ..
+                }
         ) {
             return Err(AdmittedCheckError::new(span,
                 "a primitive method must be called through its receiver; use a closure to pass it as a value"));
@@ -6519,7 +6687,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         span: Span,
     ) -> Result<Type<'src>, AdmittedCheckError> {
         let value_type = self.analyze_expr(value, None)?;
-        if arms.iter().any(|arm| matches!(arm.pattern, MatchPattern::Payload { .. })) {
+        if arms
+            .iter()
+            .any(|arm| matches!(arm.pattern, MatchPattern::Payload { .. }))
+        {
             return self.analyze_payload_match(&value_type, arms, expected, span);
         }
         if !matches!(
@@ -6650,7 +6821,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     }
                     wildcard = true;
                 }
-                MatchPattern::Payload { .. } => unreachable!("payload matches have one checked owner"),
+                MatchPattern::Payload { .. } => {
+                    unreachable!("payload matches have one checked owner")
+                }
             }
             let arm_type = self.analyze_expr(&arm.value, expected)?;
             result = Some(match result {
@@ -6717,13 +6890,18 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
     ) -> Result<Type<'src>, AdmittedCheckError> {
         // The checked receiver owns resolution. Re-analysis replaces the fact;
         // later consumers do not recover it from a property spelling.
-        let intrinsic = crate::primitive::resolve_member(&object_type, property.name).map(|operation| {
-            use crate::primitive::{Intrinsic, ResolvedIntrinsic};
-            if operation == ResolvedIntrinsic::Method(Intrinsic::StringCharCodeAt)
-                && self.declarations.source_contract.char_code_at == crate::config::CharCodeAtContract::Number {
-                ResolvedIntrinsic::Method(Intrinsic::StringCharCodeAtNumber)
-            } else { operation }
-        });
+        let intrinsic =
+            crate::primitive::resolve_member(&object_type, property.name).map(|operation| {
+                use crate::primitive::{Intrinsic, ResolvedIntrinsic};
+                if operation == ResolvedIntrinsic::Method(Intrinsic::StringCharCodeAt)
+                    && self.declarations.source_contract.char_code_at
+                        == crate::config::CharCodeAtContract::Number
+                {
+                    ResolvedIntrinsic::Method(Intrinsic::StringCharCodeAtNumber)
+                } else {
+                    operation
+                }
+            });
         self.facts.source_info[id.index()].resolution =
             intrinsic.map_or(ExpressionResolution::None, ExpressionResolution::Primitive);
         if let Some(contract) = intrinsic.and_then(crate::primitive::intrinsic_call_contract) {
@@ -6740,9 +6918,17 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             Type::Enum(declaration) => self.enum_member(declaration, property, id),
             Type::Intersection(_) => {
                 let fields = self.shape_fields(&object_type, span)?;
-                let (_, field) = fields.into_iter().find(|(_, field)| field.name == property.name)
-                    .ok_or_else(|| AdmittedCheckError::new(property.span, format!("shape has no field `{}`", property.name)))?;
-                self.facts.source_info[id.index()].resolution = ExpressionResolution::NominalMember(field.member);
+                let (_, field) = fields
+                    .into_iter()
+                    .find(|(_, field)| field.name == property.name)
+                    .ok_or_else(|| {
+                        AdmittedCheckError::new(
+                            property.span,
+                            format!("shape has no field `{}`", property.name),
+                        )
+                    })?;
+                self.facts.source_info[id.index()].resolution =
+                    ExpressionResolution::NominalMember(field.member);
                 Ok(field.ty)
             }
             Type::Struct(declaration) => {
@@ -6790,7 +6976,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 }
                 if let Some(method) = class.methods.get(property.name) {
                     if method.dispatch != crate::ast::MethodDispatch::Static {
-                        self.declarations.tested_classes.insert(declaration.identity);
+                        self.declarations
+                            .tested_classes
+                            .insert(declaration.identity);
                     }
                     self.facts.source_info[id.index()].resolution =
                         ExpressionResolution::NominalMember(method.member);
@@ -6812,7 +7000,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 }
                 if let Some(method) = class.methods.get(property.name) {
                     if method.dispatch != crate::ast::MethodDispatch::Static {
-                        self.declarations.tested_classes.insert(declaration.identity);
+                        self.declarations
+                            .tested_classes
+                            .insert(declaration.identity);
                     }
                     self.facts.source_info[id.index()].resolution =
                         ExpressionResolution::NominalMember(method.member);
@@ -7683,13 +7873,18 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     }
                     self.pending_references = true;
                 } else {
-                    let expected = if parameter.optional && self.declarations.source_contract.unified_absence() {
+                    let expected = if parameter.optional
+                        && self.declarations.source_contract.unified_absence()
+                    {
                         Type::nullable(Box::new(parameter.ty.clone()))
-                    } else { parameter.ty.clone() };
+                    } else {
+                        parameter.ty.clone()
+                    };
                     let actual = self.analyze_value_argument(arg, Some(&expected))?;
                     self.require_assignable(&expected, &actual, arg.span)?;
                     self.facts.source_info[arg.expression.id.index()].absent_default_argument =
-                        parameter.optional && self.declarations.source_contract.unified_absence()
+                        parameter.optional
+                            && self.declarations.source_contract.unified_absence()
                             && absence::optional(&actual);
                 }
             }
@@ -7810,7 +8005,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     ));
                 };
                 let actual = self.analyze_value_argument(value, None)?;
-                if self.declarations.source_contract.unified_absence() && absence::json_observes(&actual, self.budget)? {
+                if self.declarations.source_contract.unified_absence()
+                    && absence::json_observes(&actual, self.budget)?
+                {
                     return Err(AdmittedCheckError::new(value.span,
                         "JSON serialization observes optional values outside optional object fields (R2); narrow before serializing"));
                 }
@@ -7845,10 +8042,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     _ => None,
                 };
                 let value = self.analyze_value_argument(value, expected_value)?;
-                Ok(Some((
-                    BuiltinCall::TaskResolve,
-                    task_types::task(value),
-                )))
+                Ok(Some((BuiltinCall::TaskResolve, task_types::task(value))))
             }
             ("Task", "reject") => {
                 let [reason] = args else {
@@ -7975,7 +8169,12 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 "undefined" => {
                     require_arity(0..=0)?;
                     let result = if self.declarations.source_contract.unified_absence()
-                        && expected.is_some_and(absence::optional) { Type::Null } else { js.clone() };
+                        && expected.is_some_and(absence::optional)
+                    {
+                        Type::Null
+                    } else {
+                        js.clone()
+                    };
                     (BuiltinCall::JsUndefined, result, Vec::new())
                 }
                 "moduleUrl" => {
@@ -8455,8 +8654,8 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         // Task<T> resolves T: an expected Task<int> cannot distinguish
         // T=int from T=Task<int>. Keep its contextual hints, but let actual
         // arguments own substitutions once they constrain that parameter.
-        let task_result=matches!(function.signature.return_type.as_ref(),Type::Task(_));
-        let mut argument_substitutions=AHashMap::default();
+        let task_result = matches!(function.signature.return_type.as_ref(), Type::Task(_));
+        let mut argument_substitutions = AHashMap::default();
         let mut actual_args = Vec::with_capacity(args.len());
         let pattern = |index: usize, spread: bool| {
             let fixed = function.signature.fixed_params();
@@ -8472,10 +8671,13 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         };
         for (index, arg) in args.iter().enumerate() {
             let pattern = pattern(index, arg.spread);
-            let optional = function.signature.params[index.min(function.signature.fixed_params())].optional
+            let optional = function.signature.params[index.min(function.signature.fixed_params())]
+                .optional
                 && self.declarations.source_contract.unified_absence();
             let mut partially_resolved = substitute_type(pattern, &substitutions);
-            if optional { partially_resolved = Type::nullable(Box::new(partially_resolved)); }
+            if optional {
+                partially_resolved = Type::nullable(Box::new(partially_resolved));
+            }
             let expected = (!contains_type_parameter(&partially_resolved, &parameters))
                 .then_some(&partially_resolved);
             let actual = if arg.spread {
@@ -8486,15 +8688,36 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             } else {
                 self.analyze_value_argument(arg, expected)?
             };
-            let present = match &actual { Type::Nullable(inner) if optional => inner.as_ref(), _ => &actual };
+            let present = match &actual {
+                Type::Nullable(inner) if optional => inner.as_ref(),
+                _ => &actual,
+            };
             if !optional || !matches!(present, Type::Null) {
                 if task_result {
-                    infer_type_arguments(pattern,present,&parameters,&mut argument_substitutions,arg.span)?;
-                    for (&name,value) in &argument_substitutions {substitutions.insert(name,value.clone());}
-                } else {infer_type_arguments(pattern, present, &parameters, &mut substitutions, arg.span)?;}
+                    infer_type_arguments(
+                        pattern,
+                        present,
+                        &parameters,
+                        &mut argument_substitutions,
+                        arg.span,
+                    )?;
+                    for (&name, value) in &argument_substitutions {
+                        substitutions.insert(name, value.clone());
+                    }
+                } else {
+                    infer_type_arguments(
+                        pattern,
+                        present,
+                        &parameters,
+                        &mut substitutions,
+                        arg.span,
+                    )?;
+                }
             }
             let mut resolved = substitute_type(pattern, &substitutions);
-            if optional { resolved = Type::nullable(Box::new(resolved)); }
+            if optional {
+                resolved = Type::nullable(Box::new(resolved));
+            }
             if !contains_type_parameter(&resolved, &parameters) {
                 self.require_assignable(&resolved, &actual, arg.span)?;
             }
@@ -8518,7 +8741,8 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         for (index, (arg, actual)) in args.iter().zip(&actual_args).enumerate() {
             let mut resolved = substitute_type(pattern(index, arg.spread), &substitutions);
             if function.signature.params[index.min(function.signature.fixed_params())].optional
-                && self.declarations.source_contract.unified_absence() {
+                && self.declarations.source_contract.unified_absence()
+            {
                 resolved = Type::nullable(Box::new(resolved));
             }
             self.require_assignable(&resolved, actual, arg.span)?;
@@ -9283,14 +9507,26 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         let info = &self.declarations.classes[declaration.identity.index()];
         if info.shape {
             if info.discriminant.is_none() {
-                return Err(AdmittedCheckError::new(span, "a shape identity test requires a declared discriminant"));
+                return Err(AdmittedCheckError::new(
+                    span,
+                    "a shape identity test requires a declared discriminant",
+                ));
             }
             if !args.is_empty() || !info.type_params.is_empty() {
-                return Err(AdmittedCheckError::new(span, "a shape tag cannot test erased type arguments"));
+                return Err(AdmittedCheckError::new(
+                    span,
+                    "a shape tag cannot test erased type arguments",
+                ));
             }
-            if !is_js_value_or_nullable_js_value(value) && !runtime_guard_members(value).iter()
-                .all(|member| self.view().is_shape(member) || matches!(member, Type::Null)) {
-                return Err(AdmittedCheckError::new(span, "shape tag tests require a shape view or JsValue"));
+            if !is_js_value_or_nullable_js_value(value)
+                && !runtime_guard_members(value)
+                    .iter()
+                    .all(|member| self.view().is_shape(member) || matches!(member, Type::Null))
+            {
+                return Err(AdmittedCheckError::new(
+                    span,
+                    "shape tag tests require a shape view or JsValue",
+                ));
             }
             self.declarations.reflect(target);
             self.declarations.reflect(value);
@@ -9392,11 +9628,16 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             return true;
         }
         match (expected, actual) {
-            (Type::Intersection(members), actual) => members.iter().all(|expected| self.is_assignable(expected, actual)),
-            (expected, Type::Intersection(members)) => members.iter().any(|actual| self.is_assignable(expected, actual)),
+            (Type::Intersection(members), actual) => members
+                .iter()
+                .all(|expected| self.is_assignable(expected, actual)),
+            (expected, Type::Intersection(members)) => members
+                .iter()
+                .any(|actual| self.is_assignable(expected, actual)),
             (Type::Array(expected), Type::Array(actual)) => {
                 absence::same_storage_pin(expected, actual)
-                    && self.is_assignable(expected, actual) && self.is_assignable(actual, expected)
+                    && self.is_assignable(expected, actual)
+                    && self.is_assignable(actual, expected)
             }
             (Type::Task(expected), Type::Task(actual))
             | (Type::Generator(expected), Type::Generator(actual)) => {
@@ -10374,7 +10615,8 @@ fn contains_host_value(ty: &Type<'_>) -> bool {
         | Type::Generator(inner) => contains_host_value(inner),
         Type::Nullable(inner) => contains_host_value(inner),
         Type::Map(key, value) => contains_host_value(key) || contains_host_value(value),
-        Type::Union(types) | Type::Intersection(types)
+        Type::Union(types)
+        | Type::Intersection(types)
         | Type::ClassInstance { args: types, .. }
         | Type::StructInstance { args: types, .. } => types.iter().any(contains_host_value),
         Type::Function(signature) => {
@@ -10397,9 +10639,7 @@ fn contains_host_value(ty: &Type<'_>) -> bool {
 /// their type arguments, and the types a function value's crossing carries.
 fn nominals_in(ty: &Type<'_>, out: &mut Vec<NominalId>) {
     match ty {
-        Type::Class(declaration) | Type::Struct(declaration) => {
-            out.push(declaration.identity)
-        }
+        Type::Class(declaration) | Type::Struct(declaration) => out.push(declaration.identity),
         Type::Enum(declaration) => out.push(declaration.identity),
         Type::ClassInstance { declaration, args } | Type::StructInstance { declaration, args } => {
             out.push(declaration.identity);
@@ -10442,21 +10682,37 @@ fn nominals_in(ty: &Type<'_>, out: &mut Vec<NominalId>) {
 /// well as directly. This uses the same erasure owner as nominal reflection.
 fn namespaces_in(ty: &Type<'_>, out: &mut AHashSet<u32>) {
     match ty {
-        Type::ModuleNamespace(module) => { out.insert(*module); }
-        Type::Array(value) | Type::Record(value) | Type::Set(value)
-        | Type::Task(value) | Type::Generator(value) => namespaces_in(value, out),
+        Type::ModuleNamespace(module) => {
+            out.insert(*module);
+        }
+        Type::Array(value)
+        | Type::Record(value)
+        | Type::Set(value)
+        | Type::Task(value)
+        | Type::Generator(value) => namespaces_in(value, out),
         Type::Nullable(value) => namespaces_in(value, out),
-        Type::Map(key, value) => { namespaces_in(key, out); namespaces_in(value, out); }
-        Type::Union(members) | Type::Intersection(members)
-        | Type::ClassInstance { args: members, .. } | Type::StructInstance { args: members, .. } => {
-            for member in members { namespaces_in(member, out); }
+        Type::Map(key, value) => {
+            namespaces_in(key, out);
+            namespaces_in(value, out);
+        }
+        Type::Union(members)
+        | Type::Intersection(members)
+        | Type::ClassInstance { args: members, .. }
+        | Type::StructInstance { args: members, .. } => {
+            for member in members {
+                namespaces_in(member, out);
+            }
         }
         Type::Function(function) => {
-            for parameter in &function.params { namespaces_in(&parameter.ty, out); }
+            for parameter in &function.params {
+                namespaces_in(&parameter.ty, out);
+            }
             namespaces_in(&function.return_type, out);
         }
         Type::GenericFunction(function) => {
-            for parameter in &function.signature.params { namespaces_in(&parameter.ty, out); }
+            for parameter in &function.signature.params {
+                namespaces_in(&parameter.ty, out);
+            }
             namespaces_in(&function.signature.return_type, out);
         }
         _ => {}

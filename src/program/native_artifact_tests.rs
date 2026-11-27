@@ -215,7 +215,10 @@ fn native_host_header_is_qualified_retained_and_transferred_with_c() {
                     )
                 })
                 .unwrap();
-            assert_eq!(receipt.callback_abi_version(), NativeHostBindings::ABI_VERSION);
+            assert_eq!(
+                receipt.callback_abi_version(),
+                NativeHostBindings::ABI_VERSION
+            );
             assert_eq!(receipt.abi_version(), crate::package::LILSCRIPT_ABI_VERSION);
             let retained = owner.ledger().retained_bytes();
             let (c, header) = owner.take_qualified_native_artifact(receipt).unwrap();

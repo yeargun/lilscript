@@ -3,7 +3,10 @@
 use super::*;
 use std::process::Command;
 const STORAGE: RuleRequest = RuleRequest {
-    reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+    reuse_normalization: true,
+    unroll: true,
+    pool: true,
+    choices: crate::representation::RegionalChoices::ALL,
     fold: false,
     dead_code: false,
     inline: false,
@@ -20,11 +23,16 @@ fn saturated_alias_component_keeps_independent_scalar_storage() {
         source.push_str(&format!("if(n=={n})merged=[{n}];"));
     }
     source.push_str("int[] state=[n,1];state[0]+=state[1];return merged[0]+state[0];}for(int n=0;n<=11;n+=1)print(sample(n));");
-    checked(&source, "1\n3\n5\n7\n9\n11\n13\n15\n17\n19\n21\n12\n", STORAGE, |_, receipt| {
-        assert_eq!(receipt.aggregate_limits, 0, "{receipt:?}");
-        assert!(receipt.aggregate_saturated_sites >= 11, "{receipt:?}");
-        assert!(receipt.scalarized_allocations > 0, "{receipt:?}");
-    });
+    checked(
+        &source,
+        "1\n3\n5\n7\n9\n11\n13\n15\n17\n19\n21\n12\n",
+        STORAGE,
+        |_, receipt| {
+            assert_eq!(receipt.aggregate_limits, 0, "{receipt:?}");
+            assert!(receipt.aggregate_saturated_sites >= 11, "{receipt:?}");
+            assert!(receipt.scalarized_allocations > 0, "{receipt:?}");
+        },
+    );
 }
 
 #[test]
@@ -38,11 +46,19 @@ fn saturated_aliases_keep_late_inputs_mutable_through_calls_and_backedges() {
         source.push_str(&format!("total+=mutate(a{n});"));
     }
     source.push_str("int[] selected=a0;for(int i=0;i<2;i+=1){selected[0]+=3;selected=a11;}print(a0[0]);print(a11[0]);int[] local=[total,2];local[0]+=local[1];return local[0];}print(sample());");
-    checked(&source, "4\n15\n80\n", RuleRequest { fold: true, ..STORAGE }, |_, receipt| {
-        assert_eq!(receipt.aggregate_limits, 0, "{receipt:?}");
-        assert!(receipt.aggregate_saturated_sites >= 12, "{receipt:?}");
-        assert!(receipt.scalarized_allocations > 0, "{receipt:?}");
-    });
+    checked(
+        &source,
+        "4\n15\n80\n",
+        RuleRequest {
+            fold: true,
+            ..STORAGE
+        },
+        |_, receipt| {
+            assert_eq!(receipt.aggregate_limits, 0, "{receipt:?}");
+            assert!(receipt.aggregate_saturated_sites >= 12, "{receipt:?}");
+            assert!(receipt.scalarized_allocations > 0, "{receipt:?}");
+        },
+    );
 }
 pub(super) fn checked(
     source: &str,
@@ -146,7 +162,10 @@ fn s2_private_class_fields_and_alias_mutation() {
         "class State{int x=1;int y=2;}State a=new State();State b=a;b.x=4;print(a.x);print(a.y);",
         "4\n2\n",
         RuleRequest {
-            reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+            reuse_normalization: true,
+            unroll: true,
+            pool: true,
+            choices: crate::representation::RegionalChoices::ALL,
             fold: true,
             dead_code: true,
             inline: true,
@@ -179,7 +198,10 @@ fn s2_field_constants_respect_alias_writers() {
         "int[] a=[1,2];int[] b=a;b[0]=5;print(a[0]);print(a[1]);",
         "5\n2\n",
         RuleRequest {
-            reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+            reuse_normalization: true,
+            unroll: true,
+            pool: true,
+            choices: crate::representation::RegionalChoices::ALL,
             fold: true,
             scalar: false,
             native: false,
@@ -316,7 +338,10 @@ fn s2_record_undefined_payload_keeps_nullish_normalization() {
         "Record<JsValue> state=record{x:JS.undefined()};print(JS.typeOf(state.x));",
         "object\n",
         RuleRequest {
-            reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+            reuse_normalization: true,
+            unroll: true,
+            pool: true,
+            choices: crate::representation::RegionalChoices::ALL,
             fold: true,
             dead_code: true,
             ..STORAGE

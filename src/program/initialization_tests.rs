@@ -26,7 +26,12 @@ fn source_program<'src>(arena: &'src bumpalo::Bump, source: &'src str) -> Progra
 fn modules(sources: &[&str], dependencies: &[&[usize]], inspect: impl FnOnce(Program<'_>)) {
     modules_for_entries(sources, dependencies, &[0], inspect)
 }
-fn modules_for_entries(sources: &[&str], dependencies: &[&[usize]], roots: &[usize], inspect: impl FnOnce(Program<'_>)) {
+fn modules_for_entries(
+    sources: &[&str],
+    dependencies: &[&[usize]],
+    roots: &[usize],
+    inspect: impl FnOnce(Program<'_>),
+) {
     let graph = crate::module::ModuleSet {
         modules: sources
             .iter()
@@ -41,10 +46,17 @@ fn modules_for_entries(sources: &[&str], dependencies: &[&[usize]], roots: &[usi
                 offset: 0,
             })
             .collect(),
-        dependency_order: crate::module::initialization_order_admitted(roots, sources.len(),
-            |module| dependencies[module].iter().copied(), &mut crate::output_budget::AllocationBudget::new(None)).unwrap(),
+        dependency_order: crate::module::initialization_order_admitted(
+            roots,
+            sources.len(),
+            |module| dependencies[module].iter().copied(),
+            &mut crate::output_budget::AllocationBudget::new(None),
+        )
+        .unwrap(),
         roots: roots.to_vec(),
-        root_names: (0..roots.len()).map(|index|format!("entry{index}")).collect(),
+        root_names: (0..roots.len())
+            .map(|index| format!("entry{index}"))
+            .collect(),
         eager: vec![true; sources.len()],
     };
     let arena = bumpalo::Bump::new();
@@ -61,18 +73,31 @@ fn modules_for_entries(sources: &[&str], dependencies: &[&[usize]], roots: &[usi
 
 #[test]
 fn d2_entry_interfaces_escape_at_their_own_boundary() {
-    modules_for_entries(&[
-        "import {value} from \"./initialization-2\";export int read(){return value;}",
-        "export int later=9;export int other(){return later;}",
-        "export int value=4;",
-    ], &[&[2], &[], &[]], &[0,1], |program| {
-        let facts=facts(&program);
-        let first=facts.first_run(body(&program,"read"));
-        assert!(matches!(facts.moment(first),Some(Moment::InterfaceReady{module}) if module.index()==0));
-        assert!(first < facts.settled(cell(&program,"later")).unwrap());
-        assert_eq!(loads(&program,&facts,body(&program,"read"),"value"),[true]);
-        assert_eq!(loads(&program,&facts,body(&program,"other"),"later"),[true]);
-    });
+    modules_for_entries(
+        &[
+            "import {value} from \"./initialization-2\";export int read(){return value;}",
+            "export int later=9;export int other(){return later;}",
+            "export int value=4;",
+        ],
+        &[&[2], &[], &[]],
+        &[0, 1],
+        |program| {
+            let facts = facts(&program);
+            let first = facts.first_run(body(&program, "read"));
+            assert!(
+                matches!(facts.moment(first),Some(Moment::InterfaceReady{module}) if module.index()==0)
+            );
+            assert!(first < facts.settled(cell(&program, "later")).unwrap());
+            assert_eq!(
+                loads(&program, &facts, body(&program, "read"), "value"),
+                [true]
+            );
+            assert_eq!(
+                loads(&program, &facts, body(&program, "other"), "later"),
+                [true]
+            );
+        },
+    );
 }
 
 /// The body a named function or a function-valued binding denotes.

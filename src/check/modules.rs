@@ -147,18 +147,22 @@ pub fn analyze_modules<'ast, 'src>(
     programs: &[Program<'ast, 'src>],
     modules: &ModuleSet,
 ) -> Result<CheckedModules<'ast, 'src>, ModuleCheckError> {
-    analyze_modules_in(programs, modules, crate::config::LanguageConfig::default(), &mut AllocationBudget::new(None)).map_err(|failure| {
-        match failure.error {
-            AdmittedCheckError::Semantic(error) => ModuleCheckError {
-                module: failure.module,
-                error,
-            },
-            AdmittedCheckError::Resources(reason) => error(
-                failure.module,
-                programs[failure.module].span,
-                format!("module checking allocation failed: {reason}"),
-            ),
-        }
+    analyze_modules_in(
+        programs,
+        modules,
+        crate::config::LanguageConfig::default(),
+        &mut AllocationBudget::new(None),
+    )
+    .map_err(|failure| match failure.error {
+        AdmittedCheckError::Semantic(error) => ModuleCheckError {
+            module: failure.module,
+            error,
+        },
+        AdmittedCheckError::Resources(reason) => error(
+            failure.module,
+            programs[failure.module].span,
+            format!("module checking allocation failed: {reason}"),
+        ),
     })
 }
 
@@ -171,7 +175,13 @@ pub(crate) fn with_analyzed_modules<'ast, 'src, S, R>(
     budget: &mut AllocationBudget<'_>,
     client: impl FnOnce(&CheckedModules<'ast, 'src>, &mut AllocationBudget<'_>) -> R,
 ) -> Result<R, AdmittedModuleCheckError> {
-    with_analyzed_modules_with_contract(programs, modules, crate::config::LanguageConfig::default(), budget, client)
+    with_analyzed_modules_with_contract(
+        programs,
+        modules,
+        crate::config::LanguageConfig::default(),
+        budget,
+        client,
+    )
 }
 
 pub(crate) fn with_analyzed_modules_with_contract<'ast, 'src, S, R>(
@@ -326,10 +336,12 @@ pub(super) fn interface_phase_costs_for_test<'ast, 'src, S>(
     budget: &mut AllocationBudget<'_>,
 ) -> [(u64, u64); 2] {
     let mut scope = budget.scope();
-    let checkpoint = |scope: &mut AllocationBudget<'_>| scope.with_ledger(|owner| {
-        let (ledger, domain) = owner.unwrap();
-        (ledger.work_used(domain), ledger.peak_retained_bytes())
-    });
+    let checkpoint = |scope: &mut AllocationBudget<'_>| {
+        scope.with_ledger(|owner| {
+            let (ledger, domain) = owner.unwrap();
+            (ledger.work_used(domain), ledger.peak_retained_bytes())
+        })
+    };
     let graph = graph_phase(programs, modules, &mut scope).unwrap();
     let graph_cost = checkpoint(&mut scope);
     let declarations = declaration_phase(programs, graph, &mut scope).unwrap();
@@ -563,7 +575,8 @@ fn schema_phase<'ast, 'src>(
             analyzer
                 .resolve_class_hierarchies()
                 .map_err(|(owner, error)| AdmittedModuleCheckError {
-                    module: owner.expect("class declaration module"), error,
+                    module: owner.expect("class declaration module"),
+                    error,
                 })?;
         }
         scopes[module] = analyzer.scopes.pop().expect("one module declaration scope");
@@ -615,8 +628,12 @@ fn signature_phase<'ast, 'src, S>(
                 }
                 let mut ty = analyzer.resolve_value_type(decl.ty, "module binding")?;
                 let symbol = analyzer.declare(decl.name, ty)?;
-                analyzer.declarations.symbols[symbol.0 as usize].attributes.define = decl.declared_define;
-                analyzer.declarations.symbols[symbol.0 as usize].attributes.constant = decl.declared_const;
+                analyzer.declarations.symbols[symbol.0 as usize]
+                    .attributes
+                    .define = decl.declared_define;
+                analyzer.declarations.symbols[symbol.0 as usize]
+                    .attributes
+                    .constant = decl.declared_const;
                 analyzer.initialization.bindings.insert(
                     symbol,
                     ModuleBindingState {
@@ -690,23 +707,34 @@ fn body_phase<'ast, 'src>(
     mut cache: Option<&mut ElaborationCache<'ast, 'src>>,
     checkpoint_before: ModuleId,
 ) -> Result<CheckedModules<'ast, 'src>, AdmittedModuleCheckError> {
-    let key = cache.as_ref().map(|_| reuse::SignatureKey::new(programs, &signatures));
+    let key = cache
+        .as_ref()
+        .map(|_| reuse::SignatureKey::new(programs, &signatures));
     let SignaturePhase {
         mut checked,
         mut initialization,
         mut scopes,
         inferred,
     } = signatures;
-    let reused = cache.as_mut().map_or(0, |cache| cache.restore(key.as_ref().unwrap(), &mut checked, &mut initialization));
+    let reused = cache.as_mut().map_or(0, |cache| {
+        cache.restore(key.as_ref().unwrap(), &mut checked, &mut initialization)
+    });
     for index in reused..checked.initialization_order.len() {
         let module = checked.initialization_order[index];
         let program = &programs[module];
         if module == checkpoint_before {
             if let Some(cache) = cache.as_mut() {
-                cache.save(key.as_ref().unwrap().clone(), index, &checked, &initialization);
+                cache.save(
+                    key.as_ref().unwrap().clone(),
+                    index,
+                    &checked,
+                    &initialization,
+                );
             }
         }
-        if let Some(cache) = cache.as_mut() { cache.checked.push(module); }
+        if let Some(cache) = cache.as_mut() {
+            cache.checked.push(module);
+        }
         let mut analyzer = Analyzer::new(
             &mut checked.facts[module],
             &mut checked.declarations,
@@ -722,7 +750,10 @@ fn body_phase<'ast, 'src>(
             for specifier in import.specifiers {
                 if let Some(&symbol) = analyzer.scopes[0].get(specifier.local.name) {
                     analyzer.record_identifier(specifier.local.id, symbol);
-                    analyzer.facts.binding_types.insert(specifier.local.id, BindingType::Symbol(symbol));
+                    analyzer
+                        .facts
+                        .binding_types
+                        .insert(specifier.local.id, BindingType::Symbol(symbol));
                 }
             }
         }
@@ -801,27 +832,49 @@ fn body_phase<'ast, 'src>(
     // namespace, then let the ordinary demand/interface owners consume it.
     {
         let mut phase = budget.scope();
-        let mut exposed = phase.filled(AllocationClass::Scratch, checked.interfaces.len(), false)
+        let mut exposed = phase
+            .filled(AllocationClass::Scratch, checked.interfaces.len(), false)
             .map_err(|error| resource(checked.roots[0], error))?;
         loop {
             let mut changed = false;
             for (module, interface) in checked.interfaces.iter().enumerate() {
-                phase.work(WorkKind::Analysis, 1).map_err(|error| resource(module, error))?;
-                if exposed[module] || !checked.declarations.reflected_namespaces.borrow().contains(&(module as u32)) { continue; }
-                exposed[module] = true; changed = true;
+                phase
+                    .work(WorkKind::Analysis, 1)
+                    .map_err(|error| resource(module, error))?;
+                if exposed[module]
+                    || !checked
+                        .declarations
+                        .reflected_namespaces
+                        .borrow()
+                        .contains(&(module as u32))
+                {
+                    continue;
+                }
+                exposed[module] = true;
+                changed = true;
                 for export in &interface.exports {
-                    phase.work(WorkKind::Analysis, 1).map_err(|error| resource(module, error))?;
+                    phase
+                        .work(WorkKind::Analysis, 1)
+                        .map_err(|error| resource(module, error))?;
                     if let InterfaceTarget::Value(symbol) = export.target {
-                        checked.declarations.reflect(&checked.declarations.symbols[symbol.0 as usize].ty);
+                        checked
+                            .declarations
+                            .reflect(&checked.declarations.symbols[symbol.0 as usize].ty);
                     }
                 }
             }
-            if !changed { break; }
+            if !changed {
+                break;
+            }
         }
         for (module, facts) in checked.facts.iter_mut().enumerate() {
             for &(target, name) in facts.dynamic_export_symbols.keys() {
-                phase.work(WorkKind::Analysis, 1).map_err(|error| resource(module, error))?;
-                if exposed[target as usize] { facts.used_dynamic_exports.insert((target, name)); }
+                phase
+                    .work(WorkKind::Analysis, 1)
+                    .map_err(|error| resource(module, error))?;
+                if exposed[target as usize] {
+                    facts.used_dynamic_exports.insert((target, name));
+                }
             }
         }
     }
@@ -843,9 +896,12 @@ fn body_phase<'ast, 'src>(
     checked.declarations.close_reflected();
     if checked.declarations.classes.iter().any(|class| class.shape) {
         for module in 0..programs.len() {
-            CheckedView { declarations: &checked.declarations, facts: &checked.facts[module] }
-                .validate_shapes(Some(module), budget)
-                .map_err(|error| AdmittedModuleCheckError { module, error })?;
+            CheckedView {
+                declarations: &checked.declarations,
+                facts: &checked.facts[module],
+            }
+            .validate_shapes(Some(module), budget)
+            .map_err(|error| AdmittedModuleCheckError { module, error })?;
         }
     }
     #[cfg(debug_assertions)]

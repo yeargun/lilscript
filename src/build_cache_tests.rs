@@ -312,10 +312,11 @@ fn q2_build_cache_multi_file_and_native_handoffs_remain_complete() {
     assert!(!warm.native_c().unwrap().is_empty());
     // Exported functions now have an owned C interface. A private-program hit
     // must not erase its header or replace its initialization/public surface.
-    let public=compile_source("export int plus(int n){return n+1;}", &config, options).unwrap();
+    let public = compile_source("export int plus(int n){return n+1;}", &config, options).unwrap();
     assert!(!public.native_header().unwrap().is_empty());
-    let again=compile_source("export int plus(int n){return n+1;}", &config, options).unwrap();
-    assert_eq!(again.report["build_cache"]["hit"],true);same_output(&public,&again);
+    let again = compile_source("export int plus(int n){return n+1;}", &config, options).unwrap();
+    assert_eq!(again.report["build_cache"]["hit"], true);
+    same_output(&public, &again);
 }
 
 #[test]

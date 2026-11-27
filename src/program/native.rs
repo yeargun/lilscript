@@ -10,42 +10,42 @@ use super::native_runtime::{self, Helper};
 #[path = "native_control.rs"]
 mod control;
 use control::{Completion, TryFrame};
-#[path = "native_arrays.rs"]
-mod arrays;
+#[path = "native_arguments.rs"]
+mod arguments;
 #[path = "native_array_types.rs"]
 mod array_types;
+#[path = "native_arrays.rs"]
+mod arrays;
 #[path = "native_binary.rs"]
 mod binary;
 #[path = "native_classes.rs"]
 mod classes;
 #[path = "native_collections.rs"]
 mod collections;
-#[path = "native_records.rs"]
-mod records;
-#[path = "native_products.rs"]
-mod products;
-#[path = "native_static.rs"]
-mod static_data;
-#[path = "native_frames.rs"]
-mod frames;
-#[path = "native_tasks.rs"]
-mod tasks;
 #[path = "native_dynamic.rs"]
 mod dynamic;
 #[path = "native_enums.rs"]
 mod enums;
-#[path = "native_interface.rs"]
-mod interface;
 #[path = "native_exports.rs"]
 mod exports;
+#[path = "native_frames.rs"]
+mod frames;
 #[path = "native_host.rs"]
 mod host;
+#[path = "native_interface.rs"]
+mod interface;
 #[path = "native_ownership.rs"]
 mod ownership;
-#[path = "native_arguments.rs"]
-mod arguments;
+#[path = "native_products.rs"]
+mod products;
+#[path = "native_records.rs"]
+mod records;
+#[path = "native_static.rs"]
+mod static_data;
 #[path = "native_strings.rs"]
 mod strings;
+#[path = "native_tasks.rs"]
+mod tasks;
 use super::publication::PublicationError;
 use super::uses::UseIndex;
 use super::*;
@@ -238,10 +238,17 @@ impl Drop for BudgetedNativeOutput<'_, '_> {
     }
 }
 
-pub(super) fn check(program: &Program<'_>, uses: &UseIndex, hosts: &NativeHostBindings<'_>,
-    budget: &mut AllocationBudget<'_>) -> Result<(), NativeError> {
+pub(super) fn check(
+    program: &Program<'_>,
+    uses: &UseIndex,
+    hosts: &NativeHostBindings<'_>,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), NativeError> {
     let mut phase = budget.scope();
-    phase.retain(AllocationClass::Scratch, size_of::<NativePlan<'_, '_>>() as u64)?;
+    phase.retain(
+        AllocationClass::Scratch,
+        size_of::<NativePlan<'_, '_>>() as u64,
+    )?;
     let plan = NativePlan::build_with_hosts(program, uses, hosts, &mut phase)?;
     drop(plan);
     Ok(())
@@ -267,11 +274,18 @@ pub(super) fn form(
         AllocationClass::Scratch,
         size_of::<NativePlan<'_, '_>>() as u64 + size_of::<Emitter<'_, '_, '_, '_, '_>>() as u64,
     )?;
-    let mut plan = NativePlan::build_with_options(program, uses, hosts, generic_specialization, &mut phase)?;
+    let mut plan =
+        NativePlan::build_with_options(program, uses, hosts, generic_specialization, &mut phase)?;
     plan.resolve_effects(uses, dead_code, &mut phase)?;
-    if artifact.is_library() {plan.helpers.require(Helper::Exceptions);}
-    let static_storage=static_data::StaticStorage::build(&mut plan,static_data,&mut phase)?;
-    let initialization_guards_removed = plan.cells.iter().filter(|cell| cell.global && !cell.global_guard).count() as u32;
+    if artifact.is_library() {
+        plan.helpers.require(Helper::Exceptions);
+    }
+    let static_storage = static_data::StaticStorage::build(&mut plan, static_data, &mut phase)?;
+    let initialization_guards_removed = plan
+        .cells
+        .iter()
+        .filter(|cell| cell.global && !cell.global_guard)
+        .count() as u32;
     let mut storage = if scalar {
         super::physical_storage::StorageProofs::build(
             program,
@@ -283,13 +297,17 @@ pub(super) fn form(
     } else {
         super::physical_storage::StorageProofs::default()
     };
-    if stack_storage { storage.borrow_closures(program, uses, &mut phase)?; }
+    if stack_storage {
+        storage.borrow_closures(program, uses, &mut phase)?;
+    }
     let mut emitter = Emitter {
         plan: &plan,
         static_storage,
         elide_exception_checks: dead_code,
         cycle_threshold,
-        regex_limits, artifact, symbol_prefix,
+        regex_limits,
+        artifact,
+        symbol_prefix,
         storage,
         operation: None,
         ownership_transfers: 0,
@@ -353,7 +371,11 @@ enum Task {
     },
     LoopUpdate(OpId),
     LoopEnd(OpId),
-    ForOfBody {operation:OpId,item:CellId,body:RegionId},
+    ForOfBody {
+        operation: OpId,
+        item: CellId,
+        body: RegionId,
+    },
     ForOfEnd(OpId),
     TryBodyEnd(OpId),
     TryCatchEnd(OpId),
@@ -421,10 +443,18 @@ impl Emitter<'_, '_, '_, '_, '_> {
     fn program(&mut self) -> Result<(), NativeError> {
         self.namespace_macros(true)?;
         self.text(native_runtime::PROLOGUE)?;
-        self.write(format_args!("#define LS_NATIVE_STATIC_DATA {}\n",u8::from(self.static_storage.has_objects())))?;
-        self.write(format_args!("#define LS_NATIVE_STACK_DATA {}\n",u8::from(self.storage.has_borrowed())))?;
+        self.write(format_args!(
+            "#define LS_NATIVE_STATIC_DATA {}\n",
+            u8::from(self.static_storage.has_objects())
+        ))?;
+        self.write(format_args!(
+            "#define LS_NATIVE_STACK_DATA {}\n",
+            u8::from(self.storage.has_borrowed())
+        ))?;
         let threshold = self.cycle_threshold;
-        self.write(format_args!("#define LS_NATIVE_CYCLE_THRESHOLD UINT32_C({threshold})\n"))?;
+        self.write(format_args!(
+            "#define LS_NATIVE_CYCLE_THRESHOLD UINT32_C({threshold})\n"
+        ))?;
         if self.plan.helpers.contains(Helper::Regex) {
             let (stack, polls) = self.regex_limits;
             self.write(format_args!("#define LS_NATIVE_REGEX_STACK_LIMIT UINT32_C({stack})\n#define LS_NATIVE_REGEX_POLL_LIMIT UINT64_C({polls})\n"))?;
@@ -464,7 +494,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
             if value.code_units().next().is_none() {
                 continue;
             }
-            self.write(format_args!("static LS_NATIVE_UNUSED const uint16_t ls_s{index}[] = {{"))?;
+            self.write(format_args!(
+                "static LS_NATIVE_UNUSED const uint16_t ls_s{index}[] = {{"
+            ))?;
             for unit in value.code_units() {
                 self.write(format_args!("{unit},"))?;
             }
@@ -492,10 +524,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
             self.unit(frozen.id())?;
         }
         self.export_implementations()?;
-        if self.artifact.is_library() {return self.library_lifecycle();}
+        if self.artifact.is_library() {
+            return self.library_lifecycle();
+        }
         if !program.exports().is_empty() {
             self.library_lifecycle()?;
-            let prefix=self.symbol_prefix;
+            let prefix = self.symbol_prefix;
             return self.write(format_args!("int main(int argc,char **argv) {{\nif({0}_initialize(argc,(const char *const *)argv)) {0}_drain();\nint status=ls_native_raised?1:0;\nif(ls_native_raised) ls_native_report_error();\n{0}_shutdown();return status;\n}}\n",prefix));
         }
         self.text("int main(int argc,char **argv) {\n(void)argc;(void)argv;\nif (!ls_runtime_init()) return 1;\n")?;
@@ -503,20 +537,29 @@ impl Emitter<'_, '_, '_, '_, '_> {
         if self.plan.needs_callable_runtime() {
             self.write(format_args!(
                 "ls_native_identity_counter = UINT64_C({});\n",
-                program.units.len()+self.plan.hosts.bindings.len()
+                program.units.len() + self.plan.hosts.bindings.len()
             ))?;
         }
         for unit in program.initialization.iter() {
-            self.write(format_args!("ls_init{}();\nif (ls_native_raised) goto ls_shutdown;\n", unit.index()))?;
+            self.write(format_args!(
+                "ls_init{}();\nif (ls_native_raised) goto ls_shutdown;\n",
+                unit.index()
+            ))?;
         }
-        if self.plan.helpers.contains(Helper::Tasks) {self.text("ls_task_drain();\n")?;}
+        if self.plan.helpers.contains(Helper::Tasks) {
+            self.text("ls_task_drain();\n")?;
+        }
         if self.plan.helpers.contains(Helper::Strings) {
             self.text("fflush(stdout);\n")?;
         }
         // Module bindings outlive their initializers; execution ends here.
         self.text("ls_shutdown: LS_NATIVE_UNUSED;\nint ls_exit_code = ls_native_raised ? 1 : 0;\nif (ls_native_raised) ls_native_report_error();\n")?;
-        if self.plan.helpers.contains(Helper::Tasks) {self.text("ls_task_discard_jobs();\n")?;}
-        if self.plan.helpers.contains(Helper::Exceptions) { self.text("ls_value_clear(&ls_native_thrown);\n")?; }
+        if self.plan.helpers.contains(Helper::Tasks) {
+            self.text("ls_task_discard_jobs();\n")?;
+        }
+        if self.plan.helpers.contains(Helper::Exceptions) {
+            self.text("ls_value_clear(&ls_native_thrown);\n")?;
+        }
         self.release_globals()?;
         self.provider_shutdown()?;
         if self.plan.needs_callable_runtime() {
@@ -538,8 +581,13 @@ impl Emitter<'_, '_, '_, '_, '_> {
             let ValueStorage::Value(ty) = cell.storage else {
                 unreachable!("native globals are value storage")
             };
-            self.write(format_args!("static LS_NATIVE_UNUSED {ty} ls_c{index}{};\n", ty.empty_slot()))?;
-            if !cell.global_guard { continue; }
+            self.write(format_args!(
+                "static LS_NATIVE_UNUSED {ty} ls_c{index}{};\n",
+                ty.empty_slot()
+            ))?;
+            if !cell.global_guard {
+                continue;
+            }
             if first {
                 self.text("#include <stdlib.h>\nstatic LS_NATIVE_UNUSED void ls_native_unbound(void) {\nls_native_raise_error(\"ReferenceError\",\"LilScript native module binding used before initialization\");\n}\n")?;
                 first = false;
@@ -552,13 +600,21 @@ impl Emitter<'_, '_, '_, '_, '_> {
     }
     fn signature(&mut self, id: UnitId) -> Result<(), NativeError> {
         let unit = self.plan.program.unit(id).unwrap();
-        let result = match unit.suspension {Suspension::Generator=>NativeType::Generator,Suspension::Async=>NativeType::Task,Suspension::None=>self.plan.units[id.index()].return_type};
+        let result = match unit.suspension {
+            Suspension::Generator => NativeType::Generator,
+            Suspension::Async => NativeType::Task,
+            Suspension::None => self.plan.units[id.index()].return_type,
+        };
         let name = if unit.kind == UnitKind::ModuleInitialization {
             "ls_init"
         } else {
             "ls_fn"
         };
-        self.write(format_args!("static LS_NATIVE_UNUSED {} {name}{}(", result, id.index()))?;
+        self.write(format_args!(
+            "static LS_NATIVE_UNUSED {} {name}{}(",
+            result,
+            id.index()
+        ))?;
         let environment = self.plan.units[id.index()].has_environment;
         if environment {
             self.text("void *ls_env LS_NATIVE_UNUSED")?;
@@ -576,7 +632,11 @@ impl Emitter<'_, '_, '_, '_, '_> {
             self.write(format_args!(
                 "{} {}ls_{}{} LS_NATIVE_UNUSED",
                 ty,
-                if self.plan.reference_parameter(cell) { "*" } else { "" },
+                if self.plan.reference_parameter(cell) {
+                    "*"
+                } else {
+                    ""
+                },
                 if self.plan.boxed_cell(cell) { "p" } else { "c" },
                 cell.index()
             ))?;
@@ -590,80 +650,103 @@ impl Emitter<'_, '_, '_, '_, '_> {
     }
     fn unit(&mut self, id: UnitId) -> Result<(), NativeError> {
         debug_assert!(self.active_regions.is_empty() && self.try_frames.is_empty());
-        self.error_exit=false; self.return_exit=false;
+        self.error_exit = false;
+        self.return_exit = false;
         let unit = self.plan.program.unit(id).unwrap();
-        let suspended=unit.suspension!=Suspension::None;
-        if suspended {self.suspension_begin(id)?;}
-        else {self.signature(id)?;self.text(" {\n")?;self.temporary_declaration()?;}
+        let suspended = unit.suspension != Suspension::None;
+        if suspended {
+            self.suspension_begin(id)?;
+        } else {
+            self.signature(id)?;
+            self.text(" {\n")?;
+            self.temporary_declaration()?;
+        }
         self.exception_regions.clear();
         for _ in &unit.regions {
-            self.budget.push(AllocationClass::Scratch, &mut self.exception_regions, false)?;
+            self.budget
+                .push(AllocationClass::Scratch, &mut self.exception_regions, false)?;
         }
         if !suspended {
-        self.control_declarations(id)?;
-        self.iteration_declarations(id)?;
-        if self.plan.needs_callable_runtime() {
-            self.parameter_owners(id)?;
-        }
-        // Initialize sites are unique by plan validation. This visits only this
-        // unit's operations, never all program cells for each function. A
-        // declared local (`let x;`, R3) is declared here too.
-        for operation in &unit.operations {
-            self.budget.work(WorkKind::Render, 1)?;
-            if let OperationKind::Initialize(cell) | OperationKind::Declare(cell) = operation.kind {
-                if self.plan.global_cell(cell) {
-                    continue;
-                }
-                if let ValueStorage::Value(ty) = self.plan.cell_storage(cell) {
-                    if self.plan.boxed_cell(cell) {
-                        if self.storage.stack_cell(cell) {
-                            self.write(format_args!("ls_box{0} ls_sb{0} = {{0}};\n", cell.index()))?;
+            self.control_declarations(id)?;
+            self.iteration_declarations(id)?;
+            if self.plan.needs_callable_runtime() {
+                self.parameter_owners(id)?;
+            }
+            // Initialize sites are unique by plan validation. This visits only this
+            // unit's operations, never all program cells for each function. A
+            // declared local (`let x;`, R3) is declared here too.
+            for operation in &unit.operations {
+                self.budget.work(WorkKind::Render, 1)?;
+                if let OperationKind::Initialize(cell) | OperationKind::Declare(cell) =
+                    operation.kind
+                {
+                    if self.plan.global_cell(cell) {
+                        continue;
+                    }
+                    if let ValueStorage::Value(ty) = self.plan.cell_storage(cell) {
+                        if self.plan.boxed_cell(cell) {
+                            if self.storage.stack_cell(cell) {
+                                self.write(format_args!(
+                                    "ls_box{0} ls_sb{0} = {{0}};\n",
+                                    cell.index()
+                                ))?;
+                            }
+                            self.write(format_args!(
+                                "ls_box{} *ls_c{} = NULL;\n",
+                                cell.index(),
+                                cell.index()
+                            ))?;
+                        } else {
+                            self.write(format_args!(
+                                "{} ls_c{} LS_NATIVE_UNUSED{};\n",
+                                ty,
+                                cell.index(),
+                                ty.empty_slot()
+                            ))?;
                         }
+                    }
+                }
+            }
+            for operation in &unit.operations {
+                if let OperationKind::Closure(body) = operation.kind {
+                    if self.storage.borrowed(body)
+                        && self.plan.units[body.index()].has_environment
+                        && self.has_boxes(body)?
+                    {
                         self.write(format_args!(
-                            "ls_box{} *ls_c{} = NULL;\n",
-                            cell.index(),
-                            cell.index()
+                            "ls_env{} ls_se{} = {{0}};\n",
+                            body.index(),
+                            operation.result.unwrap().index()
                         ))?;
-                    } else {
+                    }
+                }
+            }
+            for (index, storage) in self.plan.units[id.index()]
+                .values
+                .iter()
+                .copied()
+                .enumerate()
+            {
+                self.budget.work(WorkKind::Render, 1)?;
+                if let ValueStorage::Value(ty) = storage {
+                    if ty != NativeType::Void {
                         self.write(format_args!(
-                            "{} ls_c{} LS_NATIVE_UNUSED{};\n",
+                            "{} ls_v{index} LS_NATIVE_UNUSED{};\n",
                             ty,
-                            cell.index(),
                             ty.empty_slot()
                         ))?;
                     }
                 }
             }
-        }
-        for operation in &unit.operations {
-            if let OperationKind::Closure(body) = operation.kind {
-                if self.storage.borrowed(body) && self.plan.units[body.index()].has_environment && self.has_boxes(body)? {
-                    self.write(format_args!("ls_env{} ls_se{} = {{0}};\n", body.index(), operation.result.unwrap().index()))?;
+            // A callable read from a place when its call is prepared.
+            for (call_index, target) in self.plan.units[id.index()].calls.iter().enumerate() {
+                self.budget.work(WorkKind::Render, 1)?;
+                if let PreparedTarget::Placed { signature, .. } = *target {
+                    self.write(format_args!(
+                        "ls_callable{signature} ls_pc{call_index} = {{0}};\n"
+                    ))?;
                 }
             }
-        }
-        for (index, storage) in self.plan.units[id.index()]
-            .values
-            .iter()
-            .copied()
-            .enumerate()
-        {
-            self.budget.work(WorkKind::Render, 1)?;
-            if let ValueStorage::Value(ty) = storage {
-                if ty != NativeType::Void {
-                    self.write(format_args!("{} ls_v{index} LS_NATIVE_UNUSED{};\n", ty, ty.empty_slot()))?;
-                }
-            }
-        }
-        // A callable read from a place when its call is prepared.
-        for (call_index, target) in self.plan.units[id.index()].calls.iter().enumerate() {
-            self.budget.work(WorkKind::Render, 1)?;
-            if let PreparedTarget::Placed { signature, .. } = *target {
-                self.write(format_args!(
-                    "ls_callable{signature} ls_pc{call_index} = {{0}};\n"
-                ))?;
-            }
-        }
         }
         // Every reference argument owns one ordered address temporary. Later
         // arguments can change the pointee value, never the selected location.
@@ -671,7 +754,7 @@ impl Emitter<'_, '_, '_, '_, '_> {
             for (position, argument) in unit.arguments(call.arguments).unwrap().iter().enumerate() {
                 self.budget.work(WorkKind::Render, 1)?;
                 if let CallArgument::Reference(place) = *argument {
-                    let ty=self.plan.place_type(id,place);
+                    let ty = self.plan.place_type(id, place);
                     self.write(format_args!("{ty} *ls_a{call_index}_{position};\n"))?;
                 }
             }
@@ -730,14 +813,24 @@ impl Emitter<'_, '_, '_, '_, '_> {
                             destination,
                         })?;
                         self.operation(id, operation, enclosing_loop)?;
-                        if self.operation_can_raise(id,operation) { self.check_exception(id)?; }
+                        if self.operation_can_raise(id, operation) {
+                            self.check_exception(id)?;
+                        }
                         self.clear_temporaries()?;
                     } else {
                         if let Some(destination) = destination {
                             let source = unit.regions[region.index()].result.unwrap();
                             self.operation = None;
                             self.copy_value(id, Destination::Value(destination), source)?;
-                            if self.plan.conversion_can_raise(self.plan.value_type(self.plan.units[id.index()].values[source.index()]),self.plan.value_type(self.plan.units[id.index()].values[destination.index()])) {self.check_exception_region(region)?;}
+                            if self.plan.conversion_can_raise(
+                                self.plan
+                                    .value_type(self.plan.units[id.index()].values[source.index()]),
+                                self.plan.value_type(
+                                    self.plan.units[id.index()].values[destination.index()],
+                                ),
+                            ) {
+                                self.check_exception_region(region)?;
+                            }
                             self.clear_temporaries()?;
                         }
                         self.finish_exception_region(id, region)?;
@@ -746,17 +839,21 @@ impl Emitter<'_, '_, '_, '_, '_> {
                             let completed = self.active_regions.pop();
                             debug_assert_eq!(completed, Some(region));
                         }
-                        if suspended && self.generator_parameters(id)==Some(region) {
+                        if suspended && self.generator_parameters(id) == Some(region) {
                             self.text("base->pc=SIZE_MAX;return;\nls_body:;\n")?;
                         }
                     }
                 }
                 Task::Text(text) => self.text(text)?,
-                Task::ForOfBody {operation,item,body}=>self.for_of_body(id,operation,item,body)?,
-                Task::ForOfEnd(op)=>self.for_of_end(id,op)?,
-                Task::TryBodyEnd(op) => self.try_body_end(id,op)?,
-                Task::TryCatchEnd(op) => self.try_catch_end(id,op)?,
-                Task::TryFinallyEnd(op) => self.try_finally_end(id,op)?,
+                Task::ForOfBody {
+                    operation,
+                    item,
+                    body,
+                } => self.for_of_body(id, operation, item, body)?,
+                Task::ForOfEnd(op) => self.for_of_end(id, op)?,
+                Task::TryBodyEnd(op) => self.try_body_end(id, op)?,
+                Task::TryCatchEnd(op) => self.try_catch_end(id, op)?,
+                Task::TryFinallyEnd(op) => self.try_finally_end(id, op)?,
                 Task::LoopTest {
                     operation,
                     condition,
@@ -767,9 +864,10 @@ impl Emitter<'_, '_, '_, '_, '_> {
                         operation.index()
                     ))?;
                 }
-                Task::LoopUpdate(operation) => {
-                    self.write(format_args!("ls_update{}: LS_NATIVE_UNUSED;\n", operation.index()))?
-                }
+                Task::LoopUpdate(operation) => self.write(format_args!(
+                    "ls_update{}: LS_NATIVE_UNUSED;\n",
+                    operation.index()
+                ))?,
                 Task::LoopEnd(operation) => self.write(format_args!(
                     "goto ls_test{};\nls_end{}: ;\n",
                     operation.index(),
@@ -780,7 +878,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
         debug_assert!(self.active_regions.is_empty());
         self.control_exits(id)?;
         self.text("}\n")?;
-        if suspended {self.suspension_factory(id)?;}
+        if suspended {
+            self.suspension_factory(id)?;
+        }
         Ok(())
     }
     fn operation(
@@ -795,8 +895,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
         let args = unit.operands(operation.operands).unwrap();
         let result = operation.result;
         let stored_result = result.filter(|value| matches!(self.plan.units[id.index()].values[value.index()], ValueStorage::Value(ty) if ty != NativeType::Void));
-        if matches!(operation.kind,OperationKind::Allocate {..}) {
-            if let Some(value)=result {if self.static_allocation(id,value)? {return Ok(());}}
+        if matches!(operation.kind, OperationKind::Allocate { .. }) {
+            if let Some(value) = result {
+                if self.static_allocation(id, value)? {
+                    return Ok(());
+                }
+            }
         }
         match &operation.kind {
             OperationKind::Constant(value) => {
@@ -847,17 +951,17 @@ impl Emitter<'_, '_, '_, '_, '_> {
             // `let x;`: the C local is declared at the function's start (see
             // `unit`); its first store gives it a value (R3).
             OperationKind::Declare(_) => {}
-            OperationKind::Enum { declaration, operation } => {
+            OperationKind::Enum {
+                declaration,
+                operation,
+            } => {
                 if let Some(result) = stored_result {
                     self.enum_operation(id, result, *declaration, *operation, args)?;
                 }
             }
             OperationKind::Initialize(cell) => {
                 if self.plan.boxed_cell(*cell) {
-                    self.write(format_args!(
-                        "ls_box_initialize{0}(ls_c{0},",
-                        cell.index()
-                    ))?;
+                    self.write(format_args!("ls_box_initialize{0}(ls_c{0},", cell.index()))?;
                     let ty = self.plan.value_type(self.plan.cell_storage(*cell));
                     self.converted(id, args[0], ty)?;
                     self.text(");\n")?;
@@ -892,7 +996,8 @@ impl Emitter<'_, '_, '_, '_, '_> {
                         self.assignment_start(id, destination, false)?;
                         self.write(format_args!(
                             "ls_array{array}_optional(ls_v{},ls_v{},&ls_temps)",
-                            receiver.index(), index.index()
+                            receiver.index(),
+                            index.index()
                         ))?;
                         return self.assignment_end(id, destination);
                     }
@@ -905,22 +1010,45 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 }
             }
             OperationKind::Store(place) => {
-                if let PlaceRecipe::Member {receiver,..}=self.plan.units[id.index()].places[place.index()].recipe {
-                    self.write(format_args!("if(!ls_native_mutable(ls_v{})) {{\n",receiver.index()))?;
-                    self.check_exception(id)?;self.text("}\n")?;
+                if let PlaceRecipe::Member { receiver, .. } =
+                    self.plan.units[id.index()].places[place.index()].recipe
+                {
+                    self.write(format_args!(
+                        "if(!ls_native_mutable(ls_v{})) {{\n",
+                        receiver.index()
+                    ))?;
+                    self.check_exception(id)?;
+                    self.text("}\n")?;
                 }
-                let captured=match self.plan.units[id.index()].places[place.index()].recipe {
-                    PlaceRecipe::Cell(cell) if self.plan.boxed_cell(cell) && !self.plan.reference_parameter(cell)=>Some(cell),
-                    _=>None,
+                let captured = match self.plan.units[id.index()].places[place.index()].recipe {
+                    PlaceRecipe::Cell(cell)
+                        if self.plan.boxed_cell(cell) && !self.plan.reference_parameter(cell) =>
+                    {
+                        Some(cell)
+                    }
+                    _ => None,
                 };
-                if let Some(cell)=captured {
-                    self.write(format_args!("ls_box_initialize{}(",cell.index()))?;
-                    self.box_pointer(id,cell)?; self.text(",")?;
-                    self.converted(id,args[0],self.plan.value_type(self.plan.cell_storage(cell)))?;
+                if let Some(cell) = captured {
+                    self.write(format_args!("ls_box_initialize{}(", cell.index()))?;
+                    self.box_pointer(id, cell)?;
+                    self.text(",")?;
+                    self.converted(
+                        id,
+                        args[0],
+                        self.plan.value_type(self.plan.cell_storage(cell)),
+                    )?;
                     self.text(");\n")?;
-                } else if matches!(self.plan.units[id.index()].places[place.index()].recipe, PlaceRecipe::Field { .. }) {
+                } else if matches!(
+                    self.plan.units[id.index()].places[place.index()].recipe,
+                    PlaceRecipe::Field { .. }
+                ) {
                     self.store_product_field(id, *place, args[0])?;
-                } else if let PlaceRecipe::Record { receiver, key, omit_absent } = self.plan.units[id.index()].places[place.index()].recipe {
+                } else if let PlaceRecipe::Record {
+                    receiver,
+                    key,
+                    omit_absent,
+                } = self.plan.units[id.index()].places[place.index()].recipe
+                {
                     self.write(format_args!("ls_shape_set(ls_v{},", receiver.index()))?;
                     self.record_key(key)?;
                     self.text(",")?;
@@ -941,7 +1069,8 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     self.converted(id, args[0], element)?;
                     self.write(format_args!(
                         ");\nelse ls_typed_set_{}(ls_value_to_typed({},ls_v{r}),ls_v{i},",
-                        binary::kind_name(kind),kind.bytes_per_element()
+                        binary::kind_name(kind),
+                        kind.bytes_per_element()
                     ))?;
                     self.converted(id, args[0], element)?;
                     self.text(");\n")?;
@@ -984,16 +1113,21 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 } else {
                     self.copy_value(id, Destination::Place(*place), args[0])?;
                 }
-                if let PlaceRecipe::Cell(cell)=self.plan.units[id.index()].places[place.index()].recipe {
+                if let PlaceRecipe::Cell(cell) =
+                    self.plan.units[id.index()].places[place.index()].recipe
+                {
                     if self.plan.cells[cell.index()].global_guard {
-                        self.write(format_args!("ls_ready{} = true;\n",cell.index()))?;
+                        self.write(format_args!("ls_ready{} = true;\n", cell.index()))?;
                     }
                 }
                 if let Some(result) = stored_result {
                     self.copy_value(id, Destination::Value(result), args[0])?;
                 }
             }
-            OperationKind::Allocate { kind: AllocationKind::Record(keys), .. } => {
+            OperationKind::Allocate {
+                kind: AllocationKind::Record(keys),
+                ..
+            } => {
                 let result = result.unwrap();
                 self.assignment_start(id, Destination::Value(result), true)?;
                 self.text("ls_record_new()")?;
@@ -1039,10 +1173,18 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 }
             }
             OperationKind::Intrinsic(ResolvedIntrinsic::Property(intrinsic))
-                if matches!(intrinsic, crate::primitive::Intrinsic::RegexSource | crate::primitive::Intrinsic::RegexFlags
-                    | crate::primitive::Intrinsic::RegexGlobal | crate::primitive::Intrinsic::RegexIgnoreCase
-                    | crate::primitive::Intrinsic::RegexMultiline | crate::primitive::Intrinsic::RegexDotAll
-                    | crate::primitive::Intrinsic::RegexSticky | crate::primitive::Intrinsic::RegexUnicode) => {
+                if matches!(
+                    intrinsic,
+                    crate::primitive::Intrinsic::RegexSource
+                        | crate::primitive::Intrinsic::RegexFlags
+                        | crate::primitive::Intrinsic::RegexGlobal
+                        | crate::primitive::Intrinsic::RegexIgnoreCase
+                        | crate::primitive::Intrinsic::RegexMultiline
+                        | crate::primitive::Intrinsic::RegexDotAll
+                        | crate::primitive::Intrinsic::RegexSticky
+                        | crate::primitive::Intrinsic::RegexUnicode
+                ) =>
+            {
                 self.regex_property(id, result.unwrap(), args[0], *intrinsic)?;
             }
             OperationKind::Intrinsic(ResolvedIntrinsic::Property(intrinsic))
@@ -1070,8 +1212,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     args[0].index()
                 ))?;
             }
-            OperationKind::Allocate { kind: AllocationKind::Instance { keys, .. } | AllocationKind::Object(keys), .. }
-                if self.plan.units[id.index()].values[result.unwrap().index()] == ValueStorage::Value(NativeType::Shape) => {
+            OperationKind::Allocate {
+                kind: AllocationKind::Instance { keys, .. } | AllocationKind::Object(keys),
+                ..
+            } if self.plan.units[id.index()].values[result.unwrap().index()]
+                == ValueStorage::Value(NativeType::Shape) =>
+            {
                 self.allocate_shape(id, result.unwrap(), keys, args)?;
             }
             OperationKind::Allocate {
@@ -1183,7 +1329,7 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     .constructor_unit(identity)
                     .expect("native plan admits the constructor");
                 self.text("{\n")?;
-                self.prepare_constructor_arguments(id,constructor,&args[1..])?;
+                self.prepare_constructor_arguments(id, constructor, &args[1..])?;
                 self.allocate_empty_object(id, result, class)?;
                 self.write(format_args!(
                     "ls_fn{}(ls_v{}",
@@ -1206,17 +1352,26 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     .expect("native plan admits the base constructor");
                 let instance = data.parameters[0];
                 self.text("{\n")?;
-                self.prepare_constructor_arguments(id,constructor,args)?;
+                self.prepare_constructor_arguments(id, constructor, args)?;
                 self.write(format_args!("ls_fn{}(", constructor.index()))?;
                 self.cell_place(id, instance)?;
                 self.constructor_call_arguments(id, constructor, args)?;
                 self.text("}\n")?;
             }
             OperationKind::ClosedClassTest(identity) => {
-                let class = self.plan.program.class_index(*identity).expect("checked closed class identity");
+                let class = self
+                    .plan
+                    .program
+                    .class_index(*identity)
+                    .expect("checked closed class identity");
                 self.class_type_test(id, result.unwrap(), args[0], class)?;
             }
-            OperationKind::TypeTest(target) if super::schema::is_shape(self.plan.program, &self.plan.program.types[target.index()]) => {
+            OperationKind::TypeTest(target)
+                if super::schema::is_shape(
+                    self.plan.program,
+                    &self.plan.program.types[target.index()],
+                ) =>
+            {
                 self.shape_test(id, result.unwrap(), args[0], *target)?;
             }
             OperationKind::TypeTest(target) => {
@@ -1244,9 +1399,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     return Ok(());
                 }
                 match self.plan.units[id.index()].values[args[0].index()] {
-                    ValueStorage::Value(NativeType::Dynamic(_)) if *nullish => self.write(format_args!(
-                        "ls_v{result} = ls_v{}.tag == LS_NULL;\n",args[0].index()
-                    ))?,
+                    ValueStorage::Value(NativeType::Dynamic(_)) if *nullish => self.write(
+                        format_args!("ls_v{result} = ls_v{}.tag == LS_NULL;\n", args[0].index()),
+                    )?,
                     ValueStorage::Value(NativeType::Callable(_)) => self.write(format_args!(
                         "ls_v{result} = ls_v{}.code == NULL;\n",
                         args[0].index()
@@ -1267,8 +1422,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
             // The native plan proves initialization and static addressability
             // at this exact schedule position. No leaf read/coercion is needed.
             OperationKind::CheckPlace(place) => {
-                if let PlaceRecipe::Field { base, .. } = self.plan.units[id.index()].places[place.index()].recipe {
-                    self.text("(void)(")?; self.place(id, base)?; self.text(");\n")?;
+                if let PlaceRecipe::Field { base, .. } =
+                    self.plan.units[id.index()].places[place.index()].recipe
+                {
+                    self.text("(void)(")?;
+                    self.place(id, base)?;
+                    self.text(");\n")?;
                 }
             }
             OperationKind::PrepareCall(call) => {
@@ -1351,17 +1510,27 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 }
                 self.region(*test, Some(op))?;
             }
-            OperationKind::ForOf {item,body}=>self.for_of(id,op,*item,*body,args[0])?,
-            OperationKind::Await=>self.await_value(id,op,args[0],result.unwrap())?,
-            OperationKind::Yield {delegate}=>self.yield_value(id,op,args[0],*delegate)?,
-            OperationKind::Try {body,catch,finally} => self.start_try(id,op,*body,*catch,*finally,enclosing_loop)?,
+            OperationKind::ForOf { item, body } => self.for_of(id, op, *item, *body, args[0])?,
+            OperationKind::Await => self.await_value(id, op, args[0], result.unwrap())?,
+            OperationKind::Yield { delegate } => self.yield_value(id, op, args[0], *delegate)?,
+            OperationKind::Try {
+                body,
+                catch,
+                finally,
+            } => self.start_try(id, op, *body, *catch, *finally, enclosing_loop)?,
             OperationKind::Throw => {
                 self.text("ls_native_throw(")?;
-                self.converted(id,args[0],NativeType::Dynamic(Tagged::ANY))?;
+                self.converted(id, args[0], NativeType::Dynamic(Tagged::ANY))?;
                 self.text(");\n")?;
-                self.complete(id,Completion::Throw)?;
+                self.complete(id, Completion::Throw)?;
             }
-            OperationKind::Return if !self.try_frames.is_empty() || unit.suspension!=Suspension::None || !self.plan.units[id.index()].iterators.is_empty() => self.defer_return(id,args.first().copied())?,
+            OperationKind::Return
+                if !self.try_frames.is_empty()
+                    || unit.suspension != Suspension::None
+                    || !self.plan.units[id.index()].iterators.is_empty() =>
+            {
+                self.defer_return(id, args.first().copied())?
+            }
             OperationKind::Return if self.plan.needs_callable_runtime() => {
                 self.return_value(id, args.first().copied())?;
             }
@@ -1376,7 +1545,14 @@ impl Emitter<'_, '_, '_, '_, '_> {
             }
             OperationKind::Break | OperationKind::Continue => {
                 let enclosing = enclosing_loop.expect("verified loop completion");
-                self.complete(id,if matches!(operation.kind,OperationKind::Break) {Completion::Break(enclosing)} else {Completion::Continue(enclosing)})?;
+                self.complete(
+                    id,
+                    if matches!(operation.kind, OperationKind::Break) {
+                        Completion::Break(enclosing)
+                    } else {
+                        Completion::Continue(enclosing)
+                    },
+                )?;
             }
             _ => unreachable!("native plan validates every supported recipe before emission"),
         }
@@ -1404,9 +1580,14 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     self.text(")")?;
                     break;
                 }
-                PlaceRecipe::TaskMethod {..}=>unreachable!("task methods are only prepared call targets"),
+                PlaceRecipe::TaskMethod { .. } => {
+                    unreachable!("task methods are only prepared call targets")
+                }
                 PlaceRecipe::RegexLastIndex { receiver } => {
-                    self.write(format_args!("((ls_regex *)ls_v{})->last_index", receiver.index()))?;
+                    self.write(format_args!(
+                        "((ls_regex *)ls_v{})->last_index",
+                        receiver.index()
+                    ))?;
                     break;
                 }
                 PlaceRecipe::Member {
@@ -1441,7 +1622,11 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     break;
                 }
                 PlaceRecipe::StringElement { receiver, index } => {
-                    self.write(format_args!("ls_string_index(ls_v{},ls_v{})", receiver.index(),index.index()))?;
+                    self.write(format_args!(
+                        "ls_string_index(ls_v{},ls_v{})",
+                        receiver.index(),
+                        index.index()
+                    ))?;
                     break;
                 }
                 PlaceRecipe::TypedElement {
@@ -1470,15 +1655,22 @@ impl Emitter<'_, '_, '_, '_, '_> {
                     break;
                 }
                 PlaceRecipe::Field { base, slot, unbox } => {
-                    if let Some(index) = unbox { self.write(format_args!("ls_value_to_t{index}("))?; }
-                    self.budget
-                        .push(AllocationClass::Scratch, &mut self.field_path, (slot, unbox))?;
+                    if let Some(index) = unbox {
+                        self.write(format_args!("ls_value_to_t{index}("))?;
+                    }
+                    self.budget.push(
+                        AllocationClass::Scratch,
+                        &mut self.field_path,
+                        (slot, unbox),
+                    )?;
                     place = base;
                 }
             }
         }
         while let Some((slot, unbox)) = self.field_path.pop() {
-            if unbox.is_some() { self.text(")")?; }
+            if unbox.is_some() {
+                self.text(")")?;
+            }
             self.write(format_args!(".ls_f{slot}"))?;
         }
         Ok(())
@@ -1586,16 +1778,28 @@ impl Emitter<'_, '_, '_, '_, '_> {
             )),
         }
     }
-    fn prepare_constructor_arguments(&mut self,unit:UnitId,constructor:UnitId,args:&[ValueId])->Result<(),NativeError> {
-        let signature=self.plan.signature_for_unit(constructor);
-        let mut checked=false;
-        for (index,&value) in args.iter().enumerate() {
-            let to=self.plan.signatures[signature].parameters[index+1];
-            checked|=self.plan.conversion_can_raise(self.plan.value_type(self.plan.units[unit.index()].values[value.index()]),to);
+    fn prepare_constructor_arguments(
+        &mut self,
+        unit: UnitId,
+        constructor: UnitId,
+        args: &[ValueId],
+    ) -> Result<(), NativeError> {
+        let signature = self.plan.signature_for_unit(constructor);
+        let mut checked = false;
+        for (index, &value) in args.iter().enumerate() {
+            let to = self.plan.signatures[signature].parameters[index + 1];
+            checked |= self.plan.conversion_can_raise(
+                self.plan
+                    .value_type(self.plan.units[unit.index()].values[value.index()]),
+                to,
+            );
             self.write(format_args!("{to} ls_ctor_argument{index} = "))?;
-            self.converted_argument(unit,value,signature,index+1)?; self.text(";\n")?;
+            self.converted_argument(unit, value, signature, index + 1)?;
+            self.text(";\n")?;
         }
-        if checked {self.check_exception(unit)?;}
+        if checked {
+            self.check_exception(unit)?;
+        }
         Ok(())
     }
     /// Presence remains separate from already converted physical arguments.
@@ -1615,14 +1819,20 @@ impl Emitter<'_, '_, '_, '_, '_> {
             self.write(format_args!(",({parameter}){{0}}"))?;
         }
         if self.plan.signatures[signature].has_optional() {
-            let mut missing=vec!["false".to_owned()];
-            for (index,value) in args.iter().enumerate() {
-                let ty=self.plan.value_type(self.plan.units[unit.index()].values[value.index()]);
-                missing.push(if self.plan.signatures[signature].source.params[index+1].optional {
-                    self.absent_argument(&format!("ls_v{}",value.index()),ty)
-                } else {"false".to_owned()});
+            let mut missing = vec!["false".to_owned()];
+            for (index, value) in args.iter().enumerate() {
+                let ty = self
+                    .plan
+                    .value_type(self.plan.units[unit.index()].values[value.index()]);
+                missing.push(
+                    if self.plan.signatures[signature].source.params[index + 1].optional {
+                        self.absent_argument(&format!("ls_v{}", value.index()), ty)
+                    } else {
+                        "false".to_owned()
+                    },
+                );
             }
-            self.argument_presence(args.len()+1,&missing)?;
+            self.argument_presence(args.len() + 1, &missing)?;
         }
         self.text(
             ");
@@ -1638,7 +1848,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
         let data = self.plan.program.unit(unit).unwrap();
         let args = data.arguments(data.calls[call.index()].arguments).unwrap();
         let target = self.plan.units[unit.index()].calls[call.index()];
-        if matches!(target,PreparedTarget::TaskBuiltin(_)|PreparedTarget::TaskMethod {..}) {return self.task_call(unit,call,result.unwrap(),target);}
+        if matches!(
+            target,
+            PreparedTarget::TaskBuiltin(_) | PreparedTarget::TaskMethod { .. }
+        ) {
+            return self.task_call(unit, call, result.unwrap(), target);
+        }
         if let PreparedTarget::RecordBuiltin(builtin) = target {
             return self.record_builtin(unit, call, result.unwrap(), builtin);
         }
@@ -1647,15 +1862,19 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 unreachable!("native checked views take a value")
             };
             let destination = Destination::Value(result.unwrap());
-            let actual=self.plan.units[unit.index()].values[value.index()];
-            let from=self.plan.value_type(actual);
-            let to=self.destination_type(unit,destination);
-            if !self.plan.compatible(ValueStorage::Value(to),actual) && !self.plan.callable_view(from,to)
-                && !matches!((from,to),(NativeType::Object(_),NativeType::Object(_))) {
-                let (prefix,suffix)=Self::conversion(NativeType::Dynamic(Tagged::ANY),to);
-                self.assignment_start(unit,destination,false)?;self.text(&prefix)?;
-                self.converted(unit,value,NativeType::Dynamic(Tagged::ANY))?;self.text(suffix)?;
-                return self.assignment_end(unit,destination);
+            let actual = self.plan.units[unit.index()].values[value.index()];
+            let from = self.plan.value_type(actual);
+            let to = self.destination_type(unit, destination);
+            if !self.plan.compatible(ValueStorage::Value(to), actual)
+                && !self.plan.callable_view(from, to)
+                && !matches!((from, to), (NativeType::Object(_), NativeType::Object(_)))
+            {
+                let (prefix, suffix) = Self::conversion(NativeType::Dynamic(Tagged::ANY), to);
+                self.assignment_start(unit, destination, false)?;
+                self.text(&prefix)?;
+                self.converted(unit, value, NativeType::Dynamic(Tagged::ANY))?;
+                self.text(suffix)?;
+                return self.assignment_end(unit, destination);
             }
             return self.copy_value(unit, destination, value);
         }
@@ -1716,12 +1935,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
         if let PreparedTarget::CollectionMethod { receiver, method } = target {
             return self.collection_method(unit, call, result.unwrap(), receiver, method);
         }
-        let checked_callable=match target {
-            PreparedTarget::Callable {callee,..}=>Some(format!("ls_v{}",callee.index())),
-            PreparedTarget::Placed {..}=>Some(format!("ls_pc{}",call.index())),
-            _=>None,
+        let checked_callable = match target {
+            PreparedTarget::Callable { callee, .. } => Some(format!("ls_v{}", callee.index())),
+            PreparedTarget::Placed { .. } => Some(format!("ls_pc{}", call.index())),
+            _ => None,
         };
-        if let Some(name)=checked_callable {
+        if let Some(name) = checked_callable {
             self.write(format_args!("if (!{name}.code) ls_native_raise_error(\"TypeError\",\"value is not callable\");\n"))?;
             self.check_exception(unit)?;
         }
@@ -1739,7 +1958,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
             _ => signature.map(|signature| self.plan.signatures[signature].result),
         };
         let product_result = match (produced, storage) {
-            (Some(from), Some(ValueStorage::Value(to))) if to!=NativeType::Void && from!=to => Some((from,to)),
+            (Some(from), Some(ValueStorage::Value(to))) if to != NativeType::Void && from != to => {
+                Some((from, to))
+            }
             _ => None,
         };
         let (prefix, suffix) = match (produced, storage) {
@@ -1755,18 +1976,35 @@ impl Emitter<'_, '_, '_, '_, '_> {
         // Complete checked conversions before invoking user code. A failing
         // typed view must never call the callee with an inert error sentinel.
         self.text("{\n")?;
-        for (index,argument) in args.iter().enumerate() {
-            if let (CallArgument::Value(value),Some(parameter))=(*argument,parameter_type(self.plan,index)) {
+        for (index, argument) in args.iter().enumerate() {
+            if let (CallArgument::Value(value), Some(parameter)) =
+                (*argument, parameter_type(self.plan, index))
+            {
                 self.write(format_args!("{parameter} ls_argument{index} = "))?;
-                if let Some(signature)=signature.filter(|_| !matches!(target,PreparedTarget::Host {..})) {
-                    self.converted_argument(unit,value,signature,index)?;
-                } else {self.converted(unit,value,parameter)?;}
+                if let Some(signature) =
+                    signature.filter(|_| !matches!(target, PreparedTarget::Host { .. }))
+                {
+                    self.converted_argument(unit, value, signature, index)?;
+                } else {
+                    self.converted(unit, value, parameter)?;
+                }
                 self.text(";\n")?;
             }
         }
-        if args.iter().enumerate().any(|(i,arg)|match (arg,parameter_type(self.plan,i)) {
-            (CallArgument::Value(value),Some(to))=>self.plan.conversion_can_raise(self.plan.value_type(self.plan.units[unit.index()].values[value.index()]),to),_=>false,
-        }) {self.check_exception(unit)?;}
+        if args
+            .iter()
+            .enumerate()
+            .any(|(i, arg)| match (arg, parameter_type(self.plan, i)) {
+                (CallArgument::Value(value), Some(to)) => self.plan.conversion_can_raise(
+                    self.plan
+                        .value_type(self.plan.units[unit.index()].values[value.index()]),
+                    to,
+                ),
+                _ => false,
+            })
+        {
+            self.check_exception(unit)?;
+        }
         if let Some((from, _)) = product_result {
             self.write(format_args!("{{\n{from} ls_call_result = "))?;
         } else {
@@ -1825,7 +2063,10 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 true
             }
             PreparedTarget::CharCodeAtNumber { receiver } => {
-                self.write(format_args!("ls_char_code_at_number(ls_v{}", receiver.index()))?;
+                self.write(format_args!(
+                    "ls_char_code_at_number(ls_v{}",
+                    receiver.index()
+                ))?;
                 true
             }
             PreparedTarget::CharAt { receiver } => {
@@ -1845,7 +2086,8 @@ impl Emitter<'_, '_, '_, '_, '_> {
             }
             PreparedTarget::Print
             | PreparedTarget::RecordBuiltin(_)
-            | PreparedTarget::TaskBuiltin(_) | PreparedTarget::TaskMethod {..}
+            | PreparedTarget::TaskBuiltin(_)
+            | PreparedTarget::TaskMethod { .. }
             | PreparedTarget::Assume
             | PreparedTarget::ArrayMethod { .. }
             | PreparedTarget::ScalarMethod { .. }
@@ -1888,11 +2130,24 @@ impl Emitter<'_, '_, '_, '_, '_> {
             signature.filter(|_| !matches!(target, PreparedTarget::Host { .. }))
         {
             if self.plan.signatures[signature].has_optional() {
-                let missing=args.iter().enumerate().map(|(index,argument)| match argument {
-                    CallArgument::Value(value) if self.plan.signatures[signature].source.params[index].optional=>self.absent_argument(&format!("ls_v{}",value.index()),self.plan.value_type(self.plan.units[unit.index()].values[value.index()])),
-                    _=>"false".to_owned(),
-                }).collect::<Vec<_>>();
-                self.argument_presence(args.len(),&missing)?;
+                let missing = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, argument)| match argument {
+                        CallArgument::Value(value)
+                            if self.plan.signatures[signature].source.params[index].optional =>
+                        {
+                            self.absent_argument(
+                                &format!("ls_v{}", value.index()),
+                                self.plan.value_type(
+                                    self.plan.units[unit.index()].values[value.index()],
+                                ),
+                            )
+                        }
+                        _ => "false".to_owned(),
+                    })
+                    .collect::<Vec<_>>();
+                self.argument_presence(args.len(), &missing)?;
             }
         }
         if floating {
@@ -1912,20 +2167,22 @@ impl Emitter<'_, '_, '_, '_, '_> {
             self.write(format_args!("({to}){{0}}"))?;
             self.assignment_end(unit, Destination::Value(result.unwrap()))?;
             self.text("}\n")?;
-            if let Some(drop) = from.release("ls_call_result") { self.text(&drop)?; }
+            if let Some(drop) = from.release("ls_call_result") {
+                self.text(&drop)?;
+            }
             self.text("}\n")?;
         } else {
-        self.text(suffix)?;
-        let mut ended = false;
-        if let Some(ValueStorage::Value(ty)) = storage {
-            if ty != NativeType::Void {
-                self.assignment_end(unit, Destination::Value(result.unwrap()))?;
-                ended = true;
+            self.text(suffix)?;
+            let mut ended = false;
+            if let Some(ValueStorage::Value(ty)) = storage {
+                if ty != NativeType::Void {
+                    self.assignment_end(unit, Destination::Value(result.unwrap()))?;
+                    ended = true;
+                }
             }
-        }
-        if !ended {
-            self.text(";\n")?;
-        }
+            if !ended {
+                self.text(";\n")?;
+            }
         }
         if let PreparedTarget::Placed { signature, .. } = target {
             self.write(format_args!(

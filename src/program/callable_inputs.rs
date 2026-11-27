@@ -508,20 +508,30 @@ impl CallableInputs {
                                 // A private immutable alias has the same callable ABI.
                                 // Follow every read and stamp its storage dependencies;
                                 // a write, export or opaque use still poisons the proof.
-                                if let ValueUse::Operand { operation: init, position: 0 } = *usage {
+                                if let ValueUse::Operand {
+                                    operation: init,
+                                    position: 0,
+                                } = *usage
+                                {
                                     let initial = &caller.operations[init.index()];
                                     if let OperationKind::Initialize(alias) = initial.kind {
                                         let target = &program.cells[alias.index()];
-                                        if target.owner != unit || target.region != initial.region
-                                            || target.binding == CellBinding::Foreign || target.reassigned
+                                        if target.owner != unit
+                                            || target.region != initial.region
+                                            || target.binding == CellBinding::Foreign
+                                            || target.reassigned
                                             || target.ty != storage.ty
                                             || caller.operands(initial.operands) != Some(&[value])
                                         {
-                                            return Err(Stop::Unknown(UnknownReason::Initialization));
+                                            return Err(Stop::Unknown(
+                                                UnknownReason::Initialization,
+                                            ));
                                         }
                                         admission.work(pending.len())?;
                                         if pending.iter().any(|&(known, _, _)| known == alias) {
-                                            return Err(Stop::Unknown(UnknownReason::Initialization));
+                                            return Err(Stop::Unknown(
+                                                UnknownReason::Initialization,
+                                            ));
                                         }
                                         admission.push(&mut pending, (alias, unit, init))?;
                                         continue;
@@ -540,13 +550,13 @@ impl CallableInputs {
                                 {
                                     return Err(Stop::Unknown(UnknownReason::UnsupportedCall));
                                 }
-                                let call = uses
-                                    .unit(unit)
-                                    .unwrap()
-                                    .call_operation(target)
-                                    .ok_or_else(|| admission.invalid("callable invocation index"))?;
+                                let call =
+                                    uses.unit(unit).unwrap().call_operation(target).ok_or_else(
+                                        || admission.invalid("callable invocation index"),
+                                    )?;
                                 let invocation = &caller.operations[call.index()];
-                                if !matches!(invocation.kind,OperationKind::Call(id) if id==target) {
+                                if !matches!(invocation.kind,OperationKind::Call(id) if id==target)
+                                {
                                     return Err(Stop::Unknown(UnknownReason::UnsupportedCall));
                                 }
                                 if site.contract.signature != Some(storage.ty)

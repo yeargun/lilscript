@@ -102,25 +102,43 @@ impl CompilationContract {
         budget: &mut crate::output_budget::AllocationBudget<'_>,
     ) -> Result<Self, crate::output_budget::AllocationError> {
         use crate::output_budget::AllocationClass::Retained;
-        let Self::JavaScript { language, preserved_properties, delivery } = self else {
+        let Self::JavaScript {
+            language,
+            preserved_properties,
+            delivery,
+        } = self
+        else {
             return Ok(self.clone());
         };
-        fn strings(values: &[String], budget: &mut crate::output_budget::AllocationBudget<'_>)
-            -> Result<Vec<String>, crate::output_budget::AllocationError> {
+        fn strings(
+            values: &[String],
+            budget: &mut crate::output_budget::AllocationBudget<'_>,
+        ) -> Result<Vec<String>, crate::output_budget::AllocationError> {
             let mut result = budget.vector(Retained, values.len())?;
-            for value in values { result.push(budget.string(Retained, value)?); }
-            Ok(result)
-        }
-        fn pairs(values: &[(String, String)], budget: &mut crate::output_budget::AllocationBudget<'_>)
-            -> Result<Vec<(String, String)>, crate::output_budget::AllocationError> {
-            let mut result = budget.vector(Retained, values.len())?;
-            for (key, value) in values {
-                result.push((budget.string(Retained, key)?, budget.string(Retained, value)?));
+            for value in values {
+                result.push(budget.string(Retained, value)?);
             }
             Ok(result)
         }
-        let mut optional = |value: &Option<String>| value.as_ref()
-            .map(|value| budget.string(Retained, value)).transpose();
+        fn pairs(
+            values: &[(String, String)],
+            budget: &mut crate::output_budget::AllocationBudget<'_>,
+        ) -> Result<Vec<(String, String)>, crate::output_budget::AllocationError> {
+            let mut result = budget.vector(Retained, values.len())?;
+            for (key, value) in values {
+                result.push((
+                    budget.string(Retained, key)?,
+                    budget.string(Retained, value)?,
+                ));
+            }
+            Ok(result)
+        }
+        let mut optional = |value: &Option<String>| {
+            value
+                .as_ref()
+                .map(|value| budget.string(Retained, value))
+                .transpose()
+        };
         let entry_names = optional(&delivery.entry_names)?;
         let chunk_names = optional(&delivery.chunk_names)?;
         let module_names = optional(&delivery.module_names)?;
@@ -131,9 +149,12 @@ impl CompilationContract {
             preserved_properties: strings(preserved_properties, budget)?,
             delivery: DeliveryContract {
                 select: strings(&delivery.select, budget)?,
-                entry_names, chunk_names, module_names,
+                entry_names,
+                chunk_names,
+                module_names,
                 container: ContainerContract {
-                    global, source_root,
+                    global,
+                    source_root,
                     globals: pairs(&delivery.container.globals, budget)?,
                     external_specifiers: pairs(&delivery.container.external_specifiers, budget)?,
                     ..delivery.container
@@ -235,21 +256,62 @@ pub struct ContainerContract {
     pub strict: bool,
 }
 impl ContainerContract {
-    pub fn strings(&self) -> impl Iterator<Item=&String> {
-        self.global.iter().chain(self.source_root.iter()).chain(self.globals.iter().chain(&self.external_specifiers).flat_map(|(key,value)| [key,value]))
+    pub fn strings(&self) -> impl Iterator<Item = &String> {
+        self.global.iter().chain(self.source_root.iter()).chain(
+            self.globals
+                .iter()
+                .chain(&self.external_specifiers)
+                .flat_map(|(key, value)| [key, value]),
+        )
     }
     pub(crate) fn external_specifier<'a>(&'a self, source: &'a str) -> &'a str {
-        self.external_specifiers.iter().find(|(known,_)| known == source).map_or(source,|(_,target)|target)
+        self.external_specifiers
+            .iter()
+            .find(|(known, _)| known == source)
+            .map_or(source, |(_, target)| target)
     }
-    pub(crate) fn clone_in(&self, budget: &mut crate::output_budget::AllocationBudget<'_>) -> Result<Self, crate::output_budget::AllocationError> {
+    pub(crate) fn clone_in(
+        &self,
+        budget: &mut crate::output_budget::AllocationBudget<'_>,
+    ) -> Result<Self, crate::output_budget::AllocationError> {
         use crate::output_budget::AllocationClass::Retained;
-        let mut globals=budget.vector(Retained,self.globals.len())?;
-        for (key,value) in &self.globals { globals.push((budget.string(Retained,key)?,budget.string(Retained,value)?)); }
-        let mut external_specifiers=budget.vector(Retained,self.external_specifiers.len())?;
-        for (key,value) in &self.external_specifiers { external_specifiers.push((budget.string(Retained,key)?,budget.string(Retained,value)?)); }
-        Ok(Self { global:self.global.as_ref().map(|s| budget.string(Retained,s)).transpose()?,globals,external_specifiers,
-            source_maps:self.source_maps,sources_content:self.sources_content,source_root:self.source_root.as_ref().map(|s|budget.string(Retained,s)).transpose()?,
-            annotations:self.annotations,lazy_functions:self.lazy_functions,global_binding:self.global_binding, es_module_marker:self.es_module_marker,exports:self.exports,default_interop:self.default_interop,strict:self.strict })
+        let mut globals = budget.vector(Retained, self.globals.len())?;
+        for (key, value) in &self.globals {
+            globals.push((
+                budget.string(Retained, key)?,
+                budget.string(Retained, value)?,
+            ));
+        }
+        let mut external_specifiers = budget.vector(Retained, self.external_specifiers.len())?;
+        for (key, value) in &self.external_specifiers {
+            external_specifiers.push((
+                budget.string(Retained, key)?,
+                budget.string(Retained, value)?,
+            ));
+        }
+        Ok(Self {
+            global: self
+                .global
+                .as_ref()
+                .map(|s| budget.string(Retained, s))
+                .transpose()?,
+            globals,
+            external_specifiers,
+            source_maps: self.source_maps,
+            sources_content: self.sources_content,
+            source_root: self
+                .source_root
+                .as_ref()
+                .map(|s| budget.string(Retained, s))
+                .transpose()?,
+            annotations: self.annotations,
+            lazy_functions: self.lazy_functions,
+            global_binding: self.global_binding,
+            es_module_marker: self.es_module_marker,
+            exports: self.exports,
+            default_interop: self.default_interop,
+            strict: self.strict,
+        })
     }
 }
 
@@ -805,37 +867,52 @@ impl ResolvedPolicy {
     }
     pub(crate) fn with_native_static_data(mut self, enabled: bool) -> Self {
         if matches!(self.contract, CompilationContract::Native { .. }) {
-            self.native_static_data=enabled;
-            self.fingerprint=Sha256::digest(self.receipt().to_string().as_bytes()).into();
+            self.native_static_data = enabled;
+            self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         }
         self
     }
-    pub fn native_static_data(&self)->bool {self.native_static_data}
+    pub fn native_static_data(&self) -> bool {
+        self.native_static_data
+    }
     pub(crate) fn with_native_stack_storage(mut self, enabled: bool) -> Self {
         if matches!(self.contract, CompilationContract::Native { .. }) {
             self.native_stack_storage = enabled;
-            self.fingerprint=Sha256::digest(self.receipt().to_string().as_bytes()).into();
+            self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         }
         self
     }
-    pub fn native_stack_storage(&self) -> bool {self.native_stack_storage}
+    pub fn native_stack_storage(&self) -> bool {
+        self.native_stack_storage
+    }
     pub(crate) fn with_native_generic_specialization(mut self, enabled: bool) -> Self {
         if matches!(self.contract, CompilationContract::Native { .. }) {
-            self.native_generic_specialization=enabled;
-            self.fingerprint=Sha256::digest(self.receipt().to_string().as_bytes()).into();
+            self.native_generic_specialization = enabled;
+            self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         }
         self
     }
-    pub fn native_generic_specialization(&self)->bool {self.native_generic_specialization}
-    pub(crate) fn with_native_interface(mut self,artifact:crate::config::NativeArtifact,prefix:String)->Self {
-        if matches!(self.contract,CompilationContract::Native {..}) {
-            self.native_artifact=artifact;self.native_symbol_prefix=prefix;
-            self.fingerprint=Sha256::digest(self.receipt().to_string().as_bytes()).into();
+    pub fn native_generic_specialization(&self) -> bool {
+        self.native_generic_specialization
+    }
+    pub(crate) fn with_native_interface(
+        mut self,
+        artifact: crate::config::NativeArtifact,
+        prefix: String,
+    ) -> Self {
+        if matches!(self.contract, CompilationContract::Native { .. }) {
+            self.native_artifact = artifact;
+            self.native_symbol_prefix = prefix;
+            self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         }
         self
     }
-    pub fn native_artifact(&self)->crate::config::NativeArtifact {self.native_artifact}
-    pub fn native_symbol_prefix(&self)->&str {&self.native_symbol_prefix}
+    pub fn native_artifact(&self) -> crate::config::NativeArtifact {
+        self.native_artifact
+    }
+    pub fn native_symbol_prefix(&self) -> &str {
+        &self.native_symbol_prefix
+    }
     pub(crate) fn with_native_cycle_threshold(mut self, threshold: u32) -> Self {
         if matches!(self.contract, CompilationContract::Native { .. }) {
             self.native_cycle_threshold = threshold;
@@ -850,14 +927,22 @@ impl ResolvedPolicy {
         }
         self
     }
-    pub fn native_regex_limits(&self) -> (u32, u64) { self.native_regex_limits }
-    pub fn native_cycle_threshold(&self) -> u32 { self.native_cycle_threshold }
-    pub fn cache(&self) -> &crate::config::CacheConfig { &self.cache }
+    pub fn native_regex_limits(&self) -> (u32, u64) {
+        self.native_regex_limits
+    }
+    pub fn native_cycle_threshold(&self) -> u32 {
+        self.native_cycle_threshold
+    }
+    pub fn cache(&self) -> &crate::config::CacheConfig {
+        &self.cache
+    }
     pub(crate) fn with_execution(mut self, execution: crate::config::ExecutionConfig) -> Self {
         self.execution = execution;
         self
     }
-    pub fn execution(&self) -> crate::config::ExecutionConfig { self.execution }
+    pub fn execution(&self) -> crate::config::ExecutionConfig {
+        self.execution
+    }
 
     pub fn source_contract(&self) -> crate::config::LanguageConfig {
         self.source_contract
@@ -867,13 +952,17 @@ impl ResolvedPolicy {
         self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         self
     }
-    pub fn hosts(&self) -> &crate::config::HostConfig { &self.hosts }
+    pub fn hosts(&self) -> &crate::config::HostConfig {
+        &self.hosts
+    }
     pub(crate) fn with_defines(mut self, defines: crate::config::Defines) -> Self {
         self.defines = defines;
         self.fingerprint = Sha256::digest(self.receipt().to_string().as_bytes()).into();
         self
     }
-    pub fn defines(&self) -> &crate::config::Defines { &self.defines }
+    pub fn defines(&self) -> &crate::config::Defines {
+        &self.defines
+    }
     pub fn contract(&self) -> &CompilationContract {
         &self.contract
     }
@@ -914,20 +1003,29 @@ impl ResolvedPolicy {
         lower.effort -= 1;
         for id in TacticId::ALL {
             let tactic = &mut lower.tactics[id as usize];
-            if tactic.permission == TacticPermission::Auto && lower.effort < id.spec().minimum_effort {
+            if tactic.permission == TacticPermission::Auto
+                && lower.effort < id.spec().minimum_effort
+            {
                 tactic.enabled = false;
             }
         }
         loop {
             let mut changed = false;
             for id in TacticId::ALL {
-                if lower.tactics[id as usize].enabled && id.spec().prerequisites.iter()
-                    .any(|required| !lower.tactics[*required as usize].enabled) {
+                if lower.tactics[id as usize].enabled
+                    && id
+                        .spec()
+                        .prerequisites
+                        .iter()
+                        .any(|required| !lower.tactics[*required as usize].enabled)
+                {
                     lower.tactics[id as usize].enabled = false;
                     changed = true;
                 }
             }
-            if !changed { break; }
+            if !changed {
+                break;
+            }
         }
         let structural = StructuralSchedule::at(lower.effort);
         let [proposals, probes, candidates, bytes, width] = self.effort_overrides;
@@ -1593,28 +1691,30 @@ impl BudgetLedger {
         units: u64,
     ) -> Result<(), BudgetError> {
         let result = (|| {
-        self.check_deadline()?;
-        if domain == WorkDomain::Optional
-            && matches!(self.phase, BudgetPhase::PreparingBaseline { .. })
-        {
-            return Err(BudgetError::BaselineNotSealed);
-        }
-        let (index, limit) = match domain {
-            WorkDomain::Baseline => (0, self.baseline_work_limit),
-            WorkDomain::Optional => (1, self.optional_work_limit),
-        };
-        let next = self.work_used[index]
-            .checked_add(units)
-            .filter(|n| *n <= limit)
-            .ok_or(BudgetError::WorkExhausted(domain))?;
-        let by_kind = self.work_by_kind[kind as usize]
-            .checked_add(units)
-            .ok_or(BudgetError::WorkExhausted(domain))?;
-        self.work_used[index] = next;
-        self.work_by_kind[kind as usize] = by_kind;
-        Ok(())
+            self.check_deadline()?;
+            if domain == WorkDomain::Optional
+                && matches!(self.phase, BudgetPhase::PreparingBaseline { .. })
+            {
+                return Err(BudgetError::BaselineNotSealed);
+            }
+            let (index, limit) = match domain {
+                WorkDomain::Baseline => (0, self.baseline_work_limit),
+                WorkDomain::Optional => (1, self.optional_work_limit),
+            };
+            let next = self.work_used[index]
+                .checked_add(units)
+                .filter(|n| *n <= limit)
+                .ok_or(BudgetError::WorkExhausted(domain))?;
+            let by_kind = self.work_by_kind[kind as usize]
+                .checked_add(units)
+                .ok_or(BudgetError::WorkExhausted(domain))?;
+            self.work_used[index] = next;
+            self.work_by_kind[kind as usize] = by_kind;
+            Ok(())
         })();
-        if result.is_err() { self.record_refusal(); }
+        if result.is_err() {
+            self.record_refusal();
+        }
         result
     }
     pub fn charge_analysis(
@@ -1633,7 +1733,9 @@ impl BudgetLedger {
     }
     pub fn retain(&mut self, domain: WorkDomain, bytes: u64) -> Result<(), BudgetError> {
         let result = self.retain_inner(domain, bytes);
-        if result.is_err() { self.record_refusal(); }
+        if result.is_err() {
+            self.record_refusal();
+        }
         result
     }
     fn retain_inner(&mut self, domain: WorkDomain, bytes: u64) -> Result<(), BudgetError> {
@@ -1669,7 +1771,9 @@ impl BudgetLedger {
         self.peak_memory = self
             .peak_memory
             .max(self.memory_used[0] + self.memory_used[1]);
-        if let Some(recording) = &mut self.recording { recording.retain(domain, bytes); }
+        if let Some(recording) = &mut self.recording {
+            recording.retain(domain, bytes);
+        }
         Ok(())
     }
     pub fn release(&mut self, domain: WorkDomain, bytes: u64) -> Result<(), BudgetError> {
@@ -1680,23 +1784,40 @@ impl BudgetLedger {
         self.memory_used[index] = self.memory_used[index]
             .checked_sub(bytes)
             .ok_or(BudgetError::InvalidRelease)?;
-        if let Some(recording) = &mut self.recording { recording.release(domain, bytes); }
+        if let Some(recording) = &mut self.recording {
+            recording.release(domain, bytes);
+        }
         Ok(())
     }
     pub(crate) fn record_refusal(&mut self) {
-        if let Some(recording) = &mut self.recording { recording.refuse(); }
+        if let Some(recording) = &mut self.recording {
+            recording.refuse();
+        }
     }
     pub(crate) fn record_scratch_check(&mut self, domain: WorkDomain, bytes: u64) {
-        if let Some(recording) = &mut self.recording { recording.scratch(domain, bytes); }
+        if let Some(recording) = &mut self.recording {
+            recording.scratch(domain, bytes);
+        }
     }
-    pub(crate) fn begin_recording(&mut self, domain: WorkDomain) -> Option<crate::admission_replay::Recording> {
-        self.recording.replace(crate::admission_replay::Recording::new(domain, self.work_by_kind, self.work_used))
+    pub(crate) fn begin_recording(
+        &mut self,
+        domain: WorkDomain,
+    ) -> Option<crate::admission_replay::Recording> {
+        self.recording
+            .replace(crate::admission_replay::Recording::new(
+                domain,
+                self.work_by_kind,
+                self.work_used,
+            ))
     }
     pub(crate) fn end_recording(
-        &mut self, mut parent: Option<crate::admission_replay::Recording>,
+        &mut self,
+        mut parent: Option<crate::admission_replay::Recording>,
     ) -> Option<crate::admission_replay::Receipt> {
         let recording = self.recording.take().expect("active formation admission");
-        if let Some(parent) = &mut parent { parent.absorb(&recording); }
+        if let Some(parent) = &mut parent {
+            parent.absorb(&recording);
+        }
         self.recording = parent;
         recording.finish(self.work_by_kind, self.work_used)
     }
@@ -1793,7 +1914,9 @@ mod tests {
                 assert!(resolved.preceding_effort().is_none());
             }
         }
-        assert!(js("[policy.search]\nprotect_effort=false").preceding_effort().is_none());
+        assert!(js("[policy.search]\nprotect_effort=false")
+            .preceding_effort()
+            .is_none());
     }
 
     #[test]
@@ -2103,8 +2226,12 @@ mod tests {
                 ),
                 Err(AdmissionError::ForbiddenTactic(tactic))
             );
-            let prerequisites = tactic.spec().prerequisites.iter()
-                .map(|id| format!("{}='on'\n", id.spec().name)).collect::<String>();
+            let prerequisites = tactic
+                .spec()
+                .prerequisites
+                .iter()
+                .map(|id| format!("{}='on'\n", id.spec().name))
+                .collect::<String>();
             let on = js(&format!(
                 "effort.level=0\n[policy.tactics]\n{prerequisites}{}='on'",
                 tactic.spec().name
@@ -2161,12 +2288,18 @@ mod tests {
                     let p = js(&format!("effort.level={level}\n[policy]\nversion=3\n[policy.tactics]\nstartup-reconstruction='{startup}'\nrecurring-reconstruction='{recurring}'"));
                     let rules = crate::js::TargetRules::from_policy(&p);
                     assert_eq!(rules.lazy_data, startup == "on" && recurring == "on");
-                    let map = crate::representation::ChoiceMap::SEEDS.with(crate::representation::ChoiceKey {
-                        family: crate::representation::ChoiceFamily::DataEncoding,
-                        site: crate::representation::SiteId::Formed(0),
-                    }, crate::representation::AltId(6));
+                    let map = crate::representation::ChoiceMap::SEEDS.with(
+                        crate::representation::ChoiceKey {
+                            family: crate::representation::ChoiceFamily::DataEncoding,
+                            site: crate::representation::SiteId::Formed(0),
+                        },
+                        crate::representation::AltId(6),
+                    );
                     assert_eq!(map.check_target_policy(&p).is_ok(), rules.lazy_data);
-                    assert!(map.uses().any(|usage| usage.tactic == TacticId::RecurringReconstruction && usage.risk == RuntimeRisk::Recurring));
+                    assert!(map
+                        .uses()
+                        .any(|usage| usage.tactic == TacticId::RecurringReconstruction
+                            && usage.risk == RuntimeRisk::Recurring));
                 }
             }
         }

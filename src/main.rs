@@ -260,21 +260,39 @@ fn run() -> Result<(), String> {
         eprintln!("warning: {config_label}: {warning}");
     }
     if args.link_c {
-        if !matches!(args.target, Target::Native) { return Err("--link-c requires --target native".into()); }
+        if !matches!(args.target, Target::Native) {
+            return Err("--link-c requires --target native".into());
+        }
         let cc = std::env::var_os("CC");
-        let toolchain = lilscript::native_toolchain::NativeToolchain::resolve(&loaded.config, cc.as_deref())?;
+        let toolchain =
+            lilscript::native_toolchain::NativeToolchain::resolve(&loaded.config, cc.as_deref())?;
         if args.print_policy {
-            println!("{}", serde_json::to_string_pretty(&toolchain.receipt()).map_err(|e|e.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&toolchain.receipt()).map_err(|e| e.to_string())?
+            );
             return Ok(());
         }
         let input = args.input.as_ref().unwrap();
-        let output = args.output.as_ref().ok_or("--link-c requires -o <executable>")?;
-        if input == output { return Err("--link-c input and executable must have different paths".into()); }
-        let c = fs::read_to_string(input).map_err(|e|format!("failed to read {}: {e}",input.display()))?;
+        let output = args
+            .output
+            .as_ref()
+            .ok_or("--link-c requires -o <executable>")?;
+        if input == output {
+            return Err("--link-c input and executable must have different paths".into());
+        }
+        let c = fs::read_to_string(input)
+            .map_err(|e| format!("failed to read {}: {e}", input.display()))?;
         let header_path = input.with_extension("h");
         let header = match fs::read_to_string(&header_path) {
-            Ok(text) => Some(text), Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(format!("failed to read native header {}: {error}",header_path.display())),
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(format!(
+                    "failed to read native header {}: {error}",
+                    header_path.display()
+                ))
+            }
         };
         if header.is_some() && header_path.file_name() != output.with_extension("h").file_name() {
             return Err("--link-c with a provider header must keep its input file stem (main.c -> main or main.exe)".into());
@@ -282,12 +300,22 @@ fn run() -> Result<(), String> {
         return compile_native(&c, header.as_deref(), output, &loaded.config);
     }
     if let Some(path) = &args.choices {
-        loaded.config.decisions.read = if path == "off" { None } else {
-            Some(std::env::current_dir().map_err(|error| error.to_string())?.join(path))
+        loaded.config.decisions.read = if path == "off" {
+            None
+        } else {
+            Some(
+                std::env::current_dir()
+                    .map_err(|error| error.to_string())?
+                    .join(path),
+            )
         };
     }
     if let Some(path) = &args.write_choices {
-        loaded.config.decisions.write = Some(std::env::current_dir().map_err(|error| error.to_string())?.join(path));
+        loaded.config.decisions.write = Some(
+            std::env::current_dir()
+                .map_err(|error| error.to_string())?
+                .join(path),
+        );
     }
     if let Some(cache) = &args.cache {
         if cache == "off" {
@@ -297,9 +325,17 @@ fn run() -> Result<(), String> {
             loaded.config.cache.build_reuse = false;
         }
         loaded.config.cache.codec_reuse = cache != "off";
-        loaded.config.cache.directory = if cache == "off" { None } else {
-            if cache.is_empty() { return Err("--cache requires a directory or off".into()); }
-            Some(std::env::current_dir().map_err(|error| error.to_string())?.join(cache))
+        loaded.config.cache.directory = if cache == "off" {
+            None
+        } else {
+            if cache.is_empty() {
+                return Err("--cache requires a directory or off".into());
+            }
+            Some(
+                std::env::current_dir()
+                    .map_err(|error| error.to_string())?
+                    .join(cache),
+            )
         };
     }
     let legacy_audit = std::env::var_os("LILSCRIPT_WALK_AUDIT").is_some();
@@ -307,7 +343,9 @@ fn run() -> Result<(), String> {
     if legacy_audit {
         eprintln!("warning: LILSCRIPT_WALK_AUDIT is deprecated; use --proxy-pruning audit or [policy.search] proxy_pruning = \"audit\"; an explicit --proxy-pruning overrides this adapter");
     }
-    if let Some(jobs) = args.jobs { loaded.config.execution.jobs = jobs.get(); }
+    if let Some(jobs) = args.jobs {
+        loaded.config.execution.jobs = jobs.get();
+    }
     if args.write_lock {
         let path = write_lockfile(&loaded.config).map_err(|error| error.to_string())?;
         eprintln!("wrote {}", path.display());
@@ -398,9 +436,11 @@ fn run() -> Result<(), String> {
         }
     }
     let options = service_options(&args)?.for_config(&loaded.config);
-    if matches!(args.target, Target::All) && args.out_dir.is_some()
+    if matches!(args.target, Target::All)
+        && args.out_dir.is_some()
         && options.requested_objectives(&loaded.config)?.iter().count() == 1
-        && loaded.config.delivery.also.is_empty() {
+        && loaded.config.delivery.also.is_empty()
+    {
         return Err("--target all with one JavaScript output writes FILE.js, FILE.c and the executable beside -o FILE; several objectives/formats use --out-dir DIR".into());
     }
     if std::env::var_os("LILSCRIPT_SEMANTIC_WORK").is_some() {
@@ -539,12 +579,18 @@ fn build(
     options: ServiceOptions,
 ) -> Result<(), String> {
     let requested = options.requested_objectives(config)?;
-    let multiple = options.javascript_request().is_some() && (requested.iter().count() > 1 || !config.delivery.also.is_empty());
-    if options.javascript_request().is_some() && config.delivery.directory.is_some() && args.out_dir.is_none() {
+    let multiple = options.javascript_request().is_some()
+        && (requested.iter().count() > 1 || !config.delivery.also.is_empty());
+    if options.javascript_request().is_some()
+        && config.delivery.directory.is_some()
+        && args.out_dir.is_none()
+    {
         return Err("`delivery.directory` requires --out-dir DIR".into());
     }
     if multiple && (args.out_dir.is_none() || args.output.is_some()) {
-        return Err("several objective or format results need --out-dir DIR and no -o FILE".to_string());
+        return Err(
+            "several objective or format results need --out-dir DIR and no -o FILE".to_string(),
+        );
     }
     let result = lilscript::compile_entries(entries, config, options)
         .map_err(|error| render_service_error(&error))?;
@@ -612,9 +658,11 @@ fn build(
             if result.native_header().is_some() && args.output.is_none() {
                 return Err("native provider C delivery requires -o <file.c> so its matching .h can be written".into());
             }
-            if let Some(path) = &args.output { write_native_header(&result, path)?; }
+            if let Some(path) = &args.output {
+                write_native_header(&result, path)?;
+            }
             write_or_print(args.output.as_deref(), native_c()?)
-        },
+        }
         Target::Native => {
             let base = base();
             ensure_parent(&base)?;
@@ -693,9 +741,23 @@ fn plan_delivery<'a>(
                 directory.join("lilscript.manifest.json"),
             ),
             (None, Some(directory), _) => (
-                directory.join(config.delivery.directory.as_deref().unwrap_or(Path::new(""))),
+                directory.join(
+                    config
+                        .delivery
+                        .directory
+                        .as_deref()
+                        .unwrap_or(Path::new("")),
+                ),
                 None,
-                directory.join(config.delivery.directory.as_deref().unwrap_or(Path::new(""))).join("lilscript.manifest.json"),
+                directory
+                    .join(
+                        config
+                            .delivery
+                            .directory
+                            .as_deref()
+                            .unwrap_or(Path::new("")),
+                    )
+                    .join("lilscript.manifest.json"),
             ),
             (None, None, Some(output)) => {
                 let directory = output
@@ -751,7 +813,10 @@ fn plan_delivery<'a>(
                     name,
                     index: 0,
                     path: name,
-                    ext: config.delivery_contract(matches!(args.target, Target::JsModule))?.format.extension(),
+                    ext: config
+                        .delivery_contract(matches!(args.target, Target::JsModule))?
+                        .format
+                        .extension(),
                     hash: &hash,
                 },
             );
@@ -801,9 +866,15 @@ fn plan_delivery<'a>(
             });
         }
     }
-    let root_index=result.report()["inputs"]["root"].as_u64().unwrap_or(0) as usize;
-    let base=modules.get(root_index).and_then(|root|Path::new(root).parent()).unwrap_or(Path::new(""));
-    let modules=modules.iter().map(|path| relative_source_name(base,Path::new(path))).collect::<Vec<_>>();
+    let root_index = result.report()["inputs"]["root"].as_u64().unwrap_or(0) as usize;
+    let base = modules
+        .get(root_index)
+        .and_then(|root| Path::new(root).parent())
+        .unwrap_or(Path::new(""));
+    let modules = modules
+        .iter()
+        .map(|path| relative_source_name(base, Path::new(path)))
+        .collect::<Vec<_>>();
     let mut manifest = lilscript::manifest_v3(&outputs, &modules, codec);
     manifest["source_sha256"] = result.report()["source_sha256"].clone();
     manifest["inputs"] = result.report()["inputs"].clone();
@@ -872,7 +943,12 @@ fn write_objective_deliveries(
         let selected = result
             .javascript(codec)
             .ok_or_else(|| format!("missing {} objective result", codec.name()))?;
-        let prefix = config.delivery.directory.as_deref().unwrap_or(Path::new("")).join(codec.name());
+        let prefix = config
+            .delivery
+            .directory
+            .as_deref()
+            .unwrap_or(Path::new(""))
+            .join(codec.name());
         let child = directory.join(&prefix);
         let mut plan = plan_delivery(args, entries, config, result, selected, codec, Some(&child))?;
         for (path, _) in &plan.written {
@@ -910,32 +986,77 @@ fn write_objective_deliveries(
 }
 
 fn write_format_deliveries(
-    args: &Args, entries: &[EntrySource], config: &ProjectConfig, result: &ServiceCompilation,
+    args: &Args,
+    entries: &[EntrySource],
+    config: &ProjectConfig,
+    result: &ServiceCompilation,
 ) -> Result<(), String> {
     let directory = args.out_dir.as_ref().unwrap();
     let mut written = Vec::new();
     let mut outputs = Vec::new();
     for group in result.outputs() {
-        let configured = if group.name()=="primary" { config.clone() } else {
-            config.delivery.also.iter().find(|output| output.name==group.name())
-                .ok_or("missing configured output")?.configuration(config)
+        let configured = if group.name() == "primary" {
+            config.clone()
+        } else {
+            config
+                .delivery
+                .also
+                .iter()
+                .find(|output| output.name == group.name())
+                .ok_or("missing configured output")?
+                .configuration(config)
         };
         let multiple = group.objectives().count() > 1;
         for codec in group.objectives() {
-            let selected = result.javascript_output(group.name(),codec).ok_or("missing output artifact")?;
-            let base = configured.delivery.directory.as_deref().unwrap_or_else(||Path::new(group.name()));
-            let prefix = if multiple {base.join(codec.name())} else {base.to_path_buf()};
-            let prefix = prefix.components().filter_map(|part| if let std::path::Component::Normal(name)=part {Some(name.to_string_lossy())} else {None}).collect::<Vec<_>>().join("/");
+            let selected = result
+                .javascript_output(group.name(), codec)
+                .ok_or("missing output artifact")?;
+            let base = configured
+                .delivery
+                .directory
+                .as_deref()
+                .unwrap_or_else(|| Path::new(group.name()));
+            let prefix = if multiple {
+                base.join(codec.name())
+            } else {
+                base.to_path_buf()
+            };
+            let prefix = prefix
+                .components()
+                .filter_map(|part| {
+                    if let std::path::Component::Normal(name) = part {
+                        Some(name.to_string_lossy())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("/");
             let child = directory.join(&prefix);
-            let mut plan = plan_delivery(args,entries,&configured,result,selected,codec,Some(&child))?;
-            for (path,_) in &plan.written {
-                let relative = path.strip_prefix(&child).map_err(|_|"an output escapes its directory")?;
-                if relative.components().any(|part| !matches!(part,std::path::Component::Normal(_) | std::path::Component::CurDir)) {
+            let mut plan = plan_delivery(
+                args,
+                entries,
+                &configured,
+                result,
+                selected,
+                codec,
+                Some(&child),
+            )?;
+            for (path, _) in &plan.written {
+                let relative = path
+                    .strip_prefix(&child)
+                    .map_err(|_| "an output escapes its directory")?;
+                if relative.components().any(|part| {
+                    !matches!(
+                        part,
+                        std::path::Component::Normal(_) | std::path::Component::CurDir
+                    )
+                }) {
                     return Err("an output escapes its directory".into());
                 }
             }
             for mut output in plan.manifest["outputs"].as_array_mut().unwrap().drain(..) {
-                prefix_manifest_paths(&mut output,&prefix);
+                prefix_manifest_paths(&mut output, &prefix);
                 output["output"] = json!(group.name());
                 output["codec"] = json!(codec.name());
                 output["codec_settings"] = json!(configured.objective.settings());
@@ -946,14 +1067,18 @@ fn write_format_deliveries(
         }
     }
     write_planned_delivery(PlannedDelivery {
-        directory:directory.clone(), manifest_path:directory.join("lilscript.manifest.json"), written,
-        manifest:json!({"version":5,"source_sha256":result.report()["source_sha256"],
+        directory: directory.clone(),
+        manifest_path: directory.join("lilscript.manifest.json"),
+        written,
+        manifest: json!({"version":5,"source_sha256":result.report()["source_sha256"],
             "inputs":result.report()["inputs"],"outputs":outputs}),
     })
 }
 
 fn prefix_manifest_paths(output: &mut Value, prefix: &str) {
-    if prefix.is_empty() || prefix=="." {return;}
+    if prefix.is_empty() || prefix == "." {
+        return;
+    }
     let path = |value: &mut Value| {
         *value = json!(format!(
             "{prefix}/{}",
@@ -980,12 +1105,21 @@ fn prefix_manifest_paths(output: &mut Value, prefix: &str) {
 /// Source labels are relative to the primary entry, including sibling trees.
 /// They are metadata only; output path validation never accepts these `..`s.
 fn relative_source_name(base: &Path, path: &Path) -> String {
-    let base=base.components().collect::<Vec<_>>();let parts=path.components().collect::<Vec<_>>();
-    let shared=base.iter().zip(&parts).take_while(|(a,b)|a==b).count();
-    let mut result=PathBuf::new();
-    for _ in shared..base.len(){result.push("..");}
-    for part in &parts[shared..]{result.push(part.as_os_str());}
-    result.iter().map(|part|part.to_string_lossy()).collect::<Vec<_>>().join("/")
+    let base = base.components().collect::<Vec<_>>();
+    let parts = path.components().collect::<Vec<_>>();
+    let shared = base.iter().zip(&parts).take_while(|(a, b)| a == b).count();
+    let mut result = PathBuf::new();
+    for _ in shared..base.len() {
+        result.push("..");
+    }
+    for part in &parts[shared..] {
+        result.push(part.as_os_str());
+    }
+    result
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// Remove the files the previous manifest listed that this build does not
@@ -1001,12 +1135,24 @@ fn remove_stale_files(
     let Ok(previous) = serde_json::from_str::<Value>(&previous) else {
         return Ok(());
     };
-    let Ok(root) = fs::canonicalize(directory) else { return Ok(()); };
-    let current=previous.get("outputs").and_then(Value::as_array).into_iter().flatten()
-        .filter_map(|output| output.get("files")?.as_array()).flatten()
+    let Ok(root) = fs::canonicalize(directory) else {
+        return Ok(());
+    };
+    let current = previous
+        .get("outputs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|output| output.get("files")?.as_array())
+        .flatten()
         .filter_map(|file| file.get("file")?.as_str());
-    let legacy=previous.get("chunks").filter(|_|previous["version"]==2).and_then(Value::as_array)
-        .into_iter().flatten().filter_map(|file|file.get("file")?.as_str());
+    let legacy = previous
+        .get("chunks")
+        .filter(|_| previous["version"] == 2)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file.get("file")?.as_str());
     for file in current.chain(legacy) {
         let relative = Path::new(file);
         if relative.is_absolute()
@@ -1121,12 +1267,34 @@ fn explain_human(report: &Value) -> String {
                 ),
             );
         }
-        for output in report["outputs"].as_array().into_iter().flatten().filter(|output|output["name"]!="primary") {
-            for (codec,winner) in ["raw","gzip","brotli"].iter().zip(output["winners"].as_array().into_iter().flatten()) {
-                let Some(artifact) = winner.as_u64().and_then(|index|artifacts.get(index as usize)) else {continue;};
-                line(&format!("{} {codec}",text(&output["name"])),format!("raw {}, gzip {}, brotli {}; {} file(s)",
-                    text(&artifact["raw"]),text(&artifact["gzip9"]),text(&artifact["brotli11"]),
-                    artifact["details"]["delivery"]["files"].as_array().map_or(1,Vec::len)));
+        for output in report["outputs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|output| output["name"] != "primary")
+        {
+            for (codec, winner) in ["raw", "gzip", "brotli"]
+                .iter()
+                .zip(output["winners"].as_array().into_iter().flatten())
+            {
+                let Some(artifact) = winner
+                    .as_u64()
+                    .and_then(|index| artifacts.get(index as usize))
+                else {
+                    continue;
+                };
+                line(
+                    &format!("{} {codec}", text(&output["name"])),
+                    format!(
+                        "raw {}, gzip {}, brotli {}; {} file(s)",
+                        text(&artifact["raw"]),
+                        text(&artifact["gzip9"]),
+                        text(&artifact["brotli11"]),
+                        artifact["details"]["delivery"]["files"]
+                            .as_array()
+                            .map_or(1, Vec::len)
+                    ),
+                );
             }
         }
         let search = &report["search"];
@@ -1327,8 +1495,13 @@ fn policy_report(
         "policy": policy,
         "diagnostics": diagnostics,
     });
-    let primary = options.resolve_policy(&loaded.config,
-        options.javascript_request().or_else(|| options.native_request()).unwrap())?;
+    let primary = options.resolve_policy(
+        &loaded.config,
+        options
+            .javascript_request()
+            .or_else(|| options.native_request())
+            .unwrap(),
+    )?;
     receipt["resolution"] = primary.resolution();
     receipt["execution"]["cache"] = serde_json::to_value(primary.cache()).unwrap();
     // Input origins explain CLI precedence without making path spelling or
@@ -1379,14 +1552,20 @@ fn policy_report(
     let additional = options.resolve_additional_outputs(&loaded.config)?;
     if !additional.is_empty() {
         use sha2::{Digest, Sha256};
-        receipt["additional_outputs"] = json!(additional.iter().map(|output| output.receipt()).collect::<Vec<_>>());
+        receipt["additional_outputs"] = json!(additional
+            .iter()
+            .map(|output| output.receipt())
+            .collect::<Vec<_>>());
         let identity = json!({"kind":"independent-delivery-policies-v1","primary":receipt["fingerprint"],
             "additional":receipt["additional_outputs"],
             "directories":std::iter::once(("primary",loaded.config.delivery.directory.as_ref())).chain(loaded.config.delivery.also.iter().map(|output|
                 (output.name.as_str(),output.directory.as_ref().or(loaded.config.delivery.directory.as_ref())))).collect::<Vec<_>>()});
         receipt["output_directories"] = identity["directories"].clone();
         receipt["primary_fingerprint"] = receipt["fingerprint"].clone();
-        receipt["fingerprint"] = json!(format!("{:x}",Sha256::digest(identity.to_string().as_bytes())));
+        receipt["fingerprint"] = json!(format!(
+            "{:x}",
+            Sha256::digest(identity.to_string().as_bytes())
+        ));
         receipt["fingerprint_scope"] = json!("requested delivery and objective policies");
     }
     if options.native_request().is_some() {
@@ -1394,15 +1573,19 @@ fn policy_report(
         receipt["native_toolchain_controls"] = json!(loaded.config.target.native);
         if matches!(args.target, Target::Native | Target::All) {
             receipt["native_toolchain"] = lilscript::native_toolchain::NativeToolchain::resolve(
-                &loaded.config, std::env::var_os("CC").as_deref())?.receipt();
+                &loaded.config,
+                std::env::var_os("CC").as_deref(),
+            )?
+            .receipt();
         }
     }
     if let (Some(_), Some((fingerprint, policy, diagnostics))) = (&javascript, native) {
         receipt["native_fingerprint"] = json!(fingerprint);
         receipt["native_policy"] = policy;
         receipt["native_diagnostics"] = diagnostics;
-        receipt["native_resolution"] = options.resolve_policy(&loaded.config,
-            options.native_request().unwrap())?.resolution();
+        receipt["native_resolution"] = options
+            .resolve_policy(&loaded.config, options.native_request().unwrap())?
+            .resolution();
     }
     Ok(receipt)
 }
@@ -1467,22 +1650,35 @@ fn ensure_parent(output: &Path) -> Result<(), String> {
 
 /// Compile C to an executable with the strict numerics the C target
 /// assumes: no fast math and no floating-point contraction.
-fn write_native_header(result: &lilscript::build::ServiceCompilation, output: &Path) -> Result<(), String> {
-    let Some(header) = result.native_header() else { return Ok(()); };
+fn write_native_header(
+    result: &lilscript::build::ServiceCompilation,
+    output: &Path,
+) -> Result<(), String> {
+    let Some(header) = result.native_header() else {
+        return Ok(());
+    };
     let path = output.with_extension("h");
     ensure_parent(&path)?;
     fs::write(&path, header).map_err(|error| format!("failed to write {}: {error}", path.display()))
 }
 
-fn compile_native(c: &str, header: Option<&str>, output: &Path, config: &ProjectConfig) -> Result<(), String> {
+fn compile_native(
+    c: &str,
+    header: Option<&str>,
+    output: &Path,
+    config: &ProjectConfig,
+) -> Result<(), String> {
     let cc = std::env::var_os("CC");
     let toolchain = lilscript::native_toolchain::NativeToolchain::resolve(config, cc.as_deref())?;
     let receipt = toolchain.compile(c, header, output)?;
     let mut name = output.as_os_str().to_owned();
     name.push(".native.json");
     let path = PathBuf::from(name);
-    fs::write(&path, serde_json::to_vec_pretty(&receipt).map_err(|e| e.to_string())?)
-        .map_err(|e| format!("failed to write native receipt {}: {e}", path.display()))
+    fs::write(
+        &path,
+        serde_json::to_vec_pretty(&receipt).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("failed to write native receipt {}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -1697,15 +1893,27 @@ mod tests {
             path: None,
             warnings: vec![],
         };
-        let report = policy_report(&args, &loaded, service_options_with_environment(&args, None).unwrap()).unwrap();
+        let report = policy_report(
+            &args,
+            &loaded,
+            service_options_with_environment(&args, None).unwrap(),
+        )
+        .unwrap();
         for (key, available) in [("diagnostics", true), ("native_diagnostics", false)] {
-            let reported = report[key].as_array().unwrap().iter()
+            let reported = report[key]
+                .as_array()
+                .unwrap()
+                .iter()
                 .any(|value| value.as_str().unwrap().contains("helper-sharing"));
             assert_eq!(reported, !available, "{key}");
         }
         for (key, available) in [("policy", true), ("native_policy", false)] {
-            let tactic = report[key]["tactics"].as_array().unwrap().iter()
-                .find(|value| value["id"] == "helper-sharing").unwrap();
+            let tactic = report[key]["tactics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|value| value["id"] == "helper-sharing")
+                .unwrap();
             assert_eq!(tactic["available"], available);
             assert_eq!(tactic["state"]["enabled"], available);
             assert!(report[key].get("diagnostics").is_none());

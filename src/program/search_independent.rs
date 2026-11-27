@@ -21,7 +21,10 @@ impl<'src> Compilation<'src> {
         decisions: &[Option<SavedDecision>; 3],
         mut observe: impl FnMut(SearchObservation<'_>),
     ) -> Result<[Option<IndependentSearchResult>; 3], SearchError> {
-        let expanded: Vec<_> = requests.iter().map(|&(policy, request)| (policy, request, decisions)).collect();
+        let expanded: Vec<_> = requests
+            .iter()
+            .map(|&(policy, request)| (policy, request, decisions))
+            .collect();
         let results = self.search_javascript_outputs(source, &expanded, observe)?;
         let mut by_codec = [None, None, None];
         for ((policy, _), result) in requests.iter().zip(results) {
@@ -38,7 +41,10 @@ impl<'src> Compilation<'src> {
     ) -> Result<Vec<Option<IndependentSearchResult>>, SearchError> {
         assert!((1..=crate::config::MAX_DELIVERY_OUTPUTS * 3).contains(&requests.len()));
         for (policy, request, _) in requests {
-            assert_eq!(request.objectives, Objectives::One(policy.objective().unwrap().codec));
+            assert_eq!(
+                request.objectives,
+                Objectives::One(policy.objective().unwrap().codec)
+            );
         }
         let mut results = (0..requests.len()).map(|_| None).collect::<Vec<_>>();
         let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -88,27 +94,48 @@ impl<'src> Compilation<'src> {
         let mut allowance = 0;
         let mut seal = None;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            let mut search = self.prepare_effort_search(source, policy, request,
+            let mut search = self.prepare_effort_search(
+                source,
+                policy,
+                request,
                 &mut |compilation| {
-                    let ready = compilation.prepare_independent_objectives(source, earlier, total,
-                        results, &mut |event| observer.borrow_mut()(event))?;
+                    let ready = compilation.prepare_independent_objectives(
+                        source,
+                        earlier,
+                        total,
+                        results,
+                        &mut |event| observer.borrow_mut()(event),
+                    )?;
                     seal = Some(ready);
-                    share = Some(compilation.ledger.begin_objective_share(total + 1 - requests.len()));
+                    share = Some(
+                        compilation
+                            .ledger
+                            .begin_objective_share(total + 1 - requests.len()),
+                    );
                     allowance = compilation.ledger.optional_search_work().1;
                     Ok(ready)
-                }, &mut |event| observer.borrow_mut()(event))?;
+                },
+                &mut |event| observer.borrow_mut()(event),
+            )?;
             search.challenge_with_decisions(policy, request, decisions)?;
             let used = search.compilation.ledger.optional_search_work().0;
             let stopped = search.stopped().map(|error| format!("{error:?}"));
-            let winner = search.take_qualified_winner(codec)
+            let winner = search
+                .take_qualified_winner(codec)
                 .expect("every objective retains its qualified baseline or improvement");
             results[slot] = Some(IndependentSearchResult {
-                winner, counters: search.counters(), terminal: search.terminal.take().unwrap(), stopped,
-                optional_work_allowance: allowance, optional_work_used: used,
+                winner,
+                counters: search.counters(),
+                terminal: search.terminal.take().unwrap(),
+                stopped,
+                optional_work_allowance: allowance,
+                optional_work_used: used,
             });
             Ok::<_, SearchError>(())
         }));
-        if let Some(share) = share { self.ledger.end_objective_share(share); }
+        if let Some(share) = share {
+            self.ledger.end_objective_share(share);
+        }
         match outcome {
             Ok(result) => result?,
             Err(payload) => resume_unwind(payload),

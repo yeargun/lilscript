@@ -8,7 +8,10 @@ use crate::js::PrintPolicy;
 use std::process::Command;
 
 const MODULE: RuleRequest = RuleRequest {
-    reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+    reuse_normalization: true,
+    unroll: true,
+    pool: true,
+    choices: crate::representation::RegionalChoices::ALL,
     fold: true,
     dead_code: true,
     inline: true,
@@ -18,7 +21,10 @@ const MODULE: RuleRequest = RuleRequest {
     seal: Seal::Module,
 };
 const SCRIPT: RuleRequest = RuleRequest {
-    reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+    reuse_normalization: true,
+    unroll: true,
+    pool: true,
+    choices: crate::representation::RegionalChoices::ALL,
     fold: true,
     dead_code: true,
     inline: true,
@@ -33,7 +39,10 @@ const FOLD_ONLY: RuleRequest = RuleRequest {
     ..MODULE
 };
 const DCE_ONLY: RuleRequest = RuleRequest {
-    reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+    reuse_normalization: true,
+    unroll: true,
+    pool: true,
+    choices: crate::representation::RegionalChoices::ALL,
     fold: false,
     inline: false,
     ..MODULE
@@ -74,12 +83,20 @@ fn q2_local_dirty_admission_refuses_cleanly_and_tracks_newly_created_bodies() {
     use crate::compilation_policy::{BudgetLedger, BudgetPlan, ResourceLimits, WorkDomain};
     use crate::output_budget::{AllocationBudget, AllocationClass::Scratch};
     let arena = bumpalo::Bump::new();
-    let syntax = crate::parse_source(&arena, "int value(int n){return n;}print(value(3));").unwrap();
+    let syntax =
+        crate::parse_source(&arena, "int value(int n){return n;}print(value(3));").unwrap();
     let semantics = crate::analyze(&syntax).unwrap();
     let program = from_checked_source(&syntax, &semantics).unwrap();
-    let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-        baseline_work: 1_000_000, optional_work: 0, baseline_retained_bytes: 0, retained_bytes: 16,
-    }).unwrap();
+    let mut ledger = BudgetLedger::new(
+        ResourceLimits::default(),
+        BudgetPlan {
+            baseline_work: 1_000_000,
+            optional_work: 0,
+            baseline_retained_bytes: 0,
+            retained_bytes: 16,
+        },
+    )
+    .unwrap();
     {
         let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline)));
         // Production's conversion scope owns the input and all edits. A
@@ -99,10 +116,26 @@ fn q2_local_dirty_admission_refuses_cleanly_and_tracks_newly_created_bodies() {
     let unit = UnitId::from_index(0).unwrap();
     let mut calls = 0;
     for created in [false, false, true] {
-        visits.plan(&program, unit, dirty::LocalRule::Unreachable, created, &mut receipt, &mut budget,
-            |_| { calls += 1; Ok(None::<OpId>) }, Option::is_none).unwrap();
+        visits
+            .plan(
+                &program,
+                unit,
+                dirty::LocalRule::Unreachable,
+                created,
+                &mut receipt,
+                &mut budget,
+                |_| {
+                    calls += 1;
+                    Ok(None::<OpId>)
+                },
+                Option::is_none,
+            )
+            .unwrap();
     }
-    assert_eq!(calls, 2, "creating a previously absent body invalidates its stable proof");
+    assert_eq!(
+        calls, 2,
+        "creating a previously absent body invalidates its stable proof"
+    );
     assert_eq!(receipt.local_units_reused, 1);
     visits.release(&mut budget).unwrap();
 }
@@ -199,16 +232,23 @@ fn rule_views_survive_empty_commits_and_follow_every_edit_owner() {
 #[test]
 fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     fn body(program: &Program<'_>, name: &str) -> UnitId {
-        program.cells.iter().find_map(|cell| match cell.binding {
-            CellBinding::Function(unit) if cell.name == name => Some(unit), _ => None,
-        }).unwrap()
+        program
+            .cells
+            .iter()
+            .find_map(|cell| match cell.binding {
+                CellBinding::Function(unit) if cell.name == name => Some(unit),
+                _ => None,
+            })
+            .unwrap()
     }
     fn compare(program: &Program<'_>) -> std::sync::Arc<ProgramEffects> {
         program.verify().unwrap();
         let actual = program.effects(Seal::Module);
         let cold = ProgramEffects::build(program, Seal::Module);
         assert_eq!(actual.summaries(), cold.summaries());
-        for unit in &program.units { assert_eq!(actual.roots(unit.id()), cold.roots(unit.id())); }
+        for unit in &program.units {
+            assert_eq!(actual.roots(unit.id()), cold.roots(unit.id()));
+        }
         actual
     }
     let arena = bumpalo::Bump::new();
@@ -222,7 +262,9 @@ fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     let tables = editor.program().tables_revision;
     let spare = body(editor.program(), "spare");
     for operation in &mut editor.unit_mut(spare).operations {
-        if let OperationKind::Constant(Constant::Integer(value)) = &mut operation.kind { *value = 8; }
+        if let OperationKind::Constant(Constant::Integer(value)) = &mut operation.kind {
+            *value = 8;
+        }
     }
     editor.commit().unwrap();
     assert_eq!(editor.program().tables_revision, tables);
@@ -235,10 +277,16 @@ fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     // the reader's body or the cell table.
     let mutate = body(editor.program(), "mutate");
     let data = editor.unit_mut(mutate);
-    let removed: Vec<_> = data.operations.iter().enumerate()
+    let removed: Vec<_> = data
+        .operations
+        .iter()
+        .enumerate()
         .filter(|(_, op)| matches!(op.kind, OperationKind::Store(_)))
-        .map(|(index, _)| OpId::from_index(index).unwrap()).collect();
-    for op in removed { edit::detach(data, op); }
+        .map(|(index, _)| OpId::from_index(index).unwrap())
+        .collect();
+    for op in removed {
+        edit::detach(data, op);
+    }
     editor.commit().unwrap();
     assert_eq!(editor.program().tables_revision, tables);
     compare(editor.program());
@@ -250,10 +298,21 @@ fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     let caller = body(editor.program(), "caller");
     let outer = body(editor.program(), "outer");
     let data = editor.unit_mut(effect);
-    let removed: Vec<_> = data.operations.iter().enumerate()
-        .filter(|(_, op)| matches!(op.kind, OperationKind::Call(_) | OperationKind::PrepareCall(_)))
-        .map(|(index, _)| OpId::from_index(index).unwrap()).collect();
-    for op in removed { edit::detach(data, op); }
+    let removed: Vec<_> = data
+        .operations
+        .iter()
+        .enumerate()
+        .filter(|(_, op)| {
+            matches!(
+                op.kind,
+                OperationKind::Call(_) | OperationKind::PrepareCall(_)
+            )
+        })
+        .map(|(index, _)| OpId::from_index(index).unwrap())
+        .collect();
+    for op in removed {
+        edit::detach(data, op);
+    }
     editor.commit().unwrap();
     assert_eq!(editor.program().tables_revision, tables);
     let changed = compare(editor.program());
@@ -274,14 +333,25 @@ fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     assert!(before.summary(read).unwrap().effects.may_throw);
     let tables = editor.program().tables_revision;
     let root = editor.program().initialization()[0];
-    let cell = |name| CellId::from_index(editor.program().cells.iter().position(|cell| cell.name == name).unwrap()).unwrap();
-    let early = cell("early"); let k = cell("K");
+    let cell = |name| {
+        CellId::from_index(
+            editor
+                .program()
+                .cells
+                .iter()
+                .position(|cell| cell.name == name)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let early = cell("early");
+    let k = cell("K");
     let data = editor.unit_mut(root);
     let ops = &mut data.regions[data.entry.index()].operations;
     let start = data.instantiation_prefix as usize;
     let middle = ops.iter().position(|op| matches!(data.operations[op.index()].kind, OperationKind::Initialize(cell) if cell == early)).unwrap() + 1;
     let end = ops.iter().position(|op| matches!(data.operations[op.index()].kind, OperationKind::Initialize(cell) if cell == k)).unwrap() + 1;
-    ops[start..end].rotate_left(middle-start);
+    ops[start..end].rotate_left(middle - start);
     editor.commit().unwrap();
     assert_eq!(editor.program().tables_revision, tables);
     let changed = compare(editor.program());
@@ -289,7 +359,10 @@ fn q2_effect_components_follow_body_storage_callee_and_tdz_edits() {
     assert_eq!(run(editor.program()), "4\n");
     let program = editor.finish().unwrap();
     // The phase's previous/current caches do not escape into publication.
-    assert_ne!(program.effects(Seal::Module).analysis_identity(), changed.analysis_identity());
+    assert_ne!(
+        program.effects(Seal::Module).analysis_identity(),
+        changed.analysis_identity()
+    );
 }
 
 #[test]
@@ -350,10 +423,13 @@ fn captured_parameter_readers_follow_the_complete_call_set() {
     let expected = include_str!("../../../tests/cases/captured_parameter_call_sets.out");
     // Both initializer orders must converge to the same facts. The callback
     // result is learned after the first undefined input reaches the factory.
-    for source in [source.to_owned(), source.replace(
-        "\"plain\", closer(JS.undefined()), \"full\", closer(after)",
-        "\"full\", closer(after), \"plain\", closer(JS.undefined())",
-    )] {
+    for source in [
+        source.to_owned(),
+        source.replace(
+            "\"plain\", closer(JS.undefined()), \"full\", closer(after)",
+            "\"full\", closer(after), \"plain\", closer(JS.undefined())",
+        ),
+    ] {
         for request in [FOLD_ONLY, MODULE, SCRIPT] {
             let arena = bumpalo::Bump::new();
             let syntax = crate::parse_source(&arena, &source).unwrap();

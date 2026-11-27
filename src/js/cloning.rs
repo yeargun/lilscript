@@ -80,7 +80,12 @@ impl Expr {
                     }
                 }
             }
-            Self::Class { name, methods, members, .. } => {
+            Self::Class {
+                name,
+                methods,
+                members,
+                ..
+            } => {
                 bytes = vector_bytes(methods)?;
                 add(&mut bytes, vector_bytes(members)?)?;
                 add(&mut bytes, name.capacity() as u64)?;
@@ -232,7 +237,11 @@ impl Expr {
                     Ok((text(name, budget)?, *function))
                 })?,
                 members: map(members, budget, |member, budget| {
-                    Ok(ClassMember { kind: member.kind, name: text(&member.name, budget)?, function: member.function })
+                    Ok(ClassMember {
+                        kind: member.kind,
+                        name: text(&member.name, budget)?,
+                        function: member.function,
+                    })
                 })?,
             },
             SuperCall { arguments } => SuperCall {

@@ -431,7 +431,10 @@ fn public_qualified_pair(
     drop(bindings);
     assert_eq!(receipt.policy_fingerprint(), policy.fingerprint());
     assert_eq!(receipt.abi_version(), crate::package::LILSCRIPT_ABI_VERSION);
-    assert_eq!(receipt.callback_abi_version(), NativeHostBindings::ABI_VERSION);
+    assert_eq!(
+        receipt.callback_abi_version(),
+        NativeHostBindings::ABI_VERSION
+    );
     assert_eq!(
         receipt.cost(),
         crate::compilation_policy::CandidateCostEvidence::size_only(

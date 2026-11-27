@@ -140,7 +140,10 @@ fn nominal_generic_calls_require_private_producers_and_closed_typed_transport() 
         "closed typed interface");
     let source="struct P{int x;}bool choose=true;T forward<T>(T value){if(choose){return value;}return value;}export int run(){P p=P{7};P saved=forward(p);return saved.x;}";
     for compact in [false, true] {
-        let javascript=output(source,compact,true).unwrap();
-        assert_eq!(execute(&javascript,"","events.push(library.run());",true),json!([7]));
+        let javascript = output(source, compact, true).unwrap();
+        assert_eq!(
+            execute(&javascript, "", "events.push(library.run());", true),
+            json!([7])
+        );
     }
 }

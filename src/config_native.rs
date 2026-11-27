@@ -12,23 +12,42 @@ pub enum NativeObjective {
 }
 impl NativeObjective {
     pub fn optimization_flag(self) -> &'static str {
-        match self { Self::Speed => "-O3", Self::Size => "-Os", Self::Balanced => "-O2" }
+        match self {
+            Self::Speed => "-O3",
+            Self::Size => "-Os",
+            Self::Balanced => "-O2",
+        }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum NativeSanitizer { Address, Undefined }
+pub enum NativeSanitizer {
+    Address,
+    Undefined,
+}
 impl NativeSanitizer {
     pub fn flag(self) -> &'static str {
-        match self { Self::Address => "-fsanitize=address", Self::Undefined => "-fsanitize=undefined" }
+        match self {
+            Self::Address => "-fsanitize=address",
+            Self::Undefined => "-fsanitize=undefined",
+        }
     }
 }
 
-#[derive(Debug,Clone,Copy,Default,PartialEq,Eq,Deserialize,Serialize)]
-#[serde(rename_all="kebab-case")]
-pub enum NativeArtifact { #[default] Executable, SharedLibrary, Object }
-impl NativeArtifact {pub fn is_library(self)->bool {self!=Self::Executable}}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NativeArtifact {
+    #[default]
+    Executable,
+    SharedLibrary,
+    Object,
+}
+impl NativeArtifact {
+    pub fn is_library(self) -> bool {
+        self != Self::Executable
+    }
+}
 
 /// External C compiler settings; these never relax checked source semantics.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -108,26 +127,57 @@ impl Default for TargetNativeConfig {
 }
 impl TargetNativeConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(bytes)=self.wasm_stack_size {
-            if bytes==0 || bytes%16!=0 || !self.triple.as_deref().is_some_and(|t|t.starts_with("wasm32-") || t.starts_with("wasm64-")) || self.artifact==NativeArtifact::Object {
+        if let Some(bytes) = self.wasm_stack_size {
+            if bytes == 0
+                || bytes % 16 != 0
+                || !self
+                    .triple
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("wasm32-") || t.starts_with("wasm64-"))
+                || self.artifact == NativeArtifact::Object
+            {
                 return Err("target.native.wasm_stack_size requires a linked wasm32/wasm64 target and a positive, 16-byte-aligned byte count".into());
             }
         }
-        if !crate::native_symbols::public_prefix(&self.symbol_prefix) {return Err("target.native.symbol_prefix must be an ASCII identifier starting with a letter, outside the reserved ls and host namespaces".into());}
-        if self.artifact==NativeArtifact::Object && self.link_time_optimization {return Err("target.native.link_time_optimization requires a linked artifact".into());}
+        if !crate::native_symbols::public_prefix(&self.symbol_prefix) {
+            return Err("target.native.symbol_prefix must be an ASCII identifier starting with a letter, outside the reserved ls and host namespaces".into());
+        }
+        if self.artifact == NativeArtifact::Object && self.link_time_optimization {
+            return Err("target.native.link_time_optimization requires a linked artifact".into());
+        }
         if self.regex_stack_limit < 16384 {
             return Err("target.native.regex_stack_limit must be at least 16384 bytes".into());
         }
-        if self.compiler.iter().chain(&self.sysroot).any(|path| path.to_str().is_none()) {
-            return Err("target.native compiler/sysroot controls must use UTF-8 paths, as in TOML".into());
+        if self
+            .compiler
+            .iter()
+            .chain(&self.sysroot)
+            .any(|path| path.to_str().is_none())
+        {
+            return Err(
+                "target.native compiler/sysroot controls must use UTF-8 paths, as in TOML".into(),
+            );
         }
-        if self.compiler.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+        if self
+            .compiler
+            .as_ref()
+            .is_some_and(|p| p.as_os_str().is_empty())
+        {
             return Err("target.native.compiler must name one executable".into());
         }
-        if self.triple.as_ref().is_some_and(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))) {
+        if self.triple.as_ref().is_some_and(|s| {
+            s.is_empty()
+                || !s
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        }) {
             return Err("target.native.triple must be a nonempty target triple".into());
         }
-        if self.sysroot.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+        if self
+            .sysroot
+            .as_ref()
+            .is_some_and(|p| p.as_os_str().is_empty())
+        {
             return Err("target.native.sysroot must name a directory".into());
         }
         for (index, sanitizer) in self.sanitizers.iter().enumerate() {

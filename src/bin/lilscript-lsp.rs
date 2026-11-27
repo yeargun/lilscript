@@ -80,7 +80,9 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         while let Ok(message) = connection.receiver.recv() {
             match message {
                 Message::Request(request) => {
-                    if connection.handle_shutdown(&request)? { break 'connection; }
+                    if connection.handle_shutdown(&request)? {
+                        break 'connection;
+                    }
                     let response = handle_request(request, &documents, &mut graph);
                     connection.sender.send(Message::Response(response))?;
                 }
@@ -89,7 +91,9 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
                 }
                 Message::Response(_) => {}
             }
-            if graph.reset { continue 'connection; }
+            if graph.reset {
+                continue 'connection;
+            }
         }
         break;
     }
@@ -164,7 +168,11 @@ fn handle_notification(
     Ok(())
 }
 
-fn handle_request(request: Request, documents: &HashMap<String, Document>, graph: &mut graph::GraphClient<'_>) -> Response {
+fn handle_request(
+    request: Request,
+    documents: &HashMap<String, Document>,
+    graph: &mut graph::GraphClient<'_>,
+) -> Response {
     let result = match request.method.as_str() {
         "textDocument/completion" => Ok(graph.completion(&request.params, documents)),
         "textDocument/hover" => Ok(graph.hover(&request.params, documents)),
@@ -1423,7 +1431,10 @@ mod tests {
                 result[0]["message"],
                 "unsupported source: a class with a host ancestor needs an init"
             );
-            assert_eq!(range_text(source, &result[0]), "class Loader extends Host{}");
+            assert_eq!(
+                range_text(source, &result[0]),
+                "class Loader extends Host{}"
+            );
         }
     }
 

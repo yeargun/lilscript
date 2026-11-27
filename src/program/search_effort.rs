@@ -44,7 +44,11 @@ impl<'src> Compilation<'src> {
         let mut qualifications = [None, None, None];
         if lower_policy.is_some() {
             for codec in request.objectives.iter() {
-                qualifications[index(codec)] = Some(search.compilation.prepare_artifact_requalification(policy)?);
+                qualifications[index(codec)] = Some(
+                    search
+                        .compilation
+                        .prepare_artifact_requalification(policy)?,
+                );
             }
         }
         let previous = if let Some(lower_policy) = lower_policy {
@@ -193,13 +197,17 @@ impl JavaScriptSearch<'_, '_> {
                 continue;
             };
             let baseline = self.portfolio.baseline_qualification(codec).copied();
-            self.protected[index(codec)] = Some(self.compilation.requalify_prepared_artifact(
-                previous,
-                policy,
-                ArtifactRuntimeEvidence::default(),
-                baseline.as_ref(),
-                qualifications[index(codec)].take().expect("effort handoff was funded before exploration"),
-            )?);
+            self.protected[index(codec)] = Some(
+                self.compilation.requalify_prepared_artifact(
+                    previous,
+                    policy,
+                    ArtifactRuntimeEvidence::default(),
+                    baseline.as_ref(),
+                    qualifications[index(codec)]
+                        .take()
+                        .expect("effort handoff was funded before exploration"),
+                )?,
+            );
         }
         Ok(())
     }

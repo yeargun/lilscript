@@ -53,11 +53,15 @@ fn default_transport_metadata_obeys_the_current_formation_permission() {
         let (program, receipt) = super::rules::optimize(
             program,
             super::rules::RuleRequest {
-                reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+                reuse_normalization: true,
+                unroll: true,
+                pool: true,
+                choices: crate::representation::RegionalChoices::ALL,
                 fold: true,
                 dead_code: true,
                 inline: false,
-                scalar: false, native: false,
+                scalar: false,
+                native: false,
                 pristine_builtins: false,
                 seal: super::call_graph::Seal::Module,
             },
@@ -665,13 +669,21 @@ fn private_properties_reuse_sibling_slots_without_aliasing_descendant_fields() {
                 alias.sharedValue+f.leftValue+f.leafValue+o.otherValue;
         }
     "#;
-    let resolved = policy("[policy.tactics]\nproperty-mangling='on'\nscalar-replacement='off'\ninlining='off'");
+    let resolved = policy(
+        "[policy.tactics]\nproperty-mangling='on'\nscalar-replacement='off'\ninlining='off'",
+    );
     with_candidate(source, &resolved, |compiler, candidate| {
         for mangled in [false, true] {
             let mut choices = OutputTactics::from_policy(&resolved);
             choices.families.property_mangling = mangled;
             let javascript = emit(compiler, candidate, &resolved, choices);
-            for field in ["sharedValue", "leftValue", "rightValue", "leafValue", "otherValue"] {
+            for field in [
+                "sharedValue",
+                "leftValue",
+                "rightValue",
+                "leafValue",
+                "otherValue",
+            ] {
                 assert_eq!(javascript.contains(field), !mangled, "{javascript}");
             }
             if mangled {
@@ -701,12 +713,24 @@ fn private_properties_observed_identity_requires_pristine_assignments() {
             let mut choices = OutputTactics::from_policy(&resolved);
             choices.families.property_mangling = true;
             let javascript = emit(compiler, candidate, &resolved, choices);
-            assert_eq!(javascript.contains("hiddenAmount"), !pristine, "{javascript}");
-            let setup = if pristine { "" } else {
+            assert_eq!(
+                javascript.contains("hiddenAmount"),
+                !pristine,
+                "{javascript}"
+            );
+            let setup = if pristine {
+                ""
+            } else {
                 "Object.defineProperty(Object.prototype,'a',{configurable:true,set(){throw 'inherited setter';}});"
             };
-            assert_eq!(execute(&javascript, setup, "events.push(library.compute(19),library.compute(-1));"),
-                serde_json::json!([20,0]));
+            assert_eq!(
+                execute(
+                    &javascript,
+                    setup,
+                    "events.push(library.compute(19),library.compute(-1));"
+                ),
+                serde_json::json!([20, 0])
+            );
         });
     }
 }
@@ -717,13 +741,20 @@ fn private_properties_keep_observed_proto_setter_even_when_pristine() {
         class Box{int __proto__;int hiddenAmount;init(int n){this.__proto__=n;this.hiddenAmount=n;}}
         export int compute(int n){Box b=new Box(n);if(b is Box){return b.hiddenAmount;}return -1;}
     "#;
-    let resolved = policy("assume_pristine_builtins=true\n[policy.tactics]\nproperty-mangling='on'");
+    let resolved =
+        policy("assume_pristine_builtins=true\n[policy.tactics]\nproperty-mangling='on'");
     with_candidate(source, &resolved, |compiler, candidate| {
         let mut choices = OutputTactics::from_policy(&resolved);
         choices.families.property_mangling = true;
         let javascript = emit(compiler, candidate, &resolved, choices);
-        assert!(javascript.contains("__proto__") && javascript.contains("hiddenAmount"), "{javascript}");
-        assert_eq!(execute(&javascript, "", "events.push(library.compute(19));"), serde_json::json!([19]));
+        assert!(
+            javascript.contains("__proto__") && javascript.contains("hiddenAmount"),
+            "{javascript}"
+        );
+        assert_eq!(
+            execute(&javascript, "", "events.push(library.compute(19));"),
+            serde_json::json!([19])
+        );
     });
 }
 
@@ -736,13 +767,19 @@ fn private_properties_generic_storage_and_erased_payloads_keep_their_boundaries(
         export func(int)->int make(int n){Box<int> b=new Box<int>(n);return (int step)=>{b.hiddenPayload+=step;return b.hiddenPayload;};}
         export JsValue expose(){Holder<Payload> h=new Holder<Payload>(new Payload());return h.expose();}
     "#;
-    let resolved = policy("[policy.tactics]\nproperty-mangling='on'\nscalar-replacement='off'\ninlining='off'");
+    let resolved = policy(
+        "[policy.tactics]\nproperty-mangling='on'\nscalar-replacement='off'\ninlining='off'",
+    );
     with_candidate(source, &resolved, |compiler, candidate| {
         for mangled in [false, true] {
             let mut choices = OutputTactics::from_policy(&resolved);
             choices.families.property_mangling = mangled;
             let javascript = emit(compiler, candidate, &resolved, choices);
-            assert_eq!(javascript.contains("hiddenPayload"), !mangled, "{javascript}");
+            assert_eq!(
+                javascript.contains("hiddenPayload"),
+                !mangled,
+                "{javascript}"
+            );
             assert_eq!(execute(&javascript, "",
                 "const a=library.make(10),b=library.make(1),p=library.expose();events.push(a(2),b(3),a(-1),Object.keys(p),p['public'+'Amount'],JSON.stringify(p));"),
                 serde_json::json!([12,4,11,["publicAmount"],23,"{\"publicAmount\":23}"]));
@@ -998,17 +1035,19 @@ fn constant_table_decoders_require_startup_permission_in_direct_output() {
 
 #[test]
 fn g3_mixed_spelling_sites_are_independent_stable_and_obey_vetoes() {
-    use crate::representation::{AltId,ChoiceFamily,ChoiceMap};
-    let source=r#"
+    use crate::representation::{AltId, ChoiceFamily, ChoiceMap};
+    let source = r#"
         extern void observe(int value);
         export int first(bool flag,int n){if(flag){return n+1;}else{return n+2;}}
         export int second(bool flag,int n){if(flag){return n+3;}else{return n+4;}}
         export void run(bool flag){if(flag){observe(7);}if(!flag){observe(9);}}
     "#;
-    let resolved=policy("[policy.tactics]\ninlining='off'\nconstant-folding='off'\nstatement-spellings='on'");
-    with_candidate(source,&resolved,|compiler,candidate|{
-        let mut output=OutputTactics::from_policy(&resolved);
-        output.families=crate::js::OutputFamilies::NONE;
+    let resolved = policy(
+        "[policy.tactics]\ninlining='off'\nconstant-folding='off'\nstatement-spellings='on'",
+    );
+    with_candidate(source, &resolved, |compiler, candidate| {
+        let mut output = OutputTactics::from_policy(&resolved);
+        output.families = crate::js::OutputFamilies::NONE;
         compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{
             let sites=formations.survey(&output).unwrap();
             let returns:Vec<_>=sites.iter().filter(|site|site.key.family==ChoiceFamily::ConditionalReturns).collect();
@@ -1031,16 +1070,17 @@ fn g3_mixed_spelling_sites_are_independent_stable_and_obey_vetoes() {
 
 #[test]
 fn g3_receiver_aliases_preserve_method_getters_and_derived_initialization() {
-    use crate::representation::{AltId,ChoiceFamily,ChoiceMap};
-    let source=r#"
+    use crate::representation::{AltId, ChoiceFamily, ChoiceMap};
+    let source = r#"
         class Base{int amount;init(int n){this.amount=n;}int total(){return this.amount+this.amount+this.amount+this.amount;}}
         class Child extends Base{int extra;init(int n){super(n);this.extra=this.amount+this.amount+this.amount+this.amount;}int sum(){return this.amount+this.amount+this.extra+this.extra;}}
         export constructor Base;
         export constructor Child;
     "#;
-    let resolved=policy("[policy.tactics]\nreceiver-aliases='on'\ninlining='off'\nconstant-folding='off'");
-    with_candidate(source,&resolved,|compiler,candidate|{
-        let mut output=OutputTactics::from_policy(&resolved);
+    let resolved =
+        policy("[policy.tactics]\nreceiver-aliases='on'\ninlining='off'\nconstant-folding='off'");
+    with_candidate(source, &resolved, |compiler, candidate| {
+        let mut output = OutputTactics::from_policy(&resolved);
         compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{
             let sites=formations.survey(&output).unwrap();
             let aliases:Vec<_>=sites.iter().filter(|site|site.key.family==ChoiceFamily::ReceiverAlias).collect();
@@ -1057,8 +1097,8 @@ fn g3_receiver_aliases_preserve_method_getters_and_derived_initialization() {
 
 #[test]
 fn g3_literal_locality_preserves_effect_barriers_and_explicit_permissions() {
-    use crate::representation::{AltId,ChoiceFamily,ChoiceMap};
-    let source=r#"
+    use crate::representation::{AltId, ChoiceFamily, ChoiceMap};
+    let source = r#"
         extern void observe(string value);
         export void run(){
             string z="z-last";string a="a-first";string m="m-middle";
@@ -1067,39 +1107,70 @@ fn g3_literal_locality_preserves_effect_barriers_and_explicit_permissions() {
         }
     "#;
     let resolved=policy("[policy.tactics]\ndeclaration-order='on'\nconstant-folding='off'\ninlining='off'\nstring-pooling='off'");
-    with_candidate(source,&resolved,|compiler,candidate|{
-        let mut output=OutputTactics::from_policy(&resolved);
-        output.families=crate::js::OutputFamilies::NONE;
-        compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{
-            let sites=formations.survey(&output).unwrap();
-            let order:Vec<_>=sites.iter().filter(|site|site.key.family==ChoiceFamily::DeclarationOrder).collect();
-            assert!(!order.is_empty(),"{sites:?}");
-            output.choices=ChoiceMap::SEEDS.with_all(order.iter().map(|site|(site.key,AltId(1))));
-            let javascript=formations.form(output.clone(),|target|{let artifact=target.render(&Plan::new(Style::Global))?;target.take_artifact(artifact)}).unwrap().unwrap();
-            assert!(javascript.find("a-first").unwrap()<javascript.find("z-last").unwrap(),"{javascript}");
-            assert_eq!(execute(&javascript,"globalThis.observe=x=>events.push(x);","library.run();"),serde_json::json!(["z-last","a-first","m-middle","y-later","b-later"]));
-            let disabled=policy("[policy.tactics]\ndeclaration-order='off'");
-            assert!(output.choices.check_target_policy(&disabled).is_err());
-        }).unwrap();
+    with_candidate(source, &resolved, |compiler, candidate| {
+        let mut output = OutputTactics::from_policy(&resolved);
+        output.families = crate::js::OutputFamilies::NONE;
+        compiler
+            .with_javascript_formations_in(
+                candidate,
+                &resolved,
+                output.dead_code_elimination,
+                output.target_compaction,
+                output.rules,
+                output.families.head(),
+                WorkDomain::Optional,
+                |formations| {
+                    let sites = formations.survey(&output).unwrap();
+                    let order: Vec<_> = sites
+                        .iter()
+                        .filter(|site| site.key.family == ChoiceFamily::DeclarationOrder)
+                        .collect();
+                    assert!(!order.is_empty(), "{sites:?}");
+                    output.choices =
+                        ChoiceMap::SEEDS.with_all(order.iter().map(|site| (site.key, AltId(1))));
+                    let javascript = formations
+                        .form(output.clone(), |target| {
+                            let artifact = target.render(&Plan::new(Style::Global))?;
+                            target.take_artifact(artifact)
+                        })
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        javascript.find("a-first").unwrap() < javascript.find("z-last").unwrap(),
+                        "{javascript}"
+                    );
+                    assert_eq!(
+                        execute(
+                            &javascript,
+                            "globalThis.observe=x=>events.push(x);",
+                            "library.run();"
+                        ),
+                        serde_json::json!(["z-last", "a-first", "m-middle", "y-later", "b-later"])
+                    );
+                    let disabled = policy("[policy.tactics]\ndeclaration-order='off'");
+                    assert!(output.choices.check_target_policy(&disabled).is_err());
+                },
+            )
+            .unwrap();
     });
 }
 
 #[test]
 fn g3_modern_spellings_respect_editions_value_calls_and_lazy_writes() {
-    use crate::representation::{AltId,ChoiceFamily,ChoiceMap};
-    let source=r#"
+    use crate::representation::{AltId, ChoiceFamily, ChoiceMap};
+    let source = r#"
         extern bool next();
         export JsValue read(JsValue obj){if(JS.strictEqual(obj,null)||JS.isUndefined(obj)){return JS.undefined();}return obj["item"];}
         export JsValue call(JsValue obj){JsValue callback;if(JS.strictEqual(obj,null)||JS.isUndefined(obj)){callback=JS.undefined();}else{callback=obj["method"];}return callback();}
         export bool ensure(bool flag){if(!flag){flag=next();}return flag;}
     "#;
-    for edition in ["es2019","es2020","es2021"] {
+    for edition in ["es2019", "es2020", "es2021"] {
         let resolved=policy(&format!("ecmascript='{edition}'\n[policy.tactics]\nstatement-spellings='on'\ninlining='off'\nconstant-folding='off'"));
-        with_candidate(source,&resolved,|compiler,candidate|{
-            let mut output=OutputTactics::from_policy(&resolved);
-            output.families=crate::js::OutputFamilies::NONE;
-            output.families.statements.conditional_returns=true;
-            output.families.statements.conditional_values=true;
+        with_candidate(source, &resolved, |compiler, candidate| {
+            let mut output = OutputTactics::from_policy(&resolved);
+            output.families = crate::js::OutputFamilies::NONE;
+            output.families.statements.conditional_returns = true;
+            output.families.statements.conditional_values = true;
             compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{
                 let sites=formations.survey(&output).unwrap();
                 let optional:Vec<_>=sites.iter().filter(|site|site.key.family==ChoiceFamily::OptionalChain).collect();
@@ -1122,7 +1193,7 @@ fn g3_modern_spellings_respect_editions_value_calls_and_lazy_writes() {
 #[test]
 fn g3_function_locality_keeps_captures_and_self_recursion() {
     use crate::representation::{AltId, ChoiceFamily, ChoiceMap};
-    let source=r#"
+    let source = r#"
         extern void observe(string value);
         export void run(){
             string suffix="!";
@@ -1132,24 +1203,56 @@ fn g3_function_locality_keeps_captures_and_self_recursion() {
         }
     "#;
     let resolved=policy("[policy.tactics]\ndeclaration-order='on'\nconstant-folding='off'\ninlining='off'\nstring-pooling='off'");
-    with_candidate(source,&resolved,|compiler,candidate|{
-        let mut output=OutputTactics::from_policy(&resolved);
-        output.families=crate::js::OutputFamilies::NONE;
-        compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{
-            let sites=formations.survey(&output).unwrap();
-            let order:Vec<_>=sites.iter().filter(|site|site.key.family==ChoiceFamily::DeclarationOrder).collect();
-            assert!(!order.is_empty(),"{sites:?}");
-            output.choices=ChoiceMap::SEEDS.with_all(order.iter().map(|site|(site.key,AltId(1))));
-            let javascript=formations.form(output.clone(),|target|{let artifact=target.render(&Plan::new(Style::Global))?;target.take_artifact(artifact)}).unwrap().unwrap();
-            assert!(javascript.find("alpha").unwrap()<javascript.find("zebra").unwrap(),"{javascript}");
-            assert_eq!(execute(&javascript,"globalThis.observe=x=>events.push(x);","library.run();"),serde_json::json!(["zebra!","alpha!","zebra!","alpha!"]));
-        }).unwrap();
+    with_candidate(source, &resolved, |compiler, candidate| {
+        let mut output = OutputTactics::from_policy(&resolved);
+        output.families = crate::js::OutputFamilies::NONE;
+        compiler
+            .with_javascript_formations_in(
+                candidate,
+                &resolved,
+                output.dead_code_elimination,
+                output.target_compaction,
+                output.rules,
+                output.families.head(),
+                WorkDomain::Optional,
+                |formations| {
+                    let sites = formations.survey(&output).unwrap();
+                    let order: Vec<_> = sites
+                        .iter()
+                        .filter(|site| site.key.family == ChoiceFamily::DeclarationOrder)
+                        .collect();
+                    assert!(!order.is_empty(), "{sites:?}");
+                    output.choices =
+                        ChoiceMap::SEEDS.with_all(order.iter().map(|site| (site.key, AltId(1))));
+                    let javascript = formations
+                        .form(output.clone(), |target| {
+                            let artifact = target.render(&Plan::new(Style::Global))?;
+                            target.take_artifact(artifact)
+                        })
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        javascript.find("alpha").unwrap() < javascript.find("zebra").unwrap(),
+                        "{javascript}"
+                    );
+                    assert_eq!(
+                        execute(
+                            &javascript,
+                            "globalThis.observe=x=>events.push(x);",
+                            "library.run();"
+                        ),
+                        serde_json::json!(["zebra!", "alpha!", "zebra!", "alpha!"])
+                    );
+                },
+            )
+            .unwrap();
     });
 }
 
 #[test]
 fn g3_loose_host_null_guards_do_not_become_optional_members() {
-    let resolved=policy("ecmascript='es2021'\n[policy.tactics]\nstatement-spellings='on'\ninlining='off'");
+    let resolved =
+        policy("ecmascript='es2021'\n[policy.tactics]\nstatement-spellings='on'\ninlining='off'");
     with_candidate("export JsValue loose(JsValue obj){if(obj==null){return JS.undefined();}return obj[\"item\"];}",&resolved,|compiler,candidate|{
         let output=OutputTactics::from_policy(&resolved);
         compiler.with_javascript_formations_in(candidate,&resolved,output.dead_code_elimination,output.target_compaction,output.rules,output.families.head(),WorkDomain::Optional,|formations|{

@@ -147,18 +147,23 @@ fn fingerprint(
                 std::mem::discriminant(ty).hash(&mut hash);
                 match ty {
                     Type::Class(d) | Type::Struct(d) => d.identity.hash(&mut hash),
-                    Type::Enum(d) => { d.identity.hash(&mut hash); d.abi.hash(&mut hash); }
+                    Type::Enum(d) => {
+                        d.identity.hash(&mut hash);
+                        d.abi.hash(&mut hash);
+                    }
                     Type::ClassInstance { declaration, args }
                     | Type::StructInstance { declaration, args } => {
                         declaration.identity.hash(&mut hash);
                         args.len().hash(&mut hash);
                     }
-                    Type::Union(members) | Type::Intersection(members) => members.len().hash(&mut hash),
+                    Type::Union(members) | Type::Intersection(members) => {
+                        members.len().hash(&mut hash)
+                    }
                     Type::ModuleNamespace(module) => module.hash(&mut hash),
                     Type::Nullable(inner) => {
                         inner.boundary.hash(&mut hash);
                         pins |= inner.boundary != super::AbsencePin::Auto;
-                    },
+                    }
                     Type::GenericFunction(function) => {
                         function.type_params.len().hash(&mut hash);
                         for parameter in &function.type_params {

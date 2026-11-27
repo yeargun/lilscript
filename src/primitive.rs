@@ -439,7 +439,12 @@ impl IntrinsicCallContract {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum EnumOperation { Abi, Ordinal, From, Has }
+pub enum EnumOperation {
+    Abi,
+    Ordinal,
+    From,
+    Has,
+}
 
 pub(crate) fn intrinsic_call_contract(
     operation: ResolvedIntrinsic,
@@ -476,7 +481,9 @@ pub(crate) fn intrinsic_call_contract(
     };
     let (parameters, defaults, result) = match operation {
         Intrinsic::StringCharCodeAt => (&INDEX_PARAMETERS[..], &REQUIRED_SINGLE[..], &Type::Int),
-        Intrinsic::StringCharCodeAtNumber => (&INDEX_PARAMETERS[..], &REQUIRED_SINGLE[..], &Type::Float),
+        Intrinsic::StringCharCodeAtNumber => {
+            (&INDEX_PARAMETERS[..], &REQUIRED_SINGLE[..], &Type::Float)
+        }
         Intrinsic::StringCodeUnitAt => (&INDEX_PARAMETERS[..], &REQUIRED_SINGLE[..], &Type::Int),
         Intrinsic::StringCharAt => (&INDEX_PARAMETERS[..], &REQUIRED_SINGLE[..], &Type::String),
         Intrinsic::StringIndexOf => (&SEARCH_PARAMETERS[..], &SEARCH_DEFAULTS[..], &Type::Int),

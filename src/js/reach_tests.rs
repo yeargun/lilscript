@@ -94,15 +94,35 @@ fn target_storage_facts_invalidate_aliases_and_track_nonexpression_writes() {
     let array = expr(&mut module, Expr::Array(Vec::new()));
     let read = expr(&mut module, Expr::Binding(source));
     module.regions[root.index()].statements.extend([
-        Statement::Let { binding: source, value: Some(array) },
-        Statement::Let { binding: alias, value: Some(read) },
+        Statement::Let {
+            binding: source,
+            value: Some(array),
+        },
+        Statement::Let {
+            binding: alias,
+            value: Some(read),
+        },
     ]);
-    module.imports.push(Import { source: "host".into(), imported: "value".into(), binding: imported });
-    module.exports.push(Export { binding: published, name: "value".into() });
-    let body = module.region(module.regions[root.index()].scope);
-    module.regions[root.index()].statements.push(Statement::Try {
-        body, catch: Some(Catch { binding: Some(caught), body }), finally: None,
+    module.imports.push(Import {
+        source: "host".into(),
+        imported: "value".into(),
+        binding: imported,
     });
+    module.exports.push(Export {
+        binding: published,
+        name: "value".into(),
+    });
+    let body = module.region(module.regions[root.index()].scope);
+    module.regions[root.index()]
+        .statements
+        .push(Statement::Try {
+            body,
+            catch: Some(Catch {
+                binding: Some(caught),
+                body,
+            }),
+            finally: None,
+        });
     let first = module.reach_tree(&mut AllocationBudget::new(None)).unwrap();
     assert!(first.bindings[source.index()].fixed());
     assert!(first.bindings[source.index()].literal_array());
@@ -113,15 +133,27 @@ fn target_storage_facts_invalidate_aliases_and_track_nonexpression_writes() {
     let target = expr(&mut module, Expr::Binding(source));
     let value = number(&mut module, 7.0);
     let write = expr(&mut module, Expr::Assign { target, value });
-    module.regions[root.index()].statements.push(Statement::Evaluate(write));
+    module.regions[root.index()]
+        .statements
+        .push(Statement::Evaluate(write));
     let next = module.reach_tree(&mut AllocationBudget::new(None)).unwrap();
     assert!(!next.bindings[source.index()].fixed());
     assert!(!next.bindings[source.index()].literal_array());
     assert_eq!(next.bindings[source.index()].assignments, 1);
-    assert_eq!(module.eliminate_aliases(&mut AllocationBudget::new(None)).unwrap(), 0);
+    assert_eq!(
+        module
+            .eliminate_aliases(&mut AllocationBudget::new(None))
+            .unwrap(),
+        0
+    );
     // Unreachable arena writes do not poison the reachable storage proof.
     module.regions[root.index()].statements.pop();
-    assert_eq!(module.eliminate_aliases(&mut AllocationBudget::new(None)).unwrap(), 1);
+    assert_eq!(
+        module
+            .eliminate_aliases(&mut AllocationBudget::new(None))
+            .unwrap(),
+        1
+    );
 }
 
 #[test]

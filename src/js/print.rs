@@ -233,8 +233,8 @@ mod containers;
 
 #[path = "print_files.rs"]
 mod files;
-pub(super) use files::{render_planned_file_admitted, PlannedPrint, PlannedText};
 pub(crate) use files::PlannedStructure;
+pub(super) use files::{render_planned_file_admitted, PlannedPrint, PlannedText};
 
 struct Buffer<'a, 'ledger> {
     text: String,
@@ -245,12 +245,24 @@ struct Buffer<'a, 'ledger> {
 }
 impl Buffer<'_, '_> {
     fn mark(&mut self, origin: Option<crate::program::SourceOriginId>) {
-        let Some(points) = &mut self.points else { return; };
-        if self.error.is_some() { return; }
-        let point = crate::source_maps::Point { offset: self.text.len(), origin };
+        let Some(points) = &mut self.points else {
+            return;
+        };
+        if self.error.is_some() {
+            return;
+        }
+        let point = crate::source_maps::Point {
+            offset: self.text.len(),
+            origin,
+        };
         if let Some(last) = points.last_mut() {
-            if last.offset == point.offset { *last = point; return; }
-            if last.origin == point.origin { return; }
+            if last.offset == point.offset {
+                *last = point;
+                return;
+            }
+            if last.origin == point.origin {
+                return;
+            }
         }
         if let Err(error) = self.budget.push(AllocationClass::Scratch, points, point) {
             self.error = Some(PrintError::Admission(error));
@@ -258,7 +270,13 @@ impl Buffer<'_, '_> {
     }
     fn shifted(&mut self, at: usize) {
         if let Some(points) = &mut self.points {
-            for point in points.iter_mut().rev().take_while(|point| point.offset >= at) { point.offset += 1; }
+            for point in points
+                .iter_mut()
+                .rev()
+                .take_while(|point| point.offset >= at)
+            {
+                point.offset += 1;
+            }
         }
     }
 
@@ -424,10 +442,38 @@ struct Printer<'a, 'budget, 'ledger> {
 /// of common host objects (`x`, `id`, `at`, …), so a renamed private field can
 /// neither turn an object into a thenable nor shadow a member host code reads.
 const PRIVATE_SPELLING_AVOIDS: &[&str] = &[
-    "x", "y", "z", "id", "at", "of", "is", "on", "to", "by", "do", "if", "in",
-    "then", "next", "done", "value", "length", "name", "call", "apply", "bind",
-    "get", "set", "has", "add", "constructor", "prototype", "toString", "valueOf",
-    "toJSON", "handleEvent",
+    "x",
+    "y",
+    "z",
+    "id",
+    "at",
+    "of",
+    "is",
+    "on",
+    "to",
+    "by",
+    "do",
+    "if",
+    "in",
+    "then",
+    "next",
+    "done",
+    "value",
+    "length",
+    "name",
+    "call",
+    "apply",
+    "bind",
+    "get",
+    "set",
+    "has",
+    "add",
+    "constructor",
+    "prototype",
+    "toString",
+    "valueOf",
+    "toJSON",
+    "handleEvent",
 ];
 
 /// The spellings of program-private property names for one render, under
@@ -443,7 +489,9 @@ pub(super) fn private_map(module: &Module) -> Option<std::collections::HashMap<S
     use std::collections::{HashMap, HashSet};
     let preserved = module.private_names.as_ref()?;
     let private = |name: &str| {
-        name.len() > 1 && name.starts_with('_') && !name.starts_with("__")
+        name.len() > 1
+            && name.starts_with('_')
+            && !name.starts_with("__")
             && !preserved.iter().any(|kept| kept == name)
     };
     // Terser's `mangle.properties` (its default `undeclared: false`) does not
@@ -462,7 +510,11 @@ pub(super) fn private_map(module: &Module) -> Option<std::collections::HashMap<S
     // Computed member keys print through the same map (`o["_k"]` is `o._k`).
     let mut computed_keys: HashSet<usize> = HashSet::new();
     for expression in &module.expressions {
-        if let Expr::Member { property: Property::Computed(key), .. } = expression {
+        if let Expr::Member {
+            property: Property::Computed(key),
+            ..
+        } = expression
+        {
             computed_keys.insert(key.index());
         }
     }
@@ -473,10 +525,14 @@ pub(super) fn private_map(module: &Module) -> Option<std::collections::HashMap<S
     let mut loose: HashSet<&str> = HashSet::new();
     for (index, expression) in module.expressions.iter().enumerate() {
         match expression {
-            Expr::Member { object, property: Property::Named(name) } if host_rooted(*object) => {
-                shared.push(name)
-            }
-            Expr::Member { property: Property::Named(name), .. } => keys.push(name),
+            Expr::Member {
+                object,
+                property: Property::Named(name),
+            } if host_rooted(*object) => shared.push(name),
+            Expr::Member {
+                property: Property::Named(name),
+                ..
+            } => keys.push(name),
             Expr::Object(entries) => {
                 for (key, _) in entries {
                     if let Property::Named(name) = key {
@@ -484,7 +540,9 @@ pub(super) fn private_map(module: &Module) -> Option<std::collections::HashMap<S
                     }
                 }
             }
-            Expr::Class { methods, members, .. } => {
+            Expr::Class {
+                methods, members, ..
+            } => {
                 for (name, _) in methods {
                     keys.push(name);
                 }
@@ -567,8 +625,12 @@ enum InferredName<'a> {
 
 impl<'a> Printer<'a, '_, '_> {
     fn local(&self, binding: BindingId) -> &'a str {
-        self.local_names.binary_search_by_key(&binding, |(binding, _)| *binding)
-            .map_or_else(|_| self.names.get(binding), |index| self.local_names[index].1)
+        self.local_names
+            .binary_search_by_key(&binding, |(binding, _)| *binding)
+            .map_or_else(
+                |_| self.names.get(binding),
+                |index| self.local_names[index].1,
+            )
     }
 
     /// Foreign imports (indices into the module's imports, in order): one
@@ -676,17 +738,18 @@ impl<'a> Printer<'a, '_, '_> {
             } else {
                 self.text(" ");
             }
-            if !group.is_empty() { self.text("from"); }
-            let mapped = source.as_unicode().map(|source| config.map_or(source, |config| config.external_specifier(source)));
-            let Some(rebased) = self
-                .output
-                .admit(|budget| match file.zip(mapped) {
-                    Some((file, source)) => {
-                        files::rebased_in(source, file, AllocationClass::Scratch, budget)
-                    }
-                    None => Ok(None),
-                })
-            else {
+            if !group.is_empty() {
+                self.text("from");
+            }
+            let mapped = source
+                .as_unicode()
+                .map(|source| config.map_or(source, |config| config.external_specifier(source)));
+            let Some(rebased) = self.output.admit(|budget| match file.zip(mapped) {
+                Some((file, source)) => {
+                    files::rebased_in(source, file, AllocationClass::Scratch, budget)
+                }
+                None => Ok(None),
+            }) else {
                 return;
             };
             match rebased {
@@ -694,7 +757,10 @@ impl<'a> Printer<'a, '_, '_> {
                     self.unicode_string(&rebased);
                     self.output.drop_string(rebased, AllocationClass::Scratch);
                 }
-                None => match mapped { Some(source) => self.unicode_string(source), None => self.string(source) },
+                None => match mapped {
+                    Some(source) => self.unicode_string(source),
+                    None => self.string(source),
+                },
             }
             self.text(";");
         }
@@ -747,7 +813,16 @@ impl<'a> Printer<'a, '_, '_> {
                 .as_unicode()
                 .and_then(|source| hosts.position(source))
             {
-                if groups[position].is_empty() && self.output.admit(|budget| budget.push(AllocationClass::Scratch, &mut requested, position)).is_none() { return; }
+                if groups[position].is_empty()
+                    && self
+                        .output
+                        .admit(|budget| {
+                            budget.push(AllocationClass::Scratch, &mut requested, position)
+                        })
+                        .is_none()
+                {
+                    return;
+                }
                 if !groups[position].contains(&index) {
                     if self
                         .output
@@ -770,8 +845,12 @@ impl<'a> Printer<'a, '_, '_> {
             let mut comma = false;
             for &index in group {
                 let import = &printer.module.imports[index];
-                if import.imported.is_empty() { continue; }
-                if std::mem::replace(&mut comma, true) { printer.text(","); }
+                if import.imported.is_empty() {
+                    continue;
+                }
+                if std::mem::replace(&mut comma, true) {
+                    printer.text(",");
+                }
                 let local = printer.local(import.binding);
                 if identifier_name(&import.imported) {
                     printer.text(&import.imported);
@@ -806,10 +885,9 @@ impl<'a> Printer<'a, '_, '_> {
                 }
             }
             self.text("]=");
-            let Some(expression) = self
-                .output
-                .admit(|budget| hosts.expression_selected_in(strict, requested.iter().copied(), budget))
-            else {
+            let Some(expression) = self.output.admit(|budget| {
+                hosts.expression_selected_in(strict, requested.iter().copied(), budget)
+            }) else {
                 return;
             };
             self.text(&expression);
@@ -959,8 +1037,10 @@ impl<'a> Printer<'a, '_, '_> {
             Expr::Function(id) if self.module.functions[id.index()].arrow => 2,
             // An optional chain is a left-hand-side expression that a member
             // access, call or `new` must not extend: `(x?.a).b` is not `x?.a.b`.
-            Expr::Conditional { .. } | Expr::Binary { op: Binary::And, .. }
-                if self.forms.optional[id.index()].is_some() => 16,
+            Expr::Conditional { .. }
+            | Expr::Binary {
+                op: Binary::And, ..
+            } if self.forms.optional[id.index()].is_some() => 16,
             _ => precedence(expression),
         }
     }
@@ -1186,7 +1266,9 @@ impl<'a> Printer<'a, '_, '_> {
             return;
         }
         if self.output.points.is_some() {
-            if let Some(origin) = self.module.origins.get(id.index()).copied().flatten() { self.output.mark(Some(origin)); }
+            if let Some(origin) = self.module.origins.get(id.index()).copied().flatten() {
+                self.output.mark(Some(origin));
+            }
         }
         let expression = &self.module.expressions[id.index()];
         if let Expr::Function(function) = expression {
@@ -1301,8 +1383,14 @@ impl<'a> Printer<'a, '_, '_> {
             Expr::Host(host) if host.kind == crate::catalog::HostKind::ModuleUrl => {
                 match self.container {
                     None => self.text("import.meta.url"),
-                    Some(view) if view.commonjs => self.text("require('node:url').pathToFileURL(__filename).href"),
-                    Some(_) => { self.output.error.get_or_insert(PrintError::Container("JS.moduleUrl requires ESM or Node CommonJS delivery")); }
+                    Some(view) if view.commonjs => {
+                        self.text("require('node:url').pathToFileURL(__filename).href")
+                    }
+                    Some(_) => {
+                        self.output.error.get_or_insert(PrintError::Container(
+                            "JS.moduleUrl requires ESM or Node CommonJS delivery",
+                        ));
+                    }
                 }
             }
             Expr::Host(host) => self.text(&host.name),
@@ -1314,9 +1402,12 @@ impl<'a> Printer<'a, '_, '_> {
                 self.output.separate_slash(at);
             }
             Expr::This => {
-                if self.root_activation && self.container.is_some_and(|view|view.strict) {self.text("(void 0)");}
-                else {self.text("this");}
-            },
+                if self.root_activation && self.container.is_some_and(|view| view.strict) {
+                    self.text("(void 0)");
+                } else {
+                    self.text("this");
+                }
+            }
             Expr::Unary { op, value } => {
                 self.text(match op {
                     Unary::Negate => "-",
@@ -1395,7 +1486,11 @@ impl<'a> Printer<'a, '_, '_> {
                 }
             }
             // `x!=null&&x.a` in a test: the chain alone, `x?.a`.
-            Expr::Binary { op: Binary::And, right, .. } if self.forms.optional[id.index()].is_some() => {
+            Expr::Binary {
+                op: Binary::And,
+                right,
+                ..
+            } if self.forms.optional[id.index()].is_some() => {
                 let link = self.forms.optional[id.index()].unwrap();
                 let outer = self.optional_link.replace(link);
                 self.expression(*right, 0);
@@ -1417,7 +1512,8 @@ impl<'a> Printer<'a, '_, '_> {
                 match property {
                     // `?.[k]`; any other key prints as `property` prints it.
                     Property::Computed(key)
-                        if self.identifier_key(*key).is_none() && self.number_key(*key, true).is_none() =>
+                        if self.identifier_key(*key).is_none()
+                            && self.number_key(*key, true).is_none() =>
                     {
                         self.text(".[");
                         self.expression(*key, 0);
@@ -1435,9 +1531,13 @@ impl<'a> Printer<'a, '_, '_> {
                 self.property(property);
             }
             // `Object.assign({},a,{k:v})` as the spread `{...a,k:v}`.
-            Expr::Call { callee, arguments, .. } if self.forms.spread[id.index()] => {
+            Expr::Call {
+                callee, arguments, ..
+            } if self.forms.spread[id.index()] => {
                 let module = self.module;
-                let (sources, entries) = module.spread_assign(*callee, arguments).expect("proved spread form");
+                let (sources, entries) = module
+                    .spread_assign(*callee, arguments)
+                    .expect("proved spread form");
                 self.object_literal(sources, entries);
             }
             Expr::Call {
@@ -1446,14 +1546,17 @@ impl<'a> Printer<'a, '_, '_> {
                 invocation,
             } => {
                 let callee_node = &self.module.expressions[callee.index()];
-                let unbind = matches!(callee_node, Expr::Binding(binding) if self.member_binding(*binding)) || *invocation == Invocation::Value
-                    && (self.forms.optional[callee.index()].is_some()
-                        || match callee_node {
-                            Expr::Member { .. } => true,
-                            Expr::Host(host) => host.kind == crate::catalog::HostKind::Eval,
-                            Expr::Binding(symbol) => self.local(*symbol) == "eval" || self.member_binding(*symbol),
-                            _ => false,
-                        });
+                let unbind = matches!(callee_node, Expr::Binding(binding) if self.member_binding(*binding))
+                    || *invocation == Invocation::Value
+                        && (self.forms.optional[callee.index()].is_some()
+                            || match callee_node {
+                                Expr::Member { .. } => true,
+                                Expr::Host(host) => host.kind == crate::catalog::HostKind::Eval,
+                                Expr::Binding(symbol) => {
+                                    self.local(*symbol) == "eval" || self.member_binding(*symbol)
+                                }
+                                _ => false,
+                            });
                 let function_literal = matches!(callee_node, Expr::Function(_));
                 if unbind {
                     self.text("(0,");
@@ -1494,7 +1597,10 @@ impl<'a> Printer<'a, '_, '_> {
                 // The chain is the branch that is not `undefined`; its first
                 // link, read from the tested binding, prints `?.`.
                 let link = self.forms.optional[id.index()].unwrap();
-                let chain = if matches!(self.module.expressions[yes.index()], Expr::Literal(Literal::Undefined)) {
+                let chain = if matches!(
+                    self.module.expressions[yes.index()],
+                    Expr::Literal(Literal::Undefined)
+                ) {
                     *no
                 } else {
                     *yes
@@ -1580,11 +1686,22 @@ impl<'a> Printer<'a, '_, '_> {
                     // The file's own namespace; a failed load reports the
                     // source specifier, as the old route did.
                     if let Some(inline) = self.inline {
-                        self.expression(*promise,18); self.text(".resolve().then(()=>"); self.text(inline.prefix);
-                        let _ = write!(self.output,"l({module}))");
-                    } else if let Some(view)=self.container.filter(|view| view.commonjs) {
-                        self.expression(*promise,18);self.text(".resolve().then(()=>");self.text(view.prefix);self.text("r(");self.unicode_string(chunk.unwrap());self.text("))");
-                    } else { self.text("import(");self.unicode_string(chunk.unwrap());self.text(")"); }
+                        self.expression(*promise, 18);
+                        self.text(".resolve().then(()=>");
+                        self.text(inline.prefix);
+                        let _ = write!(self.output, "l({module}))");
+                    } else if let Some(view) = self.container.filter(|view| view.commonjs) {
+                        self.expression(*promise, 18);
+                        self.text(".resolve().then(()=>");
+                        self.text(view.prefix);
+                        self.text("r(");
+                        self.unicode_string(chunk.unwrap());
+                        self.text("))");
+                    } else {
+                        self.text("import(");
+                        self.unicode_string(chunk.unwrap());
+                        self.text(")");
+                    }
                     self.text(".catch(e=>");
                     self.expression(*promise, 18);
                     self.text(".reject({specifier:");
@@ -1729,7 +1846,9 @@ impl<'a> Printer<'a, '_, '_> {
             };
             let shorthand =
                 spelled.is_some_and(|name| match &self.module.expressions[value.index()] {
-                    Expr::Binding(binding) => self.local(*binding) == name && !self.member_binding(*binding),
+                    Expr::Binding(binding) => {
+                        self.local(*binding) == name && !self.member_binding(*binding)
+                    }
                     Expr::Host(host) => host.name == *name,
                     _ => false,
                 });
@@ -1742,12 +1861,8 @@ impl<'a> Printer<'a, '_, '_> {
                     let name = self.property_spelling(name);
                     self.text(name)
                 }
-                (Property::Computed(_), None) if numeric.is_some() => {
-                    self.text(numeric.unwrap())
-                }
-                (Property::Computed(_), None) if quoted.is_some() => {
-                    self.string(quoted.unwrap().0)
-                }
+                (Property::Computed(_), None) if numeric.is_some() => self.text(numeric.unwrap()),
+                (Property::Computed(_), None) if quoted.is_some() => self.string(quoted.unwrap().0),
                 (Property::Named(name), None) => {
                     let name = self.property_spelling(name);
                     self.text(name)
@@ -1807,10 +1922,12 @@ impl<'a> Printer<'a, '_, '_> {
     }
 
     fn function(&mut self, id: FunctionId) {
-        let activation=self.root_activation;
-        if !self.module.functions[id.index()].arrow {self.root_activation=false;}
+        let activation = self.root_activation;
+        if !self.module.functions[id.index()].arrow {
+            self.root_activation = false;
+        }
         self.function_inner(id);
-        self.root_activation=activation;
+        self.root_activation = activation;
     }
 
     fn function_inner(&mut self, id: FunctionId) {
@@ -1874,10 +1991,20 @@ impl<'a> Printer<'a, '_, '_> {
                     let module = self.module;
                     let plain = |statement: &Statement| match statement {
                         Statement::Evaluate(value) => match &module.expressions[value.index()] {
-                            Expr::Binary { op: Binary::And | Binary::Or, .. } => false,
-                            Expr::Unary { op: Unary::Void, .. } => false,
-                            Expr::Assign { target, value } => !(matches!(module.expressions[target.index()], Expr::Binding(_))
-                                && matches!(module.expressions[value.index()], Expr::Conditional { .. })),
+                            Expr::Binary {
+                                op: Binary::And | Binary::Or,
+                                ..
+                            } => false,
+                            Expr::Unary {
+                                op: Unary::Void, ..
+                            } => false,
+                            Expr::Assign { target, value } => {
+                                !(matches!(module.expressions[target.index()], Expr::Binding(_))
+                                    && matches!(
+                                        module.expressions[value.index()],
+                                        Expr::Conditional { .. }
+                                    ))
+                            }
                             Expr::Sequence(_) => false,
                             _ => true,
                         },
@@ -1886,7 +2013,9 @@ impl<'a> Printer<'a, '_, '_> {
                     if !leading.is_empty() && leading.iter().all(plain) {
                         self.text("(");
                         for statement in leading {
-                            let Statement::Evaluate(item) = statement else { unreachable!() };
+                            let Statement::Evaluate(item) = statement else {
+                                unreachable!()
+                            };
                             self.expression(*item, 2);
                             self.text(",");
                         }
@@ -1997,12 +2126,10 @@ impl<'a> Printer<'a, '_, '_> {
                 self.text(self.local(*binding));
                 if let Some(value) = value {
                     self.text("=");
-                    if id == self.module.root { self.root_call_annotation(index, *value); }
-                    self.expression_with_name(
-                        *value,
-                        2,
-                        InferredName::Known(self.local(*binding)),
-                    );
+                    if id == self.module.root {
+                        self.root_call_annotation(index, *value);
+                    }
+                    self.expression_with_name(*value, 2, InferredName::Known(self.local(*binding)));
                 }
                 declaring = matches!(statements.get(index + 1), Some(Statement::Let { .. }));
                 if !declaring && !(last && closing) {
@@ -2025,7 +2152,10 @@ impl<'a> Printer<'a, '_, '_> {
             if !self.output.work(1) {
                 return;
             }
-            if let Some((binding, function)) = self.inline_module.and_then(|_| inline::hoisted(self.module, &statements[index])) {
+            if let Some((binding, function)) = self
+                .inline_module
+                .and_then(|_| inline::hoisted(self.module, &statements[index]))
+            {
                 self.statement(&Statement::Function { binding, function }, false);
                 declaring = false;
                 continue;
@@ -2036,15 +2166,13 @@ impl<'a> Printer<'a, '_, '_> {
                 if let Some(value) = value {
                     self.text("=");
                     self.root_call_annotation(index, *value);
-                    self.expression_with_name(
-                        *value,
-                        2,
-                        InferredName::Known(self.local(*binding)),
-                    );
+                    self.expression_with_name(*value, 2, InferredName::Known(self.local(*binding)));
                 }
-                declaring = order
-                    .peek()
-                    .is_some_and(|&next| matches!(statements[next], Statement::Let { .. }) && !(self.inline_module.is_some() && inline::hoisted(self.module, &statements[next]).is_some()));
+                declaring = order.peek().is_some_and(|&next| {
+                    matches!(statements[next], Statement::Let { .. })
+                        && !(self.inline_module.is_some()
+                            && inline::hoisted(self.module, &statements[next]).is_some())
+                });
                 if !declaring {
                     self.text(";");
                 }
@@ -2231,14 +2359,25 @@ impl<'a> Printer<'a, '_, '_> {
     /// Render a selected logical form; legality and site selection are complete.
     fn function_annotation(&mut self, function: FunctionId) {
         if self.module.consumer_annotations.functions()
-            && self.module.discardable_functions.binary_search(&function).is_ok() {
+            && self
+                .module
+                .discardable_functions
+                .binary_search(&function)
+                .is_ok()
+        {
             self.text("/*#__NO_SIDE_EFFECTS__*/");
         }
     }
     fn root_call_annotation(&mut self, index: usize, value: ExprId) {
         if self.module.consumer_annotations.calls()
-            && self.module.root_rows.get(index).is_some_and(|row| row.anchor == Anchor::Definition && row.origin == RowOrigin::Source)
-            && matches!(self.module.expressions[value.index()], Expr::Call { .. } | Expr::Construct { .. }) {
+            && self.module.root_rows.get(index).is_some_and(|row| {
+                row.anchor == Anchor::Definition && row.origin == RowOrigin::Source
+            })
+            && matches!(
+                self.module.expressions[value.index()],
+                Expr::Call { .. } | Expr::Construct { .. }
+            )
+        {
             self.text("/*#__PURE__*/");
         }
     }
@@ -2292,23 +2431,34 @@ impl<'a> Printer<'a, '_, '_> {
         let statements = &module.regions[id.index()].statements;
         let plain = |statement: &Statement| match statement {
             Statement::Evaluate(value) => match &module.expressions[value.index()] {
-                Expr::Binary { op: Binary::And | Binary::Or, .. } => false,
-                Expr::Unary { op: Unary::Void, .. } => false,
-                Expr::Assign { target, value } => !(matches!(module.expressions[target.index()], Expr::Binding(_))
-                    && matches!(module.expressions[value.index()], Expr::Conditional { .. })),
+                Expr::Binary {
+                    op: Binary::And | Binary::Or,
+                    ..
+                } => false,
+                Expr::Unary {
+                    op: Unary::Void, ..
+                } => false,
+                Expr::Assign { target, value } => {
+                    !(matches!(module.expressions[target.index()], Expr::Binding(_))
+                        && matches!(module.expressions[value.index()], Expr::Conditional { .. }))
+                }
                 Expr::Sequence(_) | Expr::ToInt32(_) => false,
                 _ => true,
             },
             _ => false,
         };
         if self.module.logical_statements && statements.len() >= 2 && statements.iter().all(plain) {
-            let Statement::Evaluate(first) = statements[0] else { unreachable!() };
+            let Statement::Evaluate(first) = statements[0] else {
+                unreachable!()
+            };
             let group = self.statement_needs_group(first, 0);
             if group {
                 self.text("(");
             }
             for (index, statement) in statements.iter().enumerate() {
-                let Statement::Evaluate(value) = statement else { unreachable!() };
+                let Statement::Evaluate(value) = statement else {
+                    unreachable!()
+                };
                 if index != 0 {
                     self.text(",");
                 }
@@ -2356,7 +2506,9 @@ pub(super) fn number_spelling(value: f64) -> String {
 
 /// Length only; the shared formatter keeps its digit buffers on the stack.
 pub(crate) fn number_spelling_length(value: f64) -> Option<usize> {
-    if !value.is_finite() { return None; }
+    if !value.is_finite() {
+        return None;
+    }
     crate::text_measure::measure(|out| write_number(out, value))
 }
 

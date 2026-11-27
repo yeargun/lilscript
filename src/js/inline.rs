@@ -61,32 +61,47 @@ mod context_tests {
             module.expressions.push(Expr::Literal(Literal::Null));
             let call = ExprId::new(module.expressions.len());
             module.expressions.push(Expr::Call {
-                callee: ExprId::new(0), arguments: vec![], invocation: Invocation::Value,
+                callee: ExprId::new(0),
+                arguments: vec![],
+                invocation: Invocation::Value,
             });
             let mut shared = call;
             for _ in 0..depth {
                 let next = ExprId::new(module.expressions.len());
-                module.expressions.push(Expr::Sequence(vec![shared, shared]));
+                module
+                    .expressions
+                    .push(Expr::Sequence(vec![shared, shared]));
                 shared = next;
             }
             let unique = ExprId::new(module.expressions.len());
             module.expressions.push(Expr::Call {
-                callee: ExprId::new(0), arguments: vec![], invocation: Invocation::Value,
+                callee: ExprId::new(0),
+                arguments: vec![],
+                invocation: Invocation::Value,
             });
-            module.regions[module.root.index()].statements = vec![
-                Statement::Evaluate(shared), Statement::Evaluate(unique),
-            ];
+            module.regions[module.root.index()].statements =
+                vec![Statement::Evaluate(shared), Statement::Evaluate(unique)];
             // 512 shared levels describe 2^512 evaluation paths. Indexing
             // placements must still finish within a linear work allowance.
-            let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-                baseline_work: 100_000, optional_work: 64 * module.expressions.len() as u64,
-                baseline_retained_bytes: 0, retained_bytes: 1_000_000,
-            }).unwrap();
+            let mut ledger = BudgetLedger::new(
+                ResourceLimits::default(),
+                BudgetPlan {
+                    baseline_work: 100_000,
+                    optional_work: 64 * module.expressions.len() as u64,
+                    baseline_retained_bytes: 0,
+                    retained_bytes: 1_000_000,
+                },
+            )
+            .unwrap();
             {
                 let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Optional)));
-                let contexts = module.inline_call_contexts(&[module.root], &mut budget).unwrap();
+                let contexts = module
+                    .inline_call_contexts(&[module.root], &mut budget)
+                    .unwrap();
                 assert!(matches!(contexts.sites[call.index()], CallSite::Shared));
-                assert!(matches!(contexts.sites[unique.index()], CallSite::At(region, 1) if region == module.root));
+                assert!(
+                    matches!(contexts.sites[unique.index()], CallSite::At(region, 1) if region == module.root)
+                );
             }
             assert_eq!(ledger.retained_bytes(), 0);
         }
@@ -156,7 +171,9 @@ impl Module {
                     let Expr::Function(function) = module.expressions[value.index()] else {
                         continue;
                     };
-                    if !reach.bindings[binding.index()].fixed() || module.bindings[binding.index()].pinned {
+                    if !reach.bindings[binding.index()].fixed()
+                        || module.bindings[binding.index()].pinned
+                    {
                         continue;
                     }
                     let Some((body, nodes, reads, first, prefix, discards)) =
@@ -174,10 +191,9 @@ impl Module {
                     }
                     if reach.bindings[binding.index()].calls > 1 {
                         if let Some((choices, seed)) = choice {
-                            let saving =
-                                20i64.saturating_sub((nodes as i64).saturating_mul(
-                                    reach.bindings[binding.index()].calls.saturating_sub(1) as i64,
-                                ));
+                            let saving = 20i64.saturating_sub((nodes as i64).saturating_mul(
+                                reach.bindings[binding.index()].calls.saturating_sub(1) as i64,
+                            ));
                             if !module.binary_choice(
                                 binding,
                                 ChoiceFamily::ExpressionInlining,
@@ -285,16 +301,29 @@ impl Module {
                     for (index, &argument) in arguments.iter().enumerate() {
                         let reads = found.reads[index];
                         let stable = if single {
-                            let mut stable = module
-                                .stable(argument, index, arguments, reach, &early, budget)?;
-                            if !stable && module.repeatable(argument, index, arguments, reach, budget)? {
-                                if let Expr::Binding(binding) = module.expressions[argument.index()] {
+                            let mut stable =
+                                module.stable(argument, index, arguments, reach, &early, budget)?;
+                            if !stable
+                                && module.repeatable(argument, index, arguments, reach, budget)?
+                            {
+                                if let Expr::Binding(binding) = module.expressions[argument.index()]
+                                {
                                     if contexts.is_none() {
-                                        contexts = Some(module.inline_call_contexts(&reach.regions, budget)?);
+                                        contexts = Some(
+                                            module.inline_call_contexts(&reach.regions, budget)?,
+                                        );
                                     }
                                     let contexts = contexts.as_ref().unwrap();
-                                    if let CallSite::At(region, position) = contexts.sites[id.index()] {
-                                        stable = module.initialized_at(binding, region, position, &contexts.frames, budget)?;
+                                    if let CallSite::At(region, position) =
+                                        contexts.sites[id.index()]
+                                    {
+                                        stable = module.initialized_at(
+                                            binding,
+                                            region,
+                                            position,
+                                            &contexts.frames,
+                                            budget,
+                                        )?;
                                     }
                                 }
                             }
@@ -348,7 +377,11 @@ impl Module {
                 // A parameter root evaluates the actual argument, not the
                 // template's parameter read. Its representation pin travels too.
                 let source = match module.expressions[found.body.index()] {
-                    Expr::Binding(binding) => found.parameters.iter().position(|&p| p == binding).map_or(found.body, |index| arguments[index]),
+                    Expr::Binding(binding) => found
+                        .parameters
+                        .iter()
+                        .position(|&p| p == binding)
+                        .map_or(found.body, |index| arguments[index]),
                     _ => found.body,
                 };
                 module.origins[site.index()] = module.origins[source.index()].or(origin);
@@ -375,12 +408,14 @@ impl Module {
         let mut sites = budget.filled(Scratch, self.expressions.len(), CallSite::Absent)?;
         let mut pending = Vec::new();
         for &region in regions {
-            for (position, statement) in self.regions[region.index()].statements.iter().enumerate() {
+            for (position, statement) in self.regions[region.index()].statements.iter().enumerate()
+            {
                 budget.work(Analysis, 1)?;
                 let mut count = 0;
                 statement.visit_expressions(|_| count += 1);
                 budget.reserve_vec(Scratch, &mut pending, count)?;
-                statement.visit_expressions(|root| pending.push((root, CallSite::At(region, position))));
+                statement
+                    .visit_expressions(|root| pending.push((root, CallSite::At(region, position))));
                 while let Some((id, context)) = pending.pop() {
                     budget.work(Analysis, 1)?;
                     // The expression arena is a DAG. A second placement makes
@@ -395,9 +430,15 @@ impl Module {
                     sites[id.index()] = context;
                     let node = &self.expressions[id.index()];
                     let mut count = 0;
-                    let _ = node.visit_children(|_| { count += 1; Ok::<_, ()>(()) });
+                    let _ = node.visit_children(|_| {
+                        count += 1;
+                        Ok::<_, ()>(())
+                    });
                     budget.reserve_vec(Scratch, &mut pending, count)?;
-                    let _ = node.visit_children(|child| { pending.push((child, context)); Ok::<_, ()>(()) });
+                    let _ = node.visit_children(|child| {
+                        pending.push((child, context));
+                        Ok::<_, ()>(())
+                    });
                 }
             }
         }
@@ -688,7 +729,9 @@ impl Module {
                 self.pristine_builtins && matches!(host.kind, crate::catalog::HostKind::Standard(_))
             }
             Expr::Member { object, property } => {
-                self.pristine_builtins && self.literal_key(property) && self.standard_member(*object)
+                self.pristine_builtins
+                    && self.literal_key(property)
+                    && self.standard_member(*object)
             }
             Expr::Unary {
                 op: Unary::Not | Unary::TypeOf | Unary::Void,
@@ -752,14 +795,19 @@ impl Module {
                 Some(index) if !std::mem::replace(&mut placed[index], true) => arguments[index],
                 Some(index) => {
                     let copy = self.expressions[arguments[index].index()].clone();
-                    let id = self.expression_in(copy, self.origins[arguments[index].index()].or(origin), budget)?;
+                    let id = self.expression_in(
+                        copy,
+                        self.origins[arguments[index].index()].or(origin),
+                        budget,
+                    )?;
                     self.copy_author_choices(arguments[index], id);
                     id
                 }
                 None => {
                     let copy =
                         self.clone_template(template, child, arguments, placed, origin, budget)?;
-                    let id = self.expression_in(copy, self.origins[child.index()].or(origin), budget)?;
+                    let id =
+                        self.expression_in(copy, self.origins[child.index()].or(origin), budget)?;
                     // The copy evaluates as the template's node does.
                     self.copy_behaviour_in(child, id, budget)?;
                     id
@@ -771,8 +819,6 @@ impl Module {
         node.remap_children(|_| next.next().expect("one replacement per child"));
         Ok(node)
     }
-
-
 }
 
 impl Module {
@@ -952,7 +998,11 @@ impl Module {
                 let mut statements = Vec::with_capacity(roots.len());
                 for root in roots {
                     let copy = module.substitute(root, &parameters, &arguments, origin, budget)?;
-                    let id = module.expression_in(copy, module.origins[root.index()].or(origin), budget)?;
+                    let id = module.expression_in(
+                        copy,
+                        module.origins[root.index()].or(origin),
+                        budget,
+                    )?;
                     module.copy_author_choices(root, id);
                     statements.push(Statement::Evaluate(id));
                 }
@@ -1066,7 +1116,10 @@ impl Module {
             let copy = self.substitute(child, parameters, arguments, origin, budget)?;
             let id = self.expression_in(copy, origin, budget)?;
             let source = match self.expressions[child.index()] {
-                Expr::Binding(binding) => parameters.iter().position(|&p| p == binding).map_or(child, |index| arguments[index]),
+                Expr::Binding(binding) => parameters
+                    .iter()
+                    .position(|&p| p == binding)
+                    .map_or(child, |index| arguments[index]),
                 _ => child,
             };
             self.origins[id.index()] = self.origins[source.index()].or(origin);

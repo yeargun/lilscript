@@ -19,7 +19,8 @@ pub(super) struct ContainerView<'a> {
 }
 impl ContainerView<'_> {
     pub fn member(&self, binding: BindingId) -> bool {
-        self.imports.binary_search_by_key(&binding, |read| read.binding)
+        self.imports
+            .binary_search_by_key(&binding, |read| read.binding)
             .is_ok_and(|index| !self.imports[index].default_interop)
     }
     pub fn imported(&self, binding: BindingId) -> bool {
@@ -30,10 +31,14 @@ impl ContainerView<'_> {
 }
 impl Printer<'_, '_, '_> {
     pub(super) fn binding_read(&mut self, binding: BindingId) {
-        if let Some((prefix, owner)) = self.inline.and_then(|view| view.owner(binding, self.inline_module).map(|owner| (view.prefix, owner))) {
+        if let Some((prefix, owner)) = self.inline.and_then(|view| {
+            view.owner(binding, self.inline_module)
+                .map(|owner| (view.prefix, owner))
+        }) {
             self.text(prefix);
             let _ = write!(self.output, "c{owner}[");
-            self.unicode_string(self.names.get(binding)); self.text("]");
+            self.unicode_string(self.names.get(binding));
+            self.text("]");
             return;
         }
         let view = self.container;
@@ -131,7 +136,16 @@ fn render_inner(
             if !identifier(&name)
                 || matches!(name.as_str(), "eval" | "arguments")
                 || (config.global_binding == GlobalBinding::Var
-                    && matches!(name.as_str(), "module" | "exports" | "require" | "define" | "Object" | "globalThis" | "self"))
+                    && matches!(
+                        name.as_str(),
+                        "module"
+                            | "exports"
+                            | "require"
+                            | "define"
+                            | "Object"
+                            | "globalThis"
+                            | "self"
+                    ))
             {
                 return Err(PrintError::Container("expanded delivery.global is not a safe publication identifier; use a namespace prefix or [index]"));
             }
@@ -229,8 +243,12 @@ fn render_inner(
                 "container imports require a Unicode module specifier",
             ))?;
             let delivered_source = config.external_specifier(source);
-            let rebased =
-                admit!(|b| files::rebased_in(delivered_source, &planned.names[planned.file], Scratch, b));
+            let rebased = admit!(|b| files::rebased_in(
+                delivered_source,
+                &planned.names[planned.file],
+                Scratch,
+                b
+            ));
             let path = match rebased {
                 Some(path) => path,
                 None => admit!(|b| b.string(Scratch, delivered_source)),
@@ -259,7 +277,9 @@ fn render_inner(
             admit!(|b| b.push(Scratch, &mut sources, index));
             request
         };
-        if import.imported.is_empty() { continue; }
+        if import.imported.is_empty() {
+            continue;
+        }
         let name = admit!(|b| b.string(Scratch, &import.imported));
         admit!(|b| b.push(
             Scratch,
@@ -410,7 +430,9 @@ fn render_inner(
             out.text(");");
         }
         if let Some(hosts) = hosts {
-            if !file.links.hosted.is_empty() && !file.initializers.iter().any(|part| part.host.is_some()) {
+            if !file.links.hosted.is_empty()
+                && !file.initializers.iter().any(|part| part.host.is_some())
+            {
                 out.host_bindings(hosts, file.links.hosted.iter().copied());
             }
         }
@@ -515,7 +537,11 @@ fn global_provider(out: &mut Printer<'_, '_, '_>, requests: &[Request]) {
 // cached activation. Entry exports retain the ordinary CommonJS surface.
 fn cached_graph(planned: &files::PlannedPrint<'_>) -> bool {
     planned.plan.format == JavaScriptFormat::Cjs
-        && planned.plan.files.iter().any(|file| matches!(file.role, FileRole::Lazy(_)))
+        && planned
+            .plan
+            .files
+            .iter()
+            .any(|file| matches!(file.role, FileRole::Lazy(_)))
 }
 fn cached_chunk(planned: &files::PlannedPrint<'_>) -> bool {
     cached_graph(planned) && !matches!(planned.plan.files[planned.file].role, FileRole::Entry(_))
@@ -523,20 +549,36 @@ fn cached_chunk(planned: &files::PlannedPrint<'_>) -> bool {
 fn runtime_text(out: &mut Printer<'_, '_, '_>, text: &str) {
     let prefix = out.container.expect("container recipe").prefix;
     for (index, part) in text.split('$').enumerate() {
-        if index != 0 { out.text(prefix); }
+        if index != 0 {
+            out.text(prefix);
+        }
         out.text(part);
     }
 }
-fn require_provider(out: &mut Printer<'_, '_, '_>, planned: &files::PlannedPrint<'_>, requests: &[Request]) {
+fn require_provider(
+    out: &mut Printer<'_, '_, '_>,
+    planned: &files::PlannedPrint<'_>,
+    requests: &[Request],
+) {
     let internal = planned.plan.files[planned.file].links.imports.len();
-    if !cached_graph(planned) || internal == 0 && out.lazy.is_empty() { out.text("require"); return; }
-    if internal == requests.len() { out.text("s=>require(s)()"); return; }
+    if !cached_graph(planned) || internal == 0 && out.lazy.is_empty() {
+        out.text("require");
+        return;
+    }
+    if internal == requests.len() {
+        out.text("s=>require(s)()");
+        return;
+    }
     out.text("s=>{switch(s){");
     for request in &requests[..internal] {
-        out.text("case "); out.unicode_string(&request.path); out.text(":");
+        out.text("case ");
+        out.unicode_string(&request.path);
+        out.text(":");
     }
     for (_, path) in out.lazy {
-        out.text("case "); out.unicode_string(path); out.text(":");
+        out.text("case ");
+        out.unicode_string(path);
+        out.text(":");
     }
     out.text("return require(s)();default:return require(s)}}");
 }
@@ -605,10 +647,16 @@ fn footer(out: &mut Printer<'_, '_, '_>, planned: &files::PlannedPrint<'_>, requ
     match planned.plan.format {
         JavaScriptFormat::Cjs => {
             out.text(")(");
-            if cached_chunk(planned) { runtime_text(out, "$x,"); } else { out.text("exports,"); }
+            if cached_chunk(planned) {
+                runtime_text(out, "$x,");
+            } else {
+                out.text("exports,");
+            }
             require_provider(out, planned, requests);
             out.text(",Object);");
-            if cached_chunk(planned) { runtime_text(out, "$s=2;return $x}catch(e){$s=3;$z=e;throw e}};"); }
+            if cached_chunk(planned) {
+                runtime_text(out, "$s=2;return $x}catch(e){$s=3;$z=e;throw e}};");
+            }
         }
         JavaScriptFormat::Iife => {
             out.text(")({},");

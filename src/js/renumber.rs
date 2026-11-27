@@ -161,7 +161,9 @@ impl Plan {
                     }
                 });
             row.expression = expression;
-            if !whole { released += row.node.payload_bytes().expect("admitted behavior payload"); }
+            if !whole {
+                released += row.node.payload_bytes().expect("admitted behavior payload");
+            }
             whole
         });
         module.behaviours.sort_unstable_by_key(|row| row.expression);

@@ -571,4 +571,4 @@ pub(crate) fn native_type_capability(ty: &crate::check::Type<'_>) -> Option<&'st
 }
 
 mod host_values;
-pub(crate) use host_values::{HostResult, host_result, host_prototype_result};
+pub(crate) use host_values::{host_prototype_result, host_result, HostResult};

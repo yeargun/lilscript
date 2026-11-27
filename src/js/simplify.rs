@@ -70,7 +70,10 @@ impl Module {
     /// discarded value, an operand of `&&`/`||` in one of those) is `x`:
     /// `ToBoolean` runs no code. A node shared with a value position keeps
     /// its spelling.
-    fn strip_test_negations(&mut self, budget: &mut AllocationBudget<'_>) -> Result<usize, AllocationError> {
+    fn strip_test_negations(
+        &mut self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<usize, AllocationError> {
         use crate::compilation_policy::WorkKind::Analysis;
         let mut tests: Vec<ExprId> = Vec::new();
         let mut reached = budget.filled(AllocationClass::Scratch, self.expressions.len(), 0u32)?;
@@ -83,7 +86,10 @@ impl Module {
                 let expression = &self.expressions[id.index()];
                 match expression {
                     Expr::Conditional { condition, .. } => tests.push(*condition),
-                    Expr::Unary { op: Unary::Not, value } => tests.push(*value),
+                    Expr::Unary {
+                        op: Unary::Not,
+                        value,
+                    } => tests.push(*value),
                     _ => {}
                 }
                 for function in expression.created_functions() {
@@ -97,9 +103,14 @@ impl Module {
                 for statement in &self.regions[region.index()].statements {
                     match statement {
                         Statement::If { condition, .. } => tests.push(*condition),
-                        Statement::Loop { condition: Some(condition), .. } => tests.push(*condition),
+                        Statement::Loop {
+                            condition: Some(condition),
+                            ..
+                        } => tests.push(*condition),
                         Statement::Evaluate(value) => tests.push(*value),
-                        Statement::Function { function, .. } => regions.push(self.functions[function.index()].body),
+                        Statement::Function { function, .. } => {
+                            regions.push(self.functions[function.index()].body)
+                        }
                         _ => {}
                     }
                     statement.visit_expressions(|root| pending.push(root));
@@ -116,8 +127,15 @@ impl Module {
                 continue;
             }
             match self.expressions[test.index()] {
-                Expr::Unary { op: Unary::Not, value } => {
-                    if let Expr::Unary { op: Unary::Not, value: inner } = self.expressions[value.index()] {
+                Expr::Unary {
+                    op: Unary::Not,
+                    value,
+                } => {
+                    if let Expr::Unary {
+                        op: Unary::Not,
+                        value: inner,
+                    } = self.expressions[value.index()]
+                    {
                         if reached[value.index()] == 1 {
                             let replacement = self.expressions[inner.index()].clone();
                             if self.set_expression(test, replacement) {
@@ -127,7 +145,11 @@ impl Module {
                         }
                     }
                 }
-                Expr::Binary { op: Binary::And | Binary::Or, left, right } => {
+                Expr::Binary {
+                    op: Binary::And | Binary::Or,
+                    left,
+                    right,
+                } => {
                     tests.push(left);
                     tests.push(right);
                 }
@@ -158,7 +180,10 @@ impl Module {
     /// Bindings that always hold an int32: `int` cells, and a binding whose
     /// one write is its declaration's initializer, an int32 operation
     /// (`a^b`, `a|0`, `a>>b`, an `int` operation).
-    pub(super) fn int32_bindings(&self, budget: &mut AllocationBudget<'_>) -> Result<Vec<bool>, AllocationError> {
+    pub(super) fn int32_bindings(
+        &self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<Vec<bool>, AllocationError> {
         use crate::compilation_policy::WorkKind::Analysis;
         let mut writes = vec![0u32; self.bindings.len()];
         let mut defined = vec![false; self.bindings.len()];
@@ -166,17 +191,25 @@ impl Module {
             budget.work(Analysis, region.statements.len() as u64)?;
             for (index, statement) in region.statements.iter().enumerate() {
                 match statement {
-                    Statement::Let { binding, value: Some(value) } => {
+                    Statement::Let {
+                        binding,
+                        value: Some(value),
+                    } => {
                         writes[binding.index()] += 1;
                         defined[binding.index()] = self.int32_value(*value);
                     }
                     // `let i;i=v`, which declaration merging joins later: the
                     // assignment is the next statement, so nothing reads `i`
                     // before it.
-                    Statement::Let { binding, value: None } => {
+                    Statement::Let {
+                        binding,
+                        value: None,
+                    } => {
                         if let Some(Statement::Evaluate(store)) = region.statements.get(index + 1) {
-                            if let Expr::Assign { target, value } = self.expressions[store.index()] {
-                                if matches!(self.expressions[target.index()], Expr::Binding(found) if found == *binding) {
+                            if let Expr::Assign { target, value } = self.expressions[store.index()]
+                            {
+                                if matches!(self.expressions[target.index()], Expr::Binding(found) if found == *binding)
+                                {
                                     defined[binding.index()] = self.int32_value(value);
                                 }
                             }
@@ -210,15 +243,29 @@ impl Module {
             Expr::ToInt32(_) | Expr::IntBinary { .. } | Expr::IntNegate(_) => true,
             Expr::Binary { op, .. } => matches!(
                 op,
-                Binary::BitAnd | Binary::BitOr | Binary::BitXor | Binary::ShiftLeft | Binary::ShiftRight
+                Binary::BitAnd
+                    | Binary::BitOr
+                    | Binary::BitXor
+                    | Binary::ShiftLeft
+                    | Binary::ShiftRight
             ),
-            Expr::Unary { op: Unary::BitNot, .. } => true,
-            Expr::Literal(Literal::Number(n)) => n.fract() == 0.0 && *n >= -2147483648.0 && *n <= 2147483647.0,
+            Expr::Unary {
+                op: Unary::BitNot, ..
+            } => true,
+            Expr::Literal(Literal::Number(n)) => {
+                n.fract() == 0.0 && *n >= -2147483648.0 && *n <= 2147483647.0
+            }
             _ => false,
         }
     }
 
-    fn simplified(&self, id: ExprId, numeric_lengths: bool, year: u16, int32: &[bool]) -> Option<Expr> {
+    fn simplified(
+        &self,
+        id: ExprId,
+        numeric_lengths: bool,
+        year: u16,
+        int32: &[bool],
+    ) -> Option<Expr> {
         let es2018 = year >= 2018;
         let node = |id: ExprId| &self.expressions[id.index()];
         let same = |a: ExprId, b: ExprId| matches!((node(a), node(b)), (Expr::Binding(x), Expr::Binding(y)) if x == y);
@@ -398,12 +445,13 @@ impl Module {
             // reduce modulo 2^32 as `|0` already did; with a literal on the
             // other side the one conversion happens at the same point.
             Expr::Binary {
-                op: op @ (Binary::BitAnd
-                | Binary::BitOr
-                | Binary::BitXor
-                | Binary::ShiftLeft
-                | Binary::ShiftRight
-                | Binary::UnsignedShiftRight),
+                op:
+                    op @ (Binary::BitAnd
+                    | Binary::BitOr
+                    | Binary::BitXor
+                    | Binary::ShiftLeft
+                    | Binary::ShiftRight
+                    | Binary::UnsignedShiftRight),
                 left,
                 right,
             } => {
@@ -430,9 +478,17 @@ impl Module {
                         || matches!(node(*no), Expr::Literal(Literal::Bool(false)))) =>
             {
                 if matches!(node(*yes), Expr::Literal(Literal::Bool(true))) {
-                    Some(Expr::Binary { op: Binary::Or, left: *condition, right: *no })
+                    Some(Expr::Binary {
+                        op: Binary::Or,
+                        left: *condition,
+                        right: *no,
+                    })
                 } else {
-                    Some(Expr::Binary { op: Binary::And, left: *condition, right: *yes })
+                    Some(Expr::Binary {
+                        op: Binary::And,
+                        left: *condition,
+                        right: *yes,
+                    })
                 }
             }
             // `i<0?i+4294967296:i` of an int32 `i` is its unsigned value,
@@ -457,10 +513,12 @@ impl Module {
                     Binary::GreaterEqual => (*no, *yes),
                     _ => return None,
                 };
-                (lifted(negative, binding) && int(positive) == Some(binding)).then(|| Expr::Binary {
-                    op: Binary::UnsignedShiftRight,
-                    left: *left,
-                    right: *right,
+                (lifted(negative, binding) && int(positive) == Some(binding)).then(|| {
+                    Expr::Binary {
+                        op: Binary::UnsignedShiftRight,
+                        left: *left,
+                        right: *right,
+                    }
                 })
             }
             // `globalThis.RegExp` is `RegExp` (M8.2 A2, diagnosis C19): an
@@ -567,11 +625,26 @@ impl Module {
         // (and `x!==null&&x!==void 0` is `x!=null`): the strict pair tests
         // exactly the two values the loose test does. The loose comparison
         // node is the left one, rewritten in place.
-        if self.no_document_all && a.0 == strict && b.0 == strict && nullish(&a.2) && nullish(&b.2) && a.2 != b.2 {
-            let Expr::Binary { left: operand, right: literal, .. } = self.expressions[left.index()] else {
+        if self.no_document_all
+            && a.0 == strict
+            && b.0 == strict
+            && nullish(&a.2)
+            && nullish(&b.2)
+            && a.2 != b.2
+        {
+            let Expr::Binary {
+                left: operand,
+                right: literal,
+                ..
+            } = self.expressions[left.index()]
+            else {
                 return None;
             };
-            return Some(Expr::Binary { op: loose, left: operand, right: literal });
+            return Some(Expr::Binary {
+                op: loose,
+                left: operand,
+                right: literal,
+            });
         }
         let keep = if a.0 == loose && nullish(&a.2) && b.0 == strict && undefined(&b.2) {
             left
@@ -694,8 +767,6 @@ impl Module {
         };
         crate::js_regex::literal_from_decoded_checked(pattern, flags, es2018).map(Expr::Regex)
     }
-
-
 }
 
 /// A value-read rule shared with direct target formation. The caller must

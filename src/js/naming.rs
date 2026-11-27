@@ -7,7 +7,9 @@ use crate::compilation_policy::{ResolvedPolicy, RuntimeRisk, TacticId, TacticUse
 use crate::output_budget::{AllocationBudget, AllocationClass, AllocationError};
 use std::sync::OnceLock;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Style {
     Global,
     Scoped,
@@ -17,7 +19,9 @@ pub enum Style {
 /// A validated permutation of the identifier alphabet. Its private storage
 /// prevents a naming plan from supplying duplicate or illegal characters.
 /// It is an explicit joint choice because changing it can rename every scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct Alphabet([u8; 54]);
 
@@ -179,8 +183,11 @@ impl NamingProvenance {
             risk: RuntimeRisk::Neutral,
         };
         if self.compact {
-            return if self.alphabet { &[MANGLE, SEARCH, ALPHABET, COMPACT] }
-                else { &[MANGLE, SEARCH, COMPACT] };
+            return if self.alphabet {
+                &[MANGLE, SEARCH, ALPHABET, COMPACT]
+            } else {
+                &[MANGLE, SEARCH, COMPACT]
+            };
         }
         if self.alphabet {
             return &[MANGLE, SEARCH, ALPHABET];
@@ -227,7 +234,9 @@ impl Eligibility {
 
     pub(super) fn check_in(self, plan: &Plan) -> Result<(), OutputError> {
         if plan.compact_order && !matches!(self, Self::Search { compact: true, .. }) {
-            return Err("compact allocation requires effective naming-compaction permission".into());
+            return Err(
+                "compact allocation requires effective naming-compaction permission".into(),
+            );
         }
         if plan.local_read_order && plan.style != Style::Scoped {
             return Err("local read ordering requires scoped naming".into());
@@ -355,7 +364,12 @@ impl<'a> Basis<'a> {
                                 .as_unicode()
                                 .ok_or("declared function name is not an identifier")?;
                             budget.work(WorkKind::Analysis, name.len() as u64)?;
-                            if index == module.root.index() && module.root_rows.get(position).is_some_and(|row| row.hoisted) {
+                            if index == module.root.index()
+                                && module
+                                    .root_rows
+                                    .get(position)
+                                    .is_some_and(|row| row.hoisted)
+                            {
                                 // The module file declares this exact name. A
                                 // distinct global key still links it to other
                                 // files, and no other allocated binding may
@@ -672,7 +686,10 @@ impl<'a> Basis<'a> {
             }
         }
         let (hosts, preferred_names) = if plan.self_named {
-            (compact.map_or(&self.hosts_self, |c| &c.hosts_self), &self.preferred_self)
+            (
+                compact.map_or(&self.hosts_self, |c| &c.hosts_self),
+                &self.preferred_self,
+            )
         } else {
             (&self.hosts, &self.preferred)
         };
@@ -685,7 +702,9 @@ impl<'a> Basis<'a> {
         for (id, name) in required.iter().enumerate() {
             budget.work(WorkKind::Render, 1)?;
             if !plan.compact_order || self.live[id] {
-                if let Some(name) = name { reserved.push(*name); }
+                if let Some(name) = name {
+                    reserved.push(*name);
+                }
             }
         }
         budget.work(WorkKind::Render, reserved.len() as u64)?;
@@ -807,10 +826,9 @@ impl<'a> Basis<'a> {
             Ok(())
         };
         if let Some(scoped) = scoped {
-            let (order, by_reads) = compact.map_or(
-                (&scoped.order, &scoped.by_reads),
-                |compact| (&compact.scoped, &compact.by_reads),
-            );
+            let (order, by_reads) = compact.map_or((&scoped.order, &scoped.by_reads), |compact| {
+                (&compact.scoped, &compact.by_reads)
+            });
             for (index, &symbol) in order.iter().enumerate() {
                 let frequency = if module.bindings[symbol.index()].scope == scoped.root {
                     plan.read_order
@@ -1032,29 +1050,48 @@ mod order;
 use order::Compact;
 
 impl From<Alphabet> for String {
-    fn from(value: Alphabet) -> Self { value.as_str().to_owned() }
+    fn from(value: Alphabet) -> Self {
+        value.as_str().to_owned()
+    }
 }
 impl TryFrom<String> for Alphabet {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        let bytes: [u8; 54] = value.as_bytes().try_into().map_err(|_| "identifier alphabet length")?;
+        let bytes: [u8; 54] = value
+            .as_bytes()
+            .try_into()
+            .map_err(|_| "identifier alphabet length")?;
         let mut sorted = bytes;
         sorted.sort_unstable();
         let mut expected = *crate::identifier_names::ALPHABET;
         expected.sort_unstable();
-        if sorted != expected { return Err("identifier alphabet must be a permutation"); }
+        if sorted != expected {
+            return Err("identifier alphabet must be a permutation");
+        }
         Ok(Self(bytes))
     }
 }
 mod saved_binding_ids {
     use super::BindingId;
     use serde::{Deserialize, Serialize};
-    pub fn serialize<S: serde::Serializer>(ids: &[BindingId], serializer: S) -> Result<S::Ok, S::Error> {
-        ids.iter().map(|id| id.index()).collect::<Vec<_>>().serialize(serializer)
+    pub fn serialize<S: serde::Serializer>(
+        ids: &[BindingId],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        ids.iter()
+            .map(|id| id.index())
+            .collect::<Vec<_>>()
+            .serialize(serializer)
     }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<BindingId>, D::Error> {
-        Vec::<u32>::deserialize(deserializer)?.into_iter().map(|id| {
-            BindingId::try_new(id as usize).ok_or_else(|| serde::de::Error::custom("binding index capacity"))
-        }).collect()
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<BindingId>, D::Error> {
+        Vec::<u32>::deserialize(deserializer)?
+            .into_iter()
+            .map(|id| {
+                BindingId::try_new(id as usize)
+                    .ok_or_else(|| serde::de::Error::custom("binding index capacity"))
+            })
+            .collect()
     }
 }

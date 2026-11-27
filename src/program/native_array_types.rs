@@ -6,24 +6,30 @@ impl Emitter<'_, '_, '_, '_, '_> {
     pub(super) fn array_declarations(&mut self) -> Result<(), NativeError> {
         for index in 0..self.plan.arrays.len() {
             self.budget.work(WorkKind::Render, 1)?;
-            self.write(format_args!("typedef struct ls_native_array ls_array{index};\n"))?;
+            self.write(format_args!(
+                "typedef struct ls_native_array ls_array{index};\n"
+            ))?;
         }
         Ok(())
     }
     pub(super) fn array_types(&mut self) -> Result<(), NativeError> {
         for (s, e) in self.plan.arrays.iter().copied().enumerate() {
             self.budget.work(WorkKind::Render, 1)?;
-            let retain=e.retain("value").unwrap_or_default();
-            let drop=e.release("value").unwrap_or_default();
-            let trace=e.trace("value").unwrap_or_default();
-            let (boxed, boxed_end)=Self::conversion(e,NativeType::Dynamic(Tagged::ANY));
-            let boxed=if let NativeType::Struct(index)=e { format!("ls_t{index}_box(temps,") } else { boxed };
-            let (unbox, unbox_end)=Self::conversion(NativeType::Dynamic(Tagged::ANY),e);
-            let unbox=unbox.replace("&ls_temps,","temps,");
-            let absent=match e {
-                NativeType::I32=>"return 0;".to_owned(),
-                NativeType::String|NativeType::Dynamic(_)=>format!("return ({e}){{0}};"),
-                _=>format!("ls_native_undefined_element(); return ({e}){{0}};"),
+            let retain = e.retain("value").unwrap_or_default();
+            let drop = e.release("value").unwrap_or_default();
+            let trace = e.trace("value").unwrap_or_default();
+            let (boxed, boxed_end) = Self::conversion(e, NativeType::Dynamic(Tagged::ANY));
+            let boxed = if let NativeType::Struct(index) = e {
+                format!("ls_t{index}_box(temps,")
+            } else {
+                boxed
+            };
+            let (unbox, unbox_end) = Self::conversion(NativeType::Dynamic(Tagged::ANY), e);
+            let unbox = unbox.replace("&ls_temps,", "temps,");
+            let absent = match e {
+                NativeType::I32 => "return 0;".to_owned(),
+                NativeType::String | NativeType::Dynamic(_) => format!("return ({e}){{0}};"),
+                _ => format!("ls_native_undefined_element(); return ({e}){{0}};"),
             };
             self.write(format_args!(r#"
 static LS_NATIVE_UNUSED void ls_array{s}_acquire({e} value) {{ (void)value; {retain} }}
@@ -105,15 +111,24 @@ static LS_NATIVE_UNUSED void ls_array{s}_copy(ls_array{s} **slot, ls_array{s} *v
 static LS_NATIVE_UNUSED void ls_array{s}_take(ls_array{s} **slot, ls_array{s} *value) {{ ls_native_release(*slot); *slot=value; }}
 static LS_NATIVE_UNUSED void ls_array{s}_clear(ls_array{s} **slot) {{ ls_native_release(*slot); *slot=NULL; }}
 "#))?;
-            let (strict,zero)=match e {
-                NativeType::F64=>("left==right","left==right || (left!=left && right!=right)"),
-                NativeType::String=>("ls_string_equal(left,right)","ls_string_equal(left,right)"),
-                NativeType::Callable(_)=>("left.identity==right.identity","left.identity==right.identity"),
-                NativeType::Dynamic(_)=>("ls_value_equal(left,right)","ls_value_same_zero(left,right)"),
-                NativeType::Struct(_)=>continue,
-                _=>("left==right","left==right"),
+            let (strict, zero) = match e {
+                NativeType::F64 => ("left==right", "left==right || (left!=left && right!=right)"),
+                NativeType::String => {
+                    ("ls_string_equal(left,right)", "ls_string_equal(left,right)")
+                }
+                NativeType::Callable(_) => (
+                    "left.identity==right.identity",
+                    "left.identity==right.identity",
+                ),
+                NativeType::Dynamic(_) => (
+                    "ls_value_equal(left,right)",
+                    "ls_value_same_zero(left,right)",
+                ),
+                NativeType::Struct(_) => continue,
+                _ => ("left==right", "left==right"),
             };
-            self.write(format_args!(r#"
+            self.write(format_args!(
+                r#"
 static LS_NATIVE_UNUSED int32_t ls_array{s}_index_of(ls_array{s} *array, {e} right) {{
 ls_native_temporary *ls_temps=NULL;
 for(size_t i=0;i<array->length;++i) if(ls_array_has(array,i)) {{
@@ -131,7 +146,8 @@ ls_native_temporaries_clear(&ls_temps); if(same) return true;
 }}
 return false;
 }}
-"#))?;
+"#
+            ))?;
         }
         Ok(())
     }

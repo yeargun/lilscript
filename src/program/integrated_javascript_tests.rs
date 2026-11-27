@@ -1296,7 +1296,8 @@ fn q2_decision_lock_reconstructs_all_recipe_families_in_a_fresh_compilation() {
     fn with_source<R>(inspect: impl FnOnce(Program<'_>) -> R) -> R {
         // This focused control has every recipe kind without depending on the
         // older full integration corpus's syntax/default-contract migration.
-        let source = format!(r#"{}
+        let source = format!(
+            r#"{}
             func(int)->int make(int seed) {{
                 Record<int> state=record{{count:seed}};
                 auto step=(int delta)=>{{state.count=(state.count??0)+delta;return state.count??0;}};
@@ -1305,7 +1306,9 @@ fn q2_decision_lock_reconstructs_all_recipe_families_in_a_fresh_compilation() {
             }}
             int editTarget(){{return 11;}}
             auto counter=make(2);print(counter(3));print(productScore(7,4));
-        "#, include_str!("fixtures/integrated-architecture/products.lil"));
+        "#,
+            include_str!("fixtures/integrated-architecture/products.lil")
+        );
         let arena = bumpalo::Bump::new();
         let syntax = crate::parse_source(&arena, &source).unwrap();
         let checked = crate::analyze(&syntax).unwrap();
@@ -1315,18 +1318,35 @@ fn q2_decision_lock_reconstructs_all_recipe_families_in_a_fresh_compilation() {
     // No structural search: the saved record/helpers/string/products/call
     // layouts must be rebuilt rather than found in the automatic portfolio.
     config.effort.level = 1;
-    let policy = config.resolve_policy(CompilationRequest::JavaScript { preserve_root_exports: true }).unwrap();
+    let policy = config
+        .resolve_policy(CompilationRequest::JavaScript {
+            preserve_root_exports: true,
+        })
+        .unwrap();
     let saved = with_source(|program| {
         let mut c = compilation(WORK, false);
         let source = c.adopt_checked(program, WorkDomain::Baseline).unwrap();
         let target = targets(&c.view(source).unwrap());
-        let direct = c.direct_javascript(source, &policy, WorkDomain::Baseline).unwrap();
+        let direct = c
+            .direct_javascript(source, &policy, WorkDomain::Baseline)
+            .unwrap();
         c.enable_local_facts(cache(), WorkDomain::Optional).unwrap();
         let supplied = portfolio(&mut c, direct, &target, &policy);
-        let selected = supplied.iter().find(|(name, _)| *name == "shared-caller-callee-fields-inline").unwrap().1;
-        let saved = c.with_implementation_description(selected, WorkDomain::Optional, |description| {
-            SavedDecision::capture(description, &OutputTactics::from_policy(&policy), &Plan::new(Style::Scoped)).unwrap()
-        }).unwrap();
+        let selected = supplied
+            .iter()
+            .find(|(name, _)| *name == "shared-caller-callee-fields-inline")
+            .unwrap()
+            .1;
+        let saved = c
+            .with_implementation_description(selected, WorkDomain::Optional, |description| {
+                SavedDecision::capture(
+                    description,
+                    &OutputTactics::from_policy(&policy),
+                    &Plan::new(Style::Scoped),
+                )
+                .unwrap()
+            })
+            .unwrap();
         assert_eq!(c.finish().retained_bytes(), 0);
         saved
     });
@@ -1334,22 +1354,46 @@ fn q2_decision_lock_reconstructs_all_recipe_families_in_a_fresh_compilation() {
         let mut c = compilation(WORK, true);
         let source = c.adopt_checked(program, WorkDomain::Baseline).unwrap();
         let request = SearchRequest {
-            objectives: Objectives::One(Objective::Brotli), scalar: request(), helper: helper_request(),
-            string: string_request(), facts_cache: cache(),
+            objectives: Objectives::One(Objective::Brotli),
+            scalar: request(),
+            helper: helper_request(),
+            string: string_request(),
+            facts_cache: cache(),
         };
         let mut search = c.search_javascript(source, &policy, request).unwrap();
         assert_eq!(search.counters().proof_queries, 0);
-        let report = search.challenge_with_decisions(&policy, request, &[None, None, Some(saved)]).unwrap();
+        let report = search
+            .challenge_with_decisions(&policy, request, &[None, None, Some(saved)])
+            .unwrap();
         let result = &report.objectives[0];
         assert!(result.decision_error.is_none(), "{result:?}");
-        assert!(matches!(result.starts[0].outcome, ChallengerOutcome::Kept | ChallengerOutcome::Rejected | ChallengerOutcome::Identical), "{result:?}");
+        assert!(
+            matches!(
+                result.starts[0].outcome,
+                ChallengerOutcome::Kept
+                    | ChallengerOutcome::Rejected
+                    | ChallengerOutcome::Identical
+            ),
+            "{result:?}"
+        );
         assert!(search.counters().proof_queries >= 7);
-        search.with_winner(Objective::Brotli, |view, _| {
-            let run = Command::new("node").args(["--input-type=module", "-e", view.javascript]).output().unwrap();
-            assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-            assert_eq!(String::from_utf8(run.stdout).unwrap(),
-                "counter/ready\n5\n14\n7\n4\n13\n5\n7\n4\n27\n");
-        }).unwrap();
+        search
+            .with_winner(Objective::Brotli, |view, _| {
+                let run = Command::new("node")
+                    .args(["--input-type=module", "-e", view.javascript])
+                    .output()
+                    .unwrap();
+                assert!(
+                    run.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&run.stderr)
+                );
+                assert_eq!(
+                    String::from_utf8(run.stdout).unwrap(),
+                    "counter/ready\n5\n14\n7\n4\n13\n5\n7\n4\n27\n"
+                );
+            })
+            .unwrap();
         drop(search);
         assert_eq!(c.finish().retained_bytes(), 0);
     });

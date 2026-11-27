@@ -19,9 +19,14 @@ fn compile_with(source: &str, config: &str) -> String {
 fn compile_optimized(source: &str, config: &str) -> String {
     let config = toml::from_str::<crate::config::ProjectConfig>(config).unwrap();
     let objective = config.objective.codecs[0];
-    let compiled = crate::build::compile_source(source, &config,
-        crate::build::ServiceOptions::default()).unwrap();
-    compiled.javascript(objective).unwrap().javascript().to_owned()
+    let compiled =
+        crate::build::compile_source(source, &config, crate::build::ServiceOptions::default())
+            .unwrap();
+    compiled
+        .javascript(objective)
+        .unwrap()
+        .javascript()
+        .to_owned()
 }
 
 fn compile_plan(source: &str, config: &str, plan: Plan) -> String {
@@ -53,7 +58,10 @@ fn compile_program(source: &str, config: &str, plan: Plan, shared: bool) -> Stri
         super::rules::optimize(
             program,
             super::rules::RuleRequest {
-                reuse_normalization: true, unroll: true, pool: true, choices: crate::representation::RegionalChoices::ALL,
+                reuse_normalization: true,
+                unroll: true,
+                pool: true,
+                choices: crate::representation::RegionalChoices::ALL,
                 fold: policy
                     .tactic(crate::compilation_policy::TacticId::ConstantFolding)
                     .enabled,

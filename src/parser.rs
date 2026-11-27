@@ -281,14 +281,20 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 // Module export names are IdentifierNames, not local binding
                 // identifiers. A keyword export such as `number` requires a
                 // local alias so it cannot become an unusable source binding.
-                let binding_name = matches!(self.peek_kind(), Some(TokenKind::Ident(_) | TokenKind::From));
+                let binding_name = matches!(
+                    self.peek_kind(),
+                    Some(TokenKind::Ident(_) | TokenKind::From)
+                );
                 let imported = self.expect_property_ident("expected imported name")?;
                 let local = if self.match_kind(|kind| matches!(kind, TokenKind::As)) {
                     self.expect_ident("expected local alias after `as`")?
                 } else if binding_name {
                     imported
                 } else {
-                    return Err(AdmittedParseError::new(imported.span, "a keyword import requires a local alias with `as`"));
+                    return Err(AdmittedParseError::new(
+                        imported.span,
+                        "a keyword import requires a local alias with `as`",
+                    ));
                 };
                 specifiers.push(ImportSpecifier { imported, local })?;
                 if !self.match_kind(|kind| matches!(kind, TokenKind::Comma)) {
@@ -372,23 +378,40 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 }
                 "choose" => {
                     use crate::representation::{AltId, RegionalChoices};
-                    self.expect(|kind| matches!(kind, TokenKind::LParen), "expected `(` after `@choose`")?;
+                    self.expect(
+                        |kind| matches!(kind, TokenKind::LParen),
+                        "expected `(` after `@choose`",
+                    )?;
                     let family = self.expect_ident("expected a regional choice family")?;
                     let Some(choice) = RegionalChoices::named(family.name) else {
                         return Err(AdmittedParseError::new(family.span,
                             "unknown or nonregional choice family; use a documented @choose spelling family, or TOML for whole-program behavior"));
                     };
-                    self.expect(|kind| matches!(kind, TokenKind::Eq), "expected `=` after choice family")?;
-                    let token = self.advance().ok_or_else(|| self.error_here("expected alternative 0 or 1"))?;
+                    self.expect(
+                        |kind| matches!(kind, TokenKind::Eq),
+                        "expected `=` after choice family",
+                    )?;
+                    let token = self
+                        .advance()
+                        .ok_or_else(|| self.error_here("expected alternative 0 or 1"))?;
                     let alternative = match token.kind {
                         TokenKind::IntLiteral(0) => AltId(0),
                         TokenKind::IntLiteral(1) => AltId(1),
-                        _ => return Err(AdmittedParseError::new(token.span, "regional choice alternative must be 0 (canonical) or 1 (alternative)")),
+                        _ => return Err(AdmittedParseError::new(
+                            token.span,
+                            "regional choice alternative must be 0 (canonical) or 1 (alternative)",
+                        )),
                     };
                     if !region.choices.insert(choice, alternative) {
-                        return Err(AdmittedParseError::new(family.span, "duplicate regional choice family"));
+                        return Err(AdmittedParseError::new(
+                            family.span,
+                            "duplicate regional choice family",
+                        ));
                     }
-                    self.expect(|kind| matches!(kind, TokenKind::RParen), "expected `)` after regional choice")?;
+                    self.expect(
+                        |kind| matches!(kind, TokenKind::RParen),
+                        "expected `)` after regional choice",
+                    )?;
                 }
                 other => {
                     return Err(AdmittedParseError::new(
@@ -404,9 +427,13 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
     fn parse_item(&mut self) -> Result<Item<'arena, 'src>, AdmittedParseError> {
         let region = self.parse_region_policy()?;
         let declared_define = self.data_modifier("define")?;
-        if declared_define { self.advance(); }
+        if declared_define {
+            self.advance();
+        }
         let declared_const = declared_define || self.data_modifier("const")?;
-        if declared_const && !declared_define { self.advance(); }
+        if declared_const && !declared_define {
+            self.advance();
+        }
         let declared_pure = self.match_kind(|kind| matches!(kind, TokenKind::Pure));
         let is_async = self.match_kind(|kind| matches!(kind, TokenKind::Async));
         let is_generator = self.match_kind(|kind| matches!(kind, TokenKind::Generator));
@@ -423,7 +450,21 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 self.lookahead_kind(self.cursor + 1)?,
                 Some(TokenKind::Extern | TokenKind::Void)
             );
-        if declared_const && (is_async || is_generator || declared_debug || matches!(self.peek_kind(), Some(TokenKind::Extern | TokenKind::Struct | TokenKind::Class | TokenKind::Enum | TokenKind::Ident("shape" | "sealed" | "flags")))) {
+        if declared_const
+            && (is_async
+                || is_generator
+                || declared_debug
+                || matches!(
+                    self.peek_kind(),
+                    Some(
+                        TokenKind::Extern
+                            | TokenKind::Struct
+                            | TokenKind::Class
+                            | TokenKind::Enum
+                            | TokenKind::Ident("shape" | "sealed" | "flags")
+                    )
+                ))
+        {
             return Err(self.error_here("`const` requires synchronous source data or a function"));
         }
         if declared_debug {
@@ -438,7 +479,9 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             }
         }
         if self.match_kind(|kind| matches!(kind, TokenKind::Extern)) {
-            if !region.is_default() { return Err(self.error_here("region attributes require a function body")); }
+            if !region.is_default() {
+                return Err(self.error_here("region attributes require a function body"));
+            }
             if is_async || is_generator {
                 return Err(self.error_here("externs must declare deferred return types directly"));
             }
@@ -502,7 +545,9 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
 
         let flags = matches!(self.peek_kind(), Some(TokenKind::Ident("flags")))
             && matches!(self.lookahead_kind(self.cursor + 1)?, Some(TokenKind::Enum));
-        if flags { self.advance(); }
+        if flags {
+            self.advance();
+        }
         if self.match_kind(|kind| matches!(kind, TokenKind::Enum)) {
             if declared_pure || is_async || is_generator || !region.is_default() {
                 return Err(self.error_here("modifiers cannot apply to an enum declaration"));
@@ -511,8 +556,13 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         }
 
         let sealed = matches!(self.peek_kind(), Some(TokenKind::Ident("sealed")))
-            && matches!(self.lookahead_kind(self.cursor + 1)?, Some(TokenKind::Class));
-        if sealed { self.advance(); }
+            && matches!(
+                self.lookahead_kind(self.cursor + 1)?,
+                Some(TokenKind::Class)
+            );
+        if sealed {
+            self.advance();
+        }
         if self.match_kind(|kind| matches!(kind, TokenKind::Class)) {
             if declared_pure || is_async || is_generator || !region.is_default() {
                 return Err(self.error_here("modifiers can only apply to functions"));
@@ -538,7 +588,9 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             let name = self.expect_ident("expected declaration name")?;
             let type_params = self.parse_type_params()?;
             if self.match_kind(|kind| matches!(kind, TokenKind::LParen)) {
-                if declared_define { return Err(self.error_here("`define` requires scalar data, not a function")); }
+                if declared_define {
+                    return Err(self.error_here("`define` requires scalar data, not a function"));
+                }
                 return self
                     .parse_function_after_signature(
                         ty,
@@ -549,7 +601,10 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                         is_async,
                         is_generator,
                     )
-                    .map(|mut function| { function.declared_const = declared_const; Item::Function(function) });
+                    .map(|mut function| {
+                        function.declared_const = declared_const;
+                        Item::Function(function)
+                    });
             }
 
             if !type_params.is_empty() {
@@ -566,15 +621,19 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 ));
             }
 
-            return self
-                .parse_var_decl_after_name(ty, name)
-                .map(|mut decl| { decl.declared_define = declared_define; decl.declared_const = declared_const; Item::Stmt(Stmt::VarDecl(decl, self.source.node())) });
+            return self.parse_var_decl_after_name(ty, name).map(|mut decl| {
+                decl.declared_define = declared_define;
+                decl.declared_const = declared_const;
+                Item::Stmt(Stmt::VarDecl(decl, self.source.node()))
+            });
         }
 
         if declared_pure || is_async || is_generator || !region.is_default() {
             return Err(self.error_here("expected function declaration after modifier"));
         }
-        if declared_const { return Err(self.error_here("`const` requires a typed data or function declaration")); }
+        if declared_const {
+            return Err(self.error_here("`const` requires a typed data or function declaration"));
+        }
         self.parse_statement().map(Item::Stmt)
     }
 
@@ -716,7 +775,9 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
     }
 
     fn parse_statement(&mut self) -> Result<Stmt<'arena, 'src>, AdmittedParseError> {
-        if self.data_modifier("define")? { return Err(self.error_here("`define` is a module-level declaration")); }
+        if self.data_modifier("define")? {
+            return Err(self.error_here("`define` is a module-level declaration"));
+        }
         if self.data_modifier("const")? {
             self.advance();
             let ty = self.parse_type()?;
@@ -1074,19 +1135,32 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         })
     }
 
-    fn parse_enum_after_keyword(&mut self, flags: bool) -> Result<EnumDecl<'arena, 'src>, AdmittedParseError> {
+    fn parse_enum_after_keyword(
+        &mut self,
+        flags: bool,
+    ) -> Result<EnumDecl<'arena, 'src>, AdmittedParseError> {
         use crate::ast::{EnumAbi, EnumLiteral, EnumVariantDecl};
         let keyword_span = self.previous_span();
         let name = self.expect_ident("expected enum name")?;
         let abi = if self.match_kind(|kind| matches!(kind, TokenKind::Colon)) {
             if self.match_kind(|kind| matches!(kind, TokenKind::Int)) {
-                if flags { EnumAbi::Flags } else { EnumAbi::Int }
+                if flags {
+                    EnumAbi::Flags
+                } else {
+                    EnumAbi::Int
+                }
             } else if !flags && self.match_kind(|kind| matches!(kind, TokenKind::String)) {
                 EnumAbi::String
             } else {
-                return Err(self.error_here("an enum ABI is `int` or `string`; flag sets require `int`"));
+                return Err(
+                    self.error_here("an enum ABI is `int` or `string`; flag sets require `int`")
+                );
             }
-        } else if flags { EnumAbi::Flags } else { EnumAbi::Ordinal };
+        } else if flags {
+            EnumAbi::Flags
+        } else {
+            EnumAbi::Ordinal
+        };
         self.expect(
             |kind| matches!(kind, TokenKind::LBrace),
             "expected `{` after enum name",
@@ -1099,14 +1173,30 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             let variant = self.expect_property_ident("expected enum variant")?;
             let value = if self.match_kind(|kind| matches!(kind, TokenKind::Eq)) {
                 let negative = self.match_kind(|kind| matches!(kind, TokenKind::Minus));
-                let token = self.advance().ok_or_else(|| self.error_here("expected a literal enum ABI value"))?;
+                let token = self
+                    .advance()
+                    .ok_or_else(|| self.error_here("expected a literal enum ABI value"))?;
                 Some(match token.kind {
-                    TokenKind::IntLiteral(value) => EnumLiteral::Int(if negative { -value } else { value }, token.span),
-                    TokenKind::StringLiteral(raw) if !negative => EnumLiteral::String(strip_quotes(raw), token.span),
-                    _ => return Err(AdmittedParseError::new(token.span, "an enum ABI value is an integer or string literal")),
+                    TokenKind::IntLiteral(value) => {
+                        EnumLiteral::Int(if negative { -value } else { value }, token.span)
+                    }
+                    TokenKind::StringLiteral(raw) if !negative => {
+                        EnumLiteral::String(strip_quotes(raw), token.span)
+                    }
+                    _ => {
+                        return Err(AdmittedParseError::new(
+                            token.span,
+                            "an enum ABI value is an integer or string literal",
+                        ))
+                    }
                 })
-            } else { None };
-            variants.push(EnumVariantDecl { name: variant, value })?;
+            } else {
+                None
+            };
+            variants.push(EnumVariantDecl {
+                name: variant,
+                value,
+            })?;
             if !self.match_kind(|kind| matches!(kind, TokenKind::Comma)) {
                 break;
             }
@@ -1133,15 +1223,22 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         let start = self.previous_span();
         let name = self.expect_ident("expected shape name")?;
         let type_params = self.parse_type_params()?;
-        self.expect(|kind| matches!(kind, TokenKind::LBrace), "expected `{` after shape name")?;
+        self.expect(
+            |kind| matches!(kind, TokenKind::LBrace),
+            "expected `{` after shape name",
+        )?;
         let mut members = BumpVec::new_in(self.arena, self.admission);
         while !self.check(|kind| matches!(kind, TokenKind::RBrace)) {
             let discriminant = self.match_kind(|kind| matches!(kind, TokenKind::Ident("tag")));
-            let accessor = if discriminant { false } else if self.match_kind(|kind| matches!(kind, TokenKind::Ident("accessor"))) {
+            let accessor = if discriminant {
+                false
+            } else if self.match_kind(|kind| matches!(kind, TokenKind::Ident("accessor"))) {
                 true
             } else {
-                self.expect(|kind| matches!(kind, TokenKind::Ident("data")),
-                    "shape fields declare `data`, `accessor` or `tag`")?;
+                self.expect(
+                    |kind| matches!(kind, TokenKind::Ident("data")),
+                    "shape fields declare `data`, `accessor` or `tag`",
+                )?;
                 false
             };
             let mut field = self.parse_field_decl()?;
@@ -1150,8 +1247,15 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             members.push(ClassMember::Field(field))?;
         }
         let close = self.expect(|kind| matches!(kind, TokenKind::RBrace), "expected `}`")?;
-        Ok(ClassDecl { shape: true, sealed: false, name, type_params, base: None,
-            members: members.into_bump_slice(), span: start.merge(close.span) })
+        Ok(ClassDecl {
+            shape: true,
+            sealed: false,
+            name,
+            type_params,
+            base: None,
+            members: members.into_bump_slice(),
+            span: start.merge(close.span),
+        })
     }
 
     fn parse_class_after_keyword(&mut self) -> Result<ClassDecl<'arena, 'src>, AdmittedParseError> {
@@ -1195,8 +1299,30 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
 
             let region = self.parse_region_policy()?;
             let dispatch = match self.peek_kind() {
-                Some(TokenKind::Ident("virtual")) if self.looks_like_typed_binding_at(self.cursor + 1)? || self.check_next(|kind| matches!(kind, TokenKind::Pure | TokenKind::Async | TokenKind::Generator)) => { self.advance(); crate::ast::MethodDispatch::Virtual }
-                Some(TokenKind::Ident("override")) if self.looks_like_typed_binding_at(self.cursor + 1)? || self.check_next(|kind| matches!(kind, TokenKind::Pure | TokenKind::Async | TokenKind::Generator)) => { self.advance(); crate::ast::MethodDispatch::Override }
+                Some(TokenKind::Ident("virtual"))
+                    if self.looks_like_typed_binding_at(self.cursor + 1)?
+                        || self.check_next(|kind| {
+                            matches!(
+                                kind,
+                                TokenKind::Pure | TokenKind::Async | TokenKind::Generator
+                            )
+                        }) =>
+                {
+                    self.advance();
+                    crate::ast::MethodDispatch::Virtual
+                }
+                Some(TokenKind::Ident("override"))
+                    if self.looks_like_typed_binding_at(self.cursor + 1)?
+                        || self.check_next(|kind| {
+                            matches!(
+                                kind,
+                                TokenKind::Pure | TokenKind::Async | TokenKind::Generator
+                            )
+                        }) =>
+                {
+                    self.advance();
+                    crate::ast::MethodDispatch::Override
+                }
                 _ => crate::ast::MethodDispatch::Static,
             };
             let declared_pure = self.match_kind(|kind| matches!(kind, TokenKind::Pure));
@@ -1232,7 +1358,12 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                         "type parameters require a method declaration",
                     ));
                 }
-                if declared_pure || is_async || is_generator || !region.is_default() || dispatch != crate::ast::MethodDispatch::Static {
+                if declared_pure
+                    || is_async
+                    || is_generator
+                    || !region.is_default()
+                    || dispatch != crate::ast::MethodDispatch::Static
+                {
                     return Err(AdmittedParseError::new(
                         member_name.span,
                         "modifiers can only apply to methods",
@@ -1629,15 +1760,22 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
 
     fn parse_intersection_type(&mut self) -> Result<TypeRef<'arena, 'src>, AdmittedParseError> {
         let first = self.parse_postfix_type()?;
-        if !self.match_kind(|kind| matches!(kind, TokenKind::Ampersand)) { return Ok(first); }
+        if !self.match_kind(|kind| matches!(kind, TokenKind::Ampersand)) {
+            return Ok(first);
+        }
         let mut members = BumpVec::new_in(self.arena, self.admission);
         members.push(first)?;
         loop {
             members.push(self.parse_postfix_type()?)?;
-            if !self.match_kind(|kind| matches!(kind, TokenKind::Ampersand)) { break; }
+            if !self.match_kind(|kind| matches!(kind, TokenKind::Ampersand)) {
+                break;
+            }
         }
         let span = first.span.merge(members.last().unwrap().span);
-        Ok(TypeRef { kind: TypeKind::Intersection(members.into_bump_slice()), span })
+        Ok(TypeRef {
+            kind: TypeKind::Intersection(members.into_bump_slice()),
+            span,
+        })
     }
 
     fn parse_postfix_type(&mut self) -> Result<TypeRef<'arena, 'src>, AdmittedParseError> {
@@ -1669,8 +1807,14 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 kind: TypeKind::Void,
                 span: token.span,
             },
-            TokenKind::Null => TypeRef { kind: TypeKind::Null, span: token.span },
-            TokenKind::Ident("undefined") => TypeRef { kind: TypeKind::Undefined, span: token.span },
+            TokenKind::Null => TypeRef {
+                kind: TypeKind::Null,
+                span: token.span,
+            },
+            TokenKind::Ident("undefined") => TypeRef {
+                kind: TypeKind::Undefined,
+                span: token.span,
+            },
             TokenKind::Auto => TypeRef {
                 kind: TypeKind::Auto,
                 span: token.span,
@@ -1742,7 +1886,9 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                     kind: TypeKind::Array(element),
                     span: open.merge(close.span).merge(element.span),
                 };
-            } else if self.match_kind(|kind| matches!(kind, TokenKind::Question | TokenKind::QuestionQuestion)) {
+            } else if self.match_kind(|kind| {
+                matches!(kind, TokenKind::Question | TokenKind::QuestionQuestion)
+            }) {
                 let question = self.previous_span();
                 let inner = admission::alloc(self.arena, self.admission, ty)?;
                 ty = TypeRef {
@@ -1922,7 +2068,10 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             // Admit the signed literal before checking its operand separately.
             if matches!(expr.kind, ExprKind::Int(2147483648, _)) {
                 let span = op_span.merge(expr.span());
-                return Ok(Expr { id: expr.id, kind: ExprKind::Int(-2147483648, span) });
+                return Ok(Expr {
+                    id: expr.id,
+                    kind: ExprKind::Int(-2147483648, span),
+                });
             }
             let expr_ref = admission::alloc(self.arena, self.admission, expr)?;
             return Ok(self.source.expression(ExprKind::Unary {
@@ -2287,19 +2436,26 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                     let enum_name = self.source.ident(name, pattern_token.span);
                     if self.match_kind(|kind| matches!(kind, TokenKind::LParen)) {
                         let binding = self.expect_ident("expected payload binding")?;
-                        let close = self.expect(|kind| matches!(kind, TokenKind::RParen), "expected `)` after payload binding")?;
-                        MatchPattern::Payload { variant: enum_name, binding, span: enum_name.span.merge(close.span) }
+                        let close = self.expect(
+                            |kind| matches!(kind, TokenKind::RParen),
+                            "expected `)` after payload binding",
+                        )?;
+                        MatchPattern::Payload {
+                            variant: enum_name,
+                            binding,
+                            span: enum_name.span.merge(close.span),
+                        }
                     } else {
-                    self.expect(
-                        |kind| matches!(kind, TokenKind::Dot),
-                        "expected `.` in enum pattern",
-                    )?;
-                    let variant = self.expect_property_ident("expected enum variant")?;
-                    MatchPattern::EnumVariant {
-                        enum_name,
-                        variant,
-                        span: enum_name.span.merge(variant.span),
-                    }
+                        self.expect(
+                            |kind| matches!(kind, TokenKind::Dot),
+                            "expected `.` in enum pattern",
+                        )?;
+                        let variant = self.expect_property_ident("expected enum variant")?;
+                        MatchPattern::EnumVariant {
+                            enum_name,
+                            variant,
+                            span: enum_name.span.merge(variant.span),
+                        }
                     }
                 }
                 TokenKind::IntLiteral(value) => MatchPattern::Int(value, pattern_token.span),
@@ -2523,10 +2679,20 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         name: Ident<'src>,
     ) -> Result<Expr<'arena, 'src>, AdmittedParseError> {
         if self.check(|kind| matches!(kind, TokenKind::Ellipsis))
-            || matches!(self.lookahead_kind(self.cursor + 1)?, Some(TokenKind::Colon)) {
+            || matches!(
+                self.lookahead_kind(self.cursor + 1)?,
+                Some(TokenKind::Colon)
+            )
+        {
             let literal = self.parse_record_literal_after_open(name.span)?;
-            let ExprKind::RecordLiteral { entries, span, .. } = literal.kind else { unreachable!() };
-            return Ok(self.source.expression(ExprKind::RecordLiteral { name: Some(name), entries, span }));
+            let ExprKind::RecordLiteral { entries, span, .. } = literal.kind else {
+                unreachable!()
+            };
+            return Ok(self.source.expression(ExprKind::RecordLiteral {
+                name: Some(name),
+                entries,
+                span,
+            }));
         }
         let open = self.previous_span();
         let mut values = BumpVec::new_in(self.arena, self.admission);
@@ -2788,8 +2954,10 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
     /// Data modifiers are contextual; existing functions, values and types may
     /// still be named `define` or `const`.
     fn data_modifier(&self, name: &str) -> Result<bool, AdmittedParseError> {
-        Ok(matches!(self.peek_kind(), Some(TokenKind::Ident(word)) if *word == name)
-            && self.looks_like_typed_binding_at(self.cursor + 1)?)
+        Ok(
+            matches!(self.peek_kind(), Some(TokenKind::Ident(word)) if *word == name)
+                && self.looks_like_typed_binding_at(self.cursor + 1)?,
+        )
     }
 
     fn looks_like_typed_binding(&self) -> Result<bool, AdmittedParseError> {
@@ -2933,14 +3101,22 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 (Some(TokenKind::LBracket), Some(TokenKind::RBracket))
             ) {
                 index += 2;
-            } else if matches!(self.lookahead_kind(index)?, Some(TokenKind::Question | TokenKind::QuestionQuestion)) {
+            } else if matches!(
+                self.lookahead_kind(index)?,
+                Some(TokenKind::Question | TokenKind::QuestionQuestion)
+            ) {
                 index += 1;
             } else {
                 break;
             }
         }
 
-        if *closing == 0 && matches!(self.lookahead_kind(index)?, Some(TokenKind::Pipe | TokenKind::Ampersand)) {
+        if *closing == 0
+            && matches!(
+                self.lookahead_kind(index)?,
+                Some(TokenKind::Pipe | TokenKind::Ampersand)
+            )
+        {
             let Some(end) = self.scan_type_end_inner(index + 1, closing)? else {
                 return Ok(None);
             };
@@ -4081,16 +4257,27 @@ int result=from(3);"#,
     #[test]
     fn d3_data_modifiers_preserve_identifier_calls_and_types() {
         let arena = Bump::new();
-        parse_source(&arena, r#"
+        parse_source(
+            &arena,
+            r#"
             void define(int value) {}
             void const(int value) {}
             define(1); const(2);
             void run() { define(3); const(4); const int local = 5; }
             define bool FEATURE = false;
             const int VALUE = 7;
-        "#).unwrap();
-        parse_source(&arena, "class define {} define value; class const {} const other;").unwrap();
-        assert!(parse_source(&arena, "void run(){define bool LOCAL=false;}").unwrap_err().to_string().contains("module-level"));
+        "#,
+        )
+        .unwrap();
+        parse_source(
+            &arena,
+            "class define {} define value; class const {} const other;",
+        )
+        .unwrap();
+        assert!(parse_source(&arena, "void run(){define bool LOCAL=false;}")
+            .unwrap_err()
+            .to_string()
+            .contains("module-level"));
         assert!(parse_source(&arena, "define int function(){return 1;}").is_err());
     }
 

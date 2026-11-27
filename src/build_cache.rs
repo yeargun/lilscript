@@ -33,8 +33,11 @@ impl Request {
     fn new(config: &ProjectConfig, options: ServiceOptions) -> Result<Option<Self>, ServiceError> {
         // Explicit lock IO must execute: replay re-proves/re-judges, and an
         // explicit write must not be suppressed by a completed-build hit.
-        if config.decisions.read.is_some() || config.decisions.write.is_some()
-            || !config.cache.build_reuse || config.cache.directory.is_none() {
+        if config.decisions.read.is_some()
+            || config.decisions.write.is_some()
+            || !config.cache.build_reuse
+            || config.cache.directory.is_none()
+        {
             return Ok(None);
         }
         // A physical audit must really execute the requested proofs/encoders.
@@ -83,11 +86,20 @@ impl Request {
         if !frontend.additional_outputs.is_empty() {
             outputs.push(("primary".into(), javascript));
             for output in &frontend.additional_outputs {
-                outputs.push((output.name.clone(), [Objective::Raw, Objective::Gzip, Objective::Brotli]
-                    .map(|codec| output.policies.iter().any(|policy| policy.objective().unwrap().codec==codec))));
+                outputs.push((
+                    output.name.clone(),
+                    [Objective::Raw, Objective::Gzip, Objective::Brotli].map(|codec| {
+                        output
+                            .policies
+                            .iter()
+                            .any(|policy| policy.objective().unwrap().codec == codec)
+                    }),
+                ));
             }
         }
-        let any = |index: usize| javascript[index] || outputs.iter().any(|(_, requested)| requested[index]);
+        let any = |index: usize| {
+            javascript[index] || outputs.iter().any(|(_, requested)| requested[index])
+        };
         // A hit must not suppress the encoder's runtime identity refusal.
         if (any(1)
             && crate::compression::canonical_zlib_version().ok()
@@ -418,22 +430,41 @@ struct CachedJavaScript {
     details: Value,
 }
 impl CachedCompilation {
-    fn restore(self, requested: [bool; 3], native: bool, outputs: &[(String, [bool; 3])]) -> Option<ServiceCompilation> {
+    fn restore(
+        self,
+        requested: [bool; 3],
+        native: bool,
+        outputs: &[(String, [bool; 3])],
+    ) -> Option<ServiceCompilation> {
         if !self.report.is_object()
             || self.javascript.len() > 3 * outputs.len().max(1)
             || self.native_c.is_some() != native
         {
             return None;
         }
-        if self.outputs.len() != outputs.len() { return None; }
+        if self.outputs.len() != outputs.len() {
+            return None;
+        }
         for (actual, (name, wanted)) in self.outputs.iter().zip(outputs) {
-            if actual.name() != name { return None; }
+            if actual.name() != name {
+                return None;
+            }
             for (index, wanted) in wanted.iter().enumerate() {
-                if *wanted != actual.winners[index].is_some() { return None; }
-                if let Some(index) = actual.winners[index] { self.javascript.get(index)?; }
+                if *wanted != actual.winners[index].is_some() {
+                    return None;
+                }
+                if let Some(index) = actual.winners[index] {
+                    self.javascript.get(index)?;
+                }
             }
         }
-        if self.outputs.first().is_some_and(|primary| primary.winners != self.winners) { return None; }
+        if self
+            .outputs
+            .first()
+            .is_some_and(|primary| primary.winners != self.winners)
+        {
+            return None;
+        }
         if self.report["native_sha256"]
             != json!(self.native_c.as_ref().map(|text| digest(text.as_bytes())))
             || self.report["native_header_sha256"]

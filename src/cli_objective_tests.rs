@@ -1,17 +1,21 @@
 use super::*;
 use lilscript::js::selection::Objective;
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn d3_cli_format_manifests_preserve_judged_bytes_and_remove_retired_outputs() {
-    let scratch=Scratch::new();
-    let entry=scratch.write("entry.lil","export int answer(){return 42;}");
-    let entries=[EntrySource{name:"main".into(),path:entry}];
-    let args=arguments(&scratch,"js-module");
-    let options=service_options_with_environment(&args,None).unwrap();
-    let mut config=lilscript::config::parse_project_config(r#"
+    let scratch = Scratch::new();
+    let entry = scratch.write("entry.lil", "export int answer(){return 42;}");
+    let entries = [EntrySource {
+        name: "main".into(),
+        path: entry,
+    }];
+    let args = arguments(&scratch, "js-module");
+    let options = service_options_with_environment(&args, None).unwrap();
+    let mut config = lilscript::config::parse_project_config(
+        r#"
         effort.level=3
         objective.codecs=['raw','gzip']
         [delivery]
@@ -22,35 +26,60 @@ fn d3_cli_format_manifests_preserve_judged_bytes_and_remove_retired_outputs() {
         format='cjs'
         codecs='gzip'
         entry_names='[name].cjs'
-    "#).unwrap().config;
-    let result=lilscript::compile_entries(&entries,&config,options).unwrap();
-    write_format_deliveries(&args,&entries,&config,&result).unwrap();
-    let out=scratch.0.join("out");
-    let manifest:Value=serde_json::from_slice(&fs::read(out.join("lilscript.manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["version"],5);
-    assert_eq!(manifest["source_sha256"],result.report()["source_sha256"]);
-    assert_eq!(manifest["outputs"].as_array().unwrap().len(),3);
+    "#,
+    )
+    .unwrap()
+    .config;
+    let result = lilscript::compile_entries(&entries, &config, options).unwrap();
+    write_format_deliveries(&args, &entries, &config, &result).unwrap();
+    let out = scratch.0.join("out");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(out.join("lilscript.manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["version"], 5);
+    assert_eq!(manifest["source_sha256"], result.report()["source_sha256"]);
+    assert_eq!(manifest["outputs"].as_array().unwrap().len(), 3);
     for output in manifest["outputs"].as_array().unwrap() {
-        let codec=if output["codec"]=="raw" {Objective::Raw} else {Objective::Gzip};
-        let name=output["output"].as_str().unwrap();
-        let artifact=result.javascript_output(name,codec).unwrap();
-        assert_eq!(output["policy_fingerprint"],artifact.details()["policy_fingerprint"]);
+        let codec = if output["codec"] == "raw" {
+            Objective::Raw
+        } else {
+            Objective::Gzip
+        };
+        let name = output["output"].as_str().unwrap();
+        let artifact = result.javascript_output(name, codec).unwrap();
+        assert_eq!(
+            output["policy_fingerprint"],
+            artifact.details()["policy_fingerprint"]
+        );
         for file in output["files"].as_array().unwrap() {
-            let bytes=fs::read(out.join(file["file"].as_str().unwrap())).unwrap();
-            assert_eq!(file["sha256"],format!("{:x}",Sha256::digest(&bytes)));
-            assert_eq!(file["codec_bytes"],lilscript::compression::measure(&bytes,codec).unwrap());
+            let bytes = fs::read(out.join(file["file"].as_str().unwrap())).unwrap();
+            assert_eq!(file["sha256"], format!("{:x}", Sha256::digest(&bytes)));
+            assert_eq!(
+                file["codec_bytes"],
+                lilscript::compression::measure(&bytes, codec).unwrap()
+            );
         }
     }
     assert_eq!(execute(&out,"import {createRequire} from 'node:module';console.log(createRequire(import.meta.url)('./main.cjs').answer());"),"42\n");
-    scratch.write("out/keep.txt","untouched");
+    scratch.write("out/keep.txt", "untouched");
     config.delivery.also.clear();
-    config.objective.codecs=vec![Objective::Raw];
-    let result=lilscript::compile_entries(&entries,&config,options).unwrap();
-    write_delivery(&args,&entries,&config,&result,result.javascript(Objective::Raw).unwrap(),Objective::Raw).unwrap();
+    config.objective.codecs = vec![Objective::Raw];
+    let result = lilscript::compile_entries(&entries, &config, options).unwrap();
+    write_delivery(
+        &args,
+        &entries,
+        &config,
+        &result,
+        result.javascript(Objective::Raw).unwrap(),
+        Objective::Raw,
+    )
+    .unwrap();
     assert!(!out.join("main.cjs").exists());
     assert!(!out.join("primary/raw/main.mjs").exists());
     assert!(out.join("main.mjs").exists());
-    assert_eq!(fs::read_to_string(out.join("keep.txt")).unwrap(),"untouched");
+    assert_eq!(
+        fs::read_to_string(out.join("keep.txt")).unwrap(),
+        "untouched"
+    );
 }
 
 struct Scratch(PathBuf);
@@ -396,34 +425,88 @@ fn objective_cli_target_all_keeps_one_native_build_beside_javascript_variants() 
 
 #[test]
 fn d1_v2_stale_cleanup_preserves_unlisted_files_and_external_paths() {
-    let scratch=Scratch::new();
-    let old=scratch.write("out/old.cjs","old");let kept=scratch.write("out/kept.cjs","current");
-    let note=scratch.write("out/note.txt","keep");let outside=scratch.write("outside.cjs","keep");
-    #[cfg(unix)] std::os::unix::fs::symlink(&outside,scratch.0.join("out/link.cjs")).unwrap();
+    let scratch = Scratch::new();
+    let old = scratch.write("out/old.cjs", "old");
+    let kept = scratch.write("out/kept.cjs", "current");
+    let note = scratch.write("out/note.txt", "keep");
+    let outside = scratch.write("outside.cjs", "keep");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, scratch.0.join("out/link.cjs")).unwrap();
     let manifest=scratch.write("out/lilscript.manifest.json",r#"{"version":2,"chunks":[{"file":"old.cjs"},{"file":"kept.cjs"},{"file":"../outside.cjs"},{"file":"link.cjs"}]}"#);
-    remove_stale_files(&scratch.0.join("out"),&manifest,&[(kept.clone(),"current")]).unwrap();
-    assert!(!old.exists());assert!(kept.exists());assert!(note.exists());assert!(outside.exists());
-    #[cfg(unix)] assert!(scratch.0.join("out/link.cjs").symlink_metadata().unwrap().file_type().is_symlink());
+    remove_stale_files(
+        &scratch.0.join("out"),
+        &manifest,
+        &[(kept.clone(), "current")],
+    )
+    .unwrap();
+    assert!(!old.exists());
+    assert!(kept.exists());
+    assert!(note.exists());
+    assert!(outside.exists());
+    #[cfg(unix)]
+    assert!(scratch
+        .0
+        .join("out/link.cjs")
+        .symlink_metadata()
+        .unwrap()
+        .file_type()
+        .is_symlink());
 }
 #[test]
 fn d1_manifest_labels_are_relative_to_the_primary_entry_and_cost_names_its_leaf() {
-    assert_eq!(relative_source_name(Path::new("/project/src"),Path::new("/project/src/a.lil")),"a.lil");
-    assert_eq!(relative_source_name(Path::new("/project/src"),Path::new("/shared/lib.lil")),"../../shared/lib.lil");
-    let error=lilscript::config::parse_project_config("[bundle.cost]\nunknown_cost=1").unwrap_err();
-    assert!(error.contains("bundle.cost.unknown_cost"),"{error}");
+    assert_eq!(
+        relative_source_name(Path::new("/project/src"), Path::new("/project/src/a.lil")),
+        "a.lil"
+    );
+    assert_eq!(
+        relative_source_name(Path::new("/project/src"), Path::new("/shared/lib.lil")),
+        "../../shared/lib.lil"
+    );
+    let error =
+        lilscript::config::parse_project_config("[bundle.cost]\nunknown_cost=1").unwrap_err();
+    assert!(error.contains("bundle.cost.unknown_cost"), "{error}");
 }
 #[test]
 fn d1_cli_cjs_delivers_exact_files_and_uses_cjs_extension() {
-    let scratch=Scratch::new();let entry=scratch.write("entry.lil","export int n=2;export void bump(){n++;}");
-    let entries=[EntrySource{name:"main".into(),path:entry}];let args=arguments(&scratch,"js-module");
-    let options=service_options_with_environment(&args,None).unwrap();
+    let scratch = Scratch::new();
+    let entry = scratch.write("entry.lil", "export int n=2;export void bump(){n++;}");
+    let entries = [EntrySource {
+        name: "main".into(),
+        path: entry,
+    }];
+    let args = arguments(&scratch, "js-module");
+    let options = service_options_with_environment(&args, None).unwrap();
     let config=lilscript::config::parse_project_config("objective.codecs=['raw','gzip','brotli']\neffort.level=3\n[target.javascript]\nformat='cjs'").unwrap().config;
-    let result=lilscript::compile_entries(&entries,&config,options).unwrap();
-    write_objective_deliveries(&args,&entries,&config,&result,options.requested_objectives(&config).unwrap()).unwrap();
-    let directory=scratch.0.join("out");verify_manifest(&directory,&result,&[Objective::Raw,Objective::Gzip,Objective::Brotli]);
-    for codec in ["raw","gzip","brotli"] {
+    let result = lilscript::compile_entries(&entries, &config, options).unwrap();
+    write_objective_deliveries(
+        &args,
+        &entries,
+        &config,
+        &result,
+        options.requested_objectives(&config).unwrap(),
+    )
+    .unwrap();
+    let directory = scratch.0.join("out");
+    verify_manifest(
+        &directory,
+        &result,
+        &[Objective::Raw, Objective::Gzip, Objective::Brotli],
+    );
+    for codec in ["raw", "gzip", "brotli"] {
         assert!(directory.join(codec).join("main.cjs").exists());
-        let output=std::process::Command::new("node").args(["-e",&format!("const m=require('./{codec}/main.cjs');m.bump();console.log(m.n)")]).current_dir(&directory).output().unwrap();
-        assert!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));assert_eq!(output.stdout,b"3\n");
+        let output = std::process::Command::new("node")
+            .args([
+                "-e",
+                &format!("const m=require('./{codec}/main.cjs');m.bump();console.log(m.n)"),
+            ])
+            .current_dir(&directory)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"3\n");
     }
 }

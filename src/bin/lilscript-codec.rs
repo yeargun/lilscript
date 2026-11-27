@@ -134,11 +134,13 @@ fn run() -> Result<(), String> {
                     CompressionCostModel::Brotli,
                     &brotli5_settings,
                 )
-                .map_err(|error| format!("failed to measure brotli5 {}: {error}", path.display()))?,
+                .map_err(|error| {
+                    format!("failed to measure brotli5 {}: {error}", path.display())
+                })?,
                 gzip6: measure_with_settings(&bytes, CompressionCostModel::Gzip, &gzip6_settings)
                     .map_err(|error| {
-                        format!("failed to measure gzip6 {}: {error}", path.display())
-                    })?,
+                    format!("failed to measure gzip6 {}: {error}", path.display())
+                })?,
             })
         } else {
             None

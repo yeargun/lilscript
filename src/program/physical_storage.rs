@@ -44,29 +44,51 @@ impl StorageProofs {
     ) -> Result<(), AllocationError> {
         for body in &program.units {
             budget.work(WorkKind::Analysis, 1)?;
-            if body.data().suspension != Suspension::None { continue; }
+            if body.data().suspension != Suspension::None {
+                continue;
+            }
             let sites = uses.creators(body.id()).unwrap().sites();
-            if sites.is_empty() { continue; }
+            if sites.is_empty() {
+                continue;
+            }
             let mut valid = true;
             for site in sites {
                 let data = program.unit(site.unit).unwrap();
                 let op = &data.operations[site.operation.index()];
-                if data.suspension != Suspension::None || !borrowed_value(
-                    program, uses, site.unit, op.region, op.result.unwrap(), 0, budget,
-                )? { valid = false; break; }
+                if data.suspension != Suspension::None
+                    || !borrowed_value(
+                        program,
+                        uses,
+                        site.unit,
+                        op.region,
+                        op.result.unwrap(),
+                        0,
+                        budget,
+                    )?
+                {
+                    valid = false;
+                    break;
+                }
             }
-            if valid { budget.push(AllocationClass::Scratch, &mut self.borrowed, body.id())?; }
+            if valid {
+                budget.push(AllocationClass::Scratch, &mut self.borrowed, body.id())?;
+            }
         }
         for (index, cell) in program.cells.iter().enumerate() {
             budget.work(WorkKind::Analysis, 1)?;
-            if program.unit(cell.owner).unwrap().suspension != Suspension::None { continue; }
+            if program.unit(cell.owner).unwrap().suspension != Suspension::None {
+                continue;
+            }
             let id = CellId::from_index(index).unwrap();
             let mut captured = false;
             let mut valid = true;
             for site in uses.cell(id).unwrap().sites() {
                 budget.work(WorkKind::Analysis, 1)?;
                 match *site {
-                    CellUseSite::Unit { unit, usage: CellUse::Capture } => {
+                    CellUseSite::Unit {
+                        unit,
+                        usage: CellUse::Capture,
+                    } => {
                         captured = true;
                         valid &= self.borrowed(unit);
                     }
@@ -74,7 +96,9 @@ impl StorageProofs {
                     _ => {}
                 }
             }
-            if valid && captured { budget.push(AllocationClass::Scratch, &mut self.stack_cells, id)?; }
+            if valid && captured {
+                budget.push(AllocationClass::Scratch, &mut self.stack_cells, id)?;
+            }
         }
         Ok(())
     }
@@ -244,28 +268,58 @@ impl StorageProofs {
 }
 
 fn borrowed_value(
-    program: &Program<'_>, uses: &UseIndex, unit: UnitId, region: RegionId,
-    value: ValueId, depth: usize, budget: &mut AllocationBudget<'_>,
+    program: &Program<'_>,
+    uses: &UseIndex,
+    unit: UnitId,
+    region: RegionId,
+    value: ValueId,
+    depth: usize,
+    budget: &mut AllocationBudget<'_>,
 ) -> Result<bool, AllocationError> {
     budget.work(WorkKind::Analysis, 1)?;
-    if depth >= 64 { return Ok(false); }
+    if depth >= 64 {
+        return Ok(false);
+    }
     let data = program.unit(unit).unwrap();
     for usage in uses.unit(unit).unwrap().value_uses(value).unwrap() {
         budget.work(WorkKind::Analysis, 1)?;
         let at = match *usage {
             ValueUse::CallCallee { prepare, call } => {
                 let invoke = uses.unit(unit).unwrap().call_operation(call).unwrap();
-                if data.operations[invoke.index()].region != region { return Ok(false); }
+                if data.operations[invoke.index()].region != region {
+                    return Ok(false);
+                }
                 prepare
             }
             ValueUse::Operand { operation, .. } => {
                 let op = &data.operations[operation.index()];
                 match op.kind {
                     OperationKind::CopyValue => {
-                        if !borrowed_value(program, uses, unit, region, op.result.unwrap(), depth+1, budget)? { return Ok(false); }
+                        if !borrowed_value(
+                            program,
+                            uses,
+                            unit,
+                            region,
+                            op.result.unwrap(),
+                            depth + 1,
+                            budget,
+                        )? {
+                            return Ok(false);
+                        }
                     }
                     OperationKind::Initialize(cell) => {
-                        if !borrowed_cell(program, uses, unit, region, cell, operation, depth+1, budget)? { return Ok(false); }
+                        if !borrowed_cell(
+                            program,
+                            uses,
+                            unit,
+                            region,
+                            cell,
+                            operation,
+                            depth + 1,
+                            budget,
+                        )? {
+                            return Ok(false);
+                        }
                     }
                     _ => return Ok(false),
                 }
@@ -273,33 +327,63 @@ fn borrowed_value(
             }
             _ => return Ok(false),
         };
-        if data.operations[at.index()].region != region { return Ok(false); }
+        if data.operations[at.index()].region != region {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
 
 fn borrowed_cell(
-    program: &Program<'_>, uses: &UseIndex, unit: UnitId, region: RegionId,
-    cell: CellId, initialize: OpId, depth: usize, budget: &mut AllocationBudget<'_>,
+    program: &Program<'_>,
+    uses: &UseIndex,
+    unit: UnitId,
+    region: RegionId,
+    cell: CellId,
+    initialize: OpId,
+    depth: usize,
+    budget: &mut AllocationBudget<'_>,
 ) -> Result<bool, AllocationError> {
-    if depth >= 64 || program.cells[cell.index()].binding != CellBinding::Local { return Ok(false); }
+    if depth >= 64 || program.cells[cell.index()].binding != CellBinding::Local {
+        return Ok(false);
+    }
     let data = program.unit(unit).unwrap();
     for usage in uses.cell(cell).unwrap().sites() {
         budget.work(WorkKind::Analysis, 1)?;
-        let CellUseSite::Unit { unit: owner, usage } = *usage else { return Ok(false); };
-        if owner != unit { return Ok(false); }
+        let CellUseSite::Unit { unit: owner, usage } = *usage else {
+            return Ok(false);
+        };
+        if owner != unit {
+            return Ok(false);
+        }
         match usage {
             CellUse::Initialize(at) if at == initialize => {}
             CellUse::Read { operation, place } => {
                 let op = &data.operations[operation.index()];
-                if op.region != region || !matches!(data.places[place.index()], Place::Cell(id) if id == cell) { return Ok(false); }
+                if op.region != region
+                    || !matches!(data.places[place.index()], Place::Cell(id) if id == cell)
+                {
+                    return Ok(false);
+                }
                 match op.kind {
                     OperationKind::Load(_) => {
-                        if !borrowed_value(program, uses, unit, region, op.result.unwrap(), depth+1, budget)? { return Ok(false); }
+                        if !borrowed_value(
+                            program,
+                            uses,
+                            unit,
+                            region,
+                            op.result.unwrap(),
+                            depth + 1,
+                            budget,
+                        )? {
+                            return Ok(false);
+                        }
                     }
                     OperationKind::PrepareCall(call) => {
                         let invoke = uses.unit(unit).unwrap().call_operation(call).unwrap();
-                        if data.operations[invoke.index()].region != region { return Ok(false); }
+                        if data.operations[invoke.index()].region != region {
+                            return Ok(false);
+                        }
                     }
                     OperationKind::CheckPlace(_) => {}
                     _ => return Ok(false),

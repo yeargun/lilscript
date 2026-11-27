@@ -6,7 +6,12 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Status { Implemented, Partial, Pending, JavaScriptOnly }
+pub enum Status {
+    Implemented,
+    Partial,
+    Pending,
+    JavaScriptOnly,
+}
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Capability {
     pub id: &'static str,

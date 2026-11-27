@@ -530,12 +530,13 @@ impl Emitter<'_, '_, '_, '_, '_> {
                                 self.budget.push(Scratch, &mut stack, Init::Field(slot))?;
                             }
                         }
-                        (NativeType::Struct(_), NativeType::Dynamic(_)) => self
-                            .write(format_args!(
+                        (NativeType::Struct(_), NativeType::Dynamic(_)) => {
+                            self.write(format_args!(
                             "{{.tag=LS_PRODUCT,.as.o=(ls_native_object *)&ls_static_box_{}_{}}}",
                             key.0.index(),
                             key.1.index()
-                        ))?,
+                        ))?
+                        }
                         (NativeType::Array(_), NativeType::Dynamic(_)) => {
                             self.write(format_args!(
                                 "{{.tag=LS_ARRAY,.as.o=(ls_native_object *)&ls_static_{}_{}}}",

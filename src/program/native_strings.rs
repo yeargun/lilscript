@@ -8,7 +8,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
     fn string_of(&mut self, unit: UnitId, value: ValueId) -> Result<(), NativeError> {
         let index = value.index();
         match self.plan.units[unit.index()].values[index] {
-            ValueStorage::Value(NativeType::String) => self.write(format_args!("ls_string_hold(ls_v{index})")),
+            ValueStorage::Value(NativeType::String) => {
+                self.write(format_args!("ls_string_hold(ls_v{index})"))
+            }
             ValueStorage::Value(NativeType::I32) => {
                 self.write(format_args!("ls_int_to_string(ls_v{index})"))
             }
@@ -29,10 +31,17 @@ impl Emitter<'_, '_, '_, '_, '_> {
         unit: UnitId,
         values: &[ValueId],
     ) -> Result<(), NativeError> {
-        if values.is_empty() { return self.text("(ls_string){0}"); }
-        self.write(format_args!("ls_string_join_owned({},(ls_string[]){{", values.len()))?;
+        if values.is_empty() {
+            return self.text("(ls_string){0}");
+        }
+        self.write(format_args!(
+            "ls_string_join_owned({},(ls_string[]){{",
+            values.len()
+        ))?;
         for (index, value) in values.iter().copied().enumerate() {
-            if index != 0 { self.text(",")?; }
+            if index != 0 {
+                self.text(",")?;
+            }
             self.string_of(unit, value)?;
         }
         self.text("})")
@@ -112,7 +121,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
             ),
             Intrinsic::RegexTest => format!("ls_regex_test({r},{first})"),
             Intrinsic::StringSearch => format!("ls_regex_search({r},{first})"),
-            Intrinsic::StringReplace => format!("ls_regex_replace({r},{first},{})", argument(1).unwrap()),
+            Intrinsic::StringReplace => {
+                format!("ls_regex_replace({r},{first},{})", argument(1).unwrap())
+            }
             Intrinsic::StringRepeat => format!("ls_string_repeat({r},{first})"),
             Intrinsic::StringToUpperCase => format!("ls_string_case({r},true)"),
             Intrinsic::StringToLowerCase => format!("ls_string_case({r},false)"),
@@ -160,26 +171,46 @@ impl Emitter<'_, '_, '_, '_, '_> {
         self.assignment_end(unit, destination)
     }
 
-    pub(super) fn construct_regex(&mut self, unit: UnitId, call: CallId, result: ValueId) -> Result<(), NativeError> {
+    pub(super) fn construct_regex(
+        &mut self,
+        unit: UnitId,
+        call: CallId,
+        result: ValueId,
+    ) -> Result<(), NativeError> {
         let data = self.plan.program.unit(unit).unwrap();
         let arguments = data.arguments(data.calls[call.index()].arguments).unwrap();
         self.assignment_start(unit, Destination::Value(result), true)?;
         self.text("ls_regex_new(")?;
-        let CallArgument::Value(pattern) = arguments[0] else { unreachable!() };
+        let CallArgument::Value(pattern) = arguments[0] else {
+            unreachable!()
+        };
         self.value(unit, pattern)?;
         self.text(",")?;
-        if let Some(CallArgument::Value(flags)) = arguments.get(1) { self.value(unit, *flags)?; }
-        else { self.text("(ls_string){0}")?; }
+        if let Some(CallArgument::Value(flags)) = arguments.get(1) {
+            self.value(unit, *flags)?;
+        } else {
+            self.text("(ls_string){0}")?;
+        }
         self.text(")")?;
         self.assignment_end(unit, Destination::Value(result))
     }
 
-    pub(super) fn regex_property(&mut self, unit: UnitId, result: ValueId, receiver: ValueId, property: Intrinsic) -> Result<(), NativeError> {
+    pub(super) fn regex_property(
+        &mut self,
+        unit: UnitId,
+        result: ValueId,
+        receiver: ValueId,
+        property: Intrinsic,
+    ) -> Result<(), NativeError> {
         self.assignment_start(unit, Destination::Value(result), false)?;
         let r = receiver.index();
         let flag = match property {
             Intrinsic::RegexSource | Intrinsic::RegexFlags => {
-                let member = if property == Intrinsic::RegexSource { "source" } else { "flags" };
+                let member = if property == Intrinsic::RegexSource {
+                    "source"
+                } else {
+                    "flags"
+                };
                 self.write(format_args!("((ls_regex *)ls_v{r})->{member}"))?;
                 return self.assignment_end(unit, Destination::Value(result));
             }
@@ -191,7 +222,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
             Intrinsic::RegexUnicode => "UNICODE",
             _ => unreachable!(),
         };
-        self.write(format_args!("((((ls_regex *)ls_v{r})->bits & LRE_FLAG_{flag}) != 0)"))?;
+        self.write(format_args!(
+            "((((ls_regex *)ls_v{r})->bits & LRE_FLAG_{flag}) != 0)"
+        ))?;
         self.assignment_end(unit, Destination::Value(result))
     }
 

@@ -76,10 +76,28 @@ fn compile_case(label: &str, source: &str, proposals: usize, inlining: bool) -> 
             .iter()
             .map(|stage| {
                 let starts = stage["starts"].as_array().unwrap();
-                let groups = starts.iter()
-                    .filter(|start| matches!(start["name"].as_str(), Some("search" | "level-0" | "local-naming" | "objective-prior" | "representation-joints" | "compact-allocation")))
+                let groups = starts
+                    .iter()
+                    .filter(|start| {
+                        matches!(
+                            start["name"].as_str(),
+                            Some(
+                                "search"
+                                    | "level-0"
+                                    | "local-naming"
+                                    | "objective-prior"
+                                    | "representation-joints"
+                                    | "compact-allocation"
+                            )
+                        )
+                    })
                     .count() as u64
-                    + u64::from(starts.iter().any(|start| start["name"].as_str().unwrap().starts_with("deferred-naming")));
+                    + u64::from(starts.iter().any(|start| {
+                        start["name"]
+                            .as_str()
+                            .unwrap()
+                            .starts_with("deferred-naming")
+                    }));
                 let heads = stage["heads"].as_u64().unwrap();
                 assert!((groups..=4 * groups).contains(&heads), "{stage}");
                 heads
@@ -135,9 +153,18 @@ fn compile_case(label: &str, source: &str, proposals: usize, inlining: bool) -> 
                 tried,
             ];
             assert_eq!(
-                [calls("js_demand"), calls("js_formation") + calls("js_formation_reuse")
-                    + calls("js_formation_reprint"), calls("target_verify"), calls("target_edition"),
-                    calls("target_basis"), calls("target_names"), calls("target_print")].to_vec(),
+                [
+                    calls("js_demand"),
+                    calls("js_formation")
+                        + calls("js_formation_reuse")
+                        + calls("js_formation_reprint"),
+                    calls("target_verify"),
+                    calls("target_edition"),
+                    calls("target_basis"),
+                    calls("target_names"),
+                    calls("target_print")
+                ]
+                .to_vec(),
                 expected
                     .iter()
                     .zip(terminal)
@@ -235,7 +262,7 @@ fn check_refusal_and_native() {
     )
     .unwrap();
     assert!(exported.native_header().is_some());
-    assert_eq!(exported.report()["resources"]["codec_work"],0);
+    assert_eq!(exported.report()["resources"]["codec_work"], 0);
     let native = compile_source(
         "int answer(){return 17;}print(answer());",
         &configuration(0, false),
@@ -252,8 +279,15 @@ fn check_refusal_and_native() {
         0
     );
     for (index, bucket) in PHASE_BUCKETS.iter().enumerate() {
-        if bucket.name.starts_with("source_") { continue; }
-        assert_eq!(phase_counts()[index], after[index], "native phase {}", bucket.name);
+        if bucket.name.starts_with("source_") {
+            continue;
+        }
+        assert_eq!(
+            phase_counts()[index],
+            after[index],
+            "native phase {}",
+            bucket.name
+        );
     }
     let raw = compile_source(
         ANSWER,
@@ -266,8 +300,15 @@ fn check_refusal_and_native() {
     .unwrap();
     assert_eq!(raw.report()["search"]["codec_probes"], 0);
     for (index, bucket) in PHASE_BUCKETS.iter().enumerate() {
-        if matches!(bucket.name, "canonical_gzip" | "canonical_brotli" | "proxy_brotli") {
-            assert_eq!(phase_counts()[index], after[index], "raw has no encoder attempt");
+        if matches!(
+            bucket.name,
+            "canonical_gzip" | "canonical_brotli" | "proxy_brotli"
+        ) {
+            assert_eq!(
+                phase_counts()[index],
+                after[index],
+                "raw has no encoder attempt"
+            );
         }
     }
 }
@@ -341,9 +382,14 @@ fn semantic_phase_timing_is_observational_and_covers_refusal() {
             assert!(report[format!("{}_ms", bucket.name)].as_f64().unwrap() >= 0.0);
             assert!(report.get(format!("{}_mb", bucket.name)).is_none());
         }
-        let rule_calls = report.as_object().unwrap().iter()
+        let rule_calls = report
+            .as_object()
+            .unwrap()
+            .iter()
             .filter(|(name, _)| {
-                name.starts_with("js_rule_") && name.ends_with("_calls") && name.as_str() != "js_rule_calls"
+                name.starts_with("js_rule_")
+                    && name.ends_with("_calls")
+                    && name.as_str() != "js_rule_calls"
             })
             .map(|(_, calls)| calls.as_u64().unwrap())
             .sum::<u64>();

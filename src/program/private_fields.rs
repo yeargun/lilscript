@@ -408,8 +408,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frequency_ordered_private_fields_give_hot_late_fields_one_char_names_and_share_across_siblings()
-    {
+    fn frequency_ordered_private_fields_give_hot_late_fields_one_char_names_and_share_across_siblings(
+    ) {
         // Class with 60 fields where the last field (slot 59) is accessed heavily:
         // frequency ordering must assign it color 0 (`a`, 1 byte) instead of a 2-char name.
         let mut decls = String::from("class Wide {\n");
@@ -453,7 +453,13 @@ export int run(int k) {
         };
         let wide = class_id("Wide");
         let slot59 = plan
-            .slot(FieldRef { nominal: wide, slot: 59 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: wide,
+                    slot: 59,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(slot59, 0, "hottest field (f59) must get slot 0 (`a`)");
@@ -466,30 +472,63 @@ export int run(int k) {
         let sub_a = class_id("SubA");
         let sub_b = class_id("SubB");
         let base_c0 = plan
-            .slot(FieldRef { nominal: base, slot: 0 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: base,
+                    slot: 0,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         let sub_a_c0 = plan
-            .slot(FieldRef { nominal: sub_a, slot: 0 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: sub_a,
+                    slot: 0,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         let sub_b_c0 = plan
-            .slot(FieldRef { nominal: sub_b, slot: 0 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: sub_b,
+                    slot: 0,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(base_c0, sub_a_c0);
         assert_eq!(base_c0, sub_b_c0);
         let sub_a_own = plan
-            .slot(FieldRef { nominal: sub_a, slot: 1 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: sub_a,
+                    slot: 1,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         let sub_b_own = plan
-            .slot(FieldRef { nominal: sub_b, slot: 1 }, &mut budget)
+            .slot(
+                FieldRef {
+                    nominal: sub_b,
+                    slot: 1,
+                },
+                &mut budget,
+            )
             .unwrap()
             .unwrap();
         assert_ne!(sub_a_own, base_c0);
         assert_ne!(sub_b_own, base_c0);
-        assert_eq!(sub_a_own, sub_b_own, "sibling subclasses reuse short colors");
+        assert_eq!(
+            sub_a_own, sub_b_own,
+            "sibling subclasses reuse short colors"
+        );
         // Verify full compiled output runs identically in Node with property mangling enabled!
         let cfg: crate::config::ProjectConfig = toml::from_str(
             "objective.codecs='raw'\neffort.level=13\n[policy]\nversion=3\n[policy.tactics]\nproperty-mangling='on'\nscalar-replacement='off'\ninlining='off'\n",

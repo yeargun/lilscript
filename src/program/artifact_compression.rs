@@ -28,7 +28,6 @@ pub(crate) struct MeasurementStats {
     pub peak_workers: usize,
 }
 
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     digest: [u8; 32],
@@ -58,7 +57,9 @@ pub(super) struct Measurements {
 
 impl Measurements {
     pub(super) fn configure(&mut self, config: &crate::config::CacheConfig) {
-        if self.config == *config { return; }
+        if self.config == *config {
+            return;
+        }
         // Resolve the executable identity only when a compressed measurement
         // actually misses memory; raw-only requests need no disk-cache work.
         self.disk = None;
@@ -94,8 +95,14 @@ impl Measurements {
     }
 
     pub(super) fn measure_prepared(
-        &mut self, owner: RevisionId, bytes: &[u8], model: CompressionCostModel,
-        settings: &CodecSettings, role: Role, prepared: Option<Measurement>, budget: &mut AllocationBudget<'_>,
+        &mut self,
+        owner: RevisionId,
+        bytes: &[u8],
+        model: CompressionCostModel,
+        settings: &CodecSettings,
+        role: Role,
+        prepared: Option<Measurement>,
+        budget: &mut AllocationBudget<'_>,
     ) -> Result<usize, CandidateError> {
         if model == CompressionCostModel::Raw {
             return Ok(bytes.len());
@@ -107,8 +114,11 @@ impl Measurements {
                 CandidateError::Budget(BudgetError::MemoryExhausted(_))
                 | CandidateError::AllocationFailed => {
                     self.stats.encodes += 1;
-                    Ok(compression::measure_admitted_at(bytes, model, settings, role, budget)?.size)
-                },
+                    Ok(
+                        compression::measure_admitted_at(bytes, model, settings, role, budget)?
+                            .size,
+                    )
+                }
                 error => Err(error),
             };
         }
@@ -161,17 +171,27 @@ impl Measurements {
                 let size = measurement.replay(budget)?;
                 self.entries[slot] = Some(Entry { key, measurement });
                 self.stats.disk_hits += 1;
-                #[cfg(test)] { self.hits += 1; }
+                #[cfg(test)]
+                {
+                    self.hits += 1;
+                }
                 return Ok(size);
             }
         }
         self.stats.encodes += 1;
         let measurement = match prepared {
-            Some(measurement) => { measurement.replay(budget)?; measurement }
+            Some(measurement) => {
+                measurement.replay(budget)?;
+                measurement
+            }
             None => compression::measure_admitted_at(bytes, model, settings, role, budget)?,
         };
         if self.config.codec_reuse && reuse_enabled() {
-            if self.disk.as_ref().is_some_and(|disk| disk.write(&key, measurement).is_err()) {
+            if self
+                .disk
+                .as_ref()
+                .is_some_and(|disk| disk.write(&key, measurement).is_err())
+            {
                 self.stats.disk_write_errors += 1;
             }
         }
@@ -337,18 +357,34 @@ mod persistent_tests {
     use crate::compilation_policy::{BudgetLedger, BudgetPlan, ResourceLimits, WorkDomain};
     use crate::config::CacheConfig;
 
-    fn measure(config: &CacheConfig, model: CompressionCostModel, work: u64, memory: u64)
-        -> (Result<usize, CandidateError>, MeasurementStats, u64)
-    {
+    fn measure(
+        config: &CacheConfig,
+        model: CompressionCostModel,
+        work: u64,
+        memory: u64,
+    ) -> (Result<usize, CandidateError>, MeasurementStats, u64) {
         let owner = RevisionId::fresh();
-        let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-            baseline_work: work, optional_work: 0, baseline_retained_bytes: 0, retained_bytes: memory,
-        }).unwrap();
+        let mut ledger = BudgetLedger::new(
+            ResourceLimits::default(),
+            BudgetPlan {
+                baseline_work: work,
+                optional_work: 0,
+                baseline_retained_bytes: 0,
+                retained_bytes: memory,
+            },
+        )
+        .unwrap();
         let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline)));
         let mut memo = Measurements::default();
         memo.configure(config);
-        let result = memo.measure(owner, b"export function one(a){return a+1}export function two(a){return a+2}", model,
-            &CodecSettings::CANONICAL, Role::Exact, &mut budget);
+        let result = memo.measure(
+            owner,
+            b"export function one(a){return a+1}export function two(a){return a+2}",
+            model,
+            &CodecSettings::CANONICAL,
+            Role::Exact,
+            &mut budget,
+        );
         let stats = memo.stats;
         memo.clear(owner, &mut budget);
         drop(budget);
@@ -358,10 +394,20 @@ mod persistent_tests {
 
     #[test]
     fn q2_disk_hits_replay_cold_work_and_refuse_cold_resource_limits() {
-        let directory = std::env::temp_dir().join(format!("lilscript-q2-codec-replay-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("lilscript-q2-codec-replay-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        let on = CacheConfig { directory: Some(directory.clone()), ..CacheConfig::default() };
-        let off = CacheConfig { build_reuse: true, normalization_reuse: true, formation_reuse: true, codec_reuse: false, ..on.clone() };
+        let on = CacheConfig {
+            directory: Some(directory.clone()),
+            ..CacheConfig::default()
+        };
+        let off = CacheConfig {
+            build_reuse: true,
+            normalization_reuse: true,
+            formation_reuse: true,
+            codec_reuse: false,
+            ..on.clone()
+        };
         for model in [CompressionCostModel::Gzip, CompressionCostModel::Brotli] {
             let cold = measure(&on, model, 200_000_000, 100_000_000);
             let warm = measure(&on, model, 200_000_000, 100_000_000);
@@ -384,10 +430,19 @@ mod persistent_tests {
 
     #[test]
     fn q2_unavailable_disk_storage_falls_back_to_encoding() {
-        let path = std::env::temp_dir().join(format!("lilscript-q2-codec-file-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("lilscript-q2-codec-file-{}", std::process::id()));
         std::fs::write(&path, b"not a directory").unwrap();
-        let config = CacheConfig { directory: Some(path.clone()), ..CacheConfig::default() };
-        let result = measure(&config, CompressionCostModel::Gzip, 200_000_000, 100_000_000);
+        let config = CacheConfig {
+            directory: Some(path.clone()),
+            ..CacheConfig::default()
+        };
+        let result = measure(
+            &config,
+            CompressionCostModel::Gzip,
+            200_000_000,
+            100_000_000,
+        );
         assert!(result.0.is_ok());
         assert_eq!(result.1.disk_write_errors, 1);
         assert_eq!(result.1.encodes, 1);

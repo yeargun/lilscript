@@ -881,7 +881,9 @@ pub(super) struct Work<'ledger> {
     truncated: bool,
 }
 impl<'ledger> Work<'ledger> {
-    pub(super) fn used(&self) -> u64 { self.used }
+    pub(super) fn used(&self) -> u64 {
+        self.used
+    }
     pub(super) fn truncated(&self) -> bool {
         self.truncated
     }
@@ -1080,8 +1082,10 @@ fn compute(program: &Program<'_>, unit: &UnitData, key: Key) -> (UnitFacts, Anal
             // The session's preadmitted workspace includes all local proof
             // arrays, not just the answer eventually inserted into its cache.
             let scratch_start = work.result_used;
-            let initializers = unassigned_local_initializers(program, unit, &mut work).unwrap_or_default();
-            let initialization = super::initialization::UnitInitialization::build_bounded(unit, &mut work);
+            let initializers =
+                unassigned_local_initializers(program, unit, &mut work).unwrap_or_default();
+            let initialization =
+                super::initialization::UnitInitialization::build_bounded(unit, &mut work);
             let scratch_bytes = work.result_used - scratch_start;
             for (index, operation) in unit.operations.iter().enumerate() {
                 if !work.charge(1) {
@@ -1469,8 +1473,13 @@ pub(super) fn exact(
     let operands = unit.operands(operation.operands).unwrap();
     let unknown = || StoredKnowledge::Unknown(UnknownReason::UnknownOperand);
     let value = match &operation.kind {
-        OperationKind::Enum { declaration, operation } => {
-            let Some(left) = known(operands[0]) else { return unknown(); };
+        OperationKind::Enum {
+            declaration,
+            operation,
+        } => {
+            let Some(left) = known(operands[0]) else {
+                return unknown();
+            };
             let right = operands.get(1).and_then(|value| known(*value));
             match super::enums::evaluate(program, *declaration, *operation, left, right, work) {
                 Some(value) => value,
@@ -1502,8 +1511,10 @@ pub(super) fn exact(
             }
         }
         OperationKind::IsUndefined { nullish, .. } => match known(operands[0]) {
-            Some(value) => StoredExact::Boolean(matches!(value, StoredExact::Undefined)
-                || *nullish && matches!(value, StoredExact::Null)),
+            Some(value) => StoredExact::Boolean(
+                matches!(value, StoredExact::Undefined)
+                    || *nullish && matches!(value, StoredExact::Null),
+            ),
             None => return unknown(),
         },
         OperationKind::IntBinary(op) => {
@@ -1548,7 +1559,12 @@ pub(super) fn exact(
                         return StoredKnowledge::Unknown(UnknownReason::WorkLimit);
                     }
                     work.result_used += bound;
-                    if work.admit(|budget| budget.retain(crate::output_budget::AllocationClass::Retained, bound)).is_none() {
+                    if work
+                        .admit(|budget| {
+                            budget.retain(crate::output_budget::AllocationClass::Retained, bound)
+                        })
+                        .is_none()
+                    {
                         return StoredKnowledge::Unknown(UnknownReason::MemoryLimit);
                     }
                     return StoredKnowledge::Exact(StoredExact::String(StoredString::Computed(

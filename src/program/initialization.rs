@@ -104,9 +104,13 @@ pub enum Moment {
     /// Host modules evaluate, before any root statement.
     HostModules,
     /// Another entry may have been consumed before this module starts.
-    InterfaceHazard { module: ModuleId },
+    InterfaceHazard {
+        module: ModuleId,
+    },
     /// One entry's closure is ready; its public functions may now be called.
-    InterfaceReady { module: ModuleId },
+    InterfaceReady {
+        module: ModuleId,
+    },
     /// An entry-region operation of a module initializer.
     Statement {
         unit: UnitId,
@@ -397,34 +401,61 @@ impl ProgramInitialization {
             for entry in program.entries() {
                 let mut scope = budget.scope();
                 let order = crate::module::static_evaluation_order_from_admitted(
-                    &[entry.module.index()], program.modules.len(),
-                    |module| program.modules[module].dependencies.iter().map(|id| id.index()),
+                    &[entry.module.index()],
+                    program.modules.len(),
+                    |module| {
+                        program.modules[module]
+                            .dependencies
+                            .iter()
+                            .map(|id| id.index())
+                    },
                     &mut scope,
-                ).map_err(|error| match error {
+                )
+                .map_err(|error| match error {
                     crate::module::StaticOrderError::Resources(error) => error,
                     crate::module::StaticOrderError::Invalid(_) => AllocationError::Capacity,
                 })?;
                 let mut reached = scope.filled(Scratch, common.len(), false)?;
-                for module in order { reached[module] = true; eager[module] = true; }
-                for (common, reached) in common.iter_mut().zip(reached) { *common &= reached; }
+                for module in order {
+                    reached[module] = true;
+                    eager[module] = true;
+                }
+                for (common, reached) in common.iter_mut().zip(reached) {
+                    *common &= reached;
+                }
             }
             let mut imports = budget.vector(Scratch, program.modules.len())?;
             for module in program.modules.iter() {
-                let row = storage::collect(module.dependencies.iter().map(|id| id.index()), Scratch, budget)?;
+                let row = storage::collect(
+                    module.dependencies.iter().map(|id| id.index()),
+                    Scratch,
+                    budget,
+                )?;
                 imports.push(row);
             }
             let cycles = crate::module::static_cycles_admitted(&imports, budget)?;
-            for row in imports.iter_mut() { storage::release(std::mem::take(row), Scratch, budget)?; }
+            for row in imports.iter_mut() {
+                storage::release(std::mem::take(row), Scratch, budget)?;
+            }
             storage::release(imports, Scratch, budget)?;
             for &initializer in program.initialization.iter() {
                 let Some(data) = program.unit(initializer) else {
                     continue;
                 };
-                if statements[initializer.index()].is_some() || !eager[data.module.index()] || cycles[data.module.index()].is_some() {
+                if statements[initializer.index()].is_some()
+                    || !eager[data.module.index()]
+                    || cycles[data.module.index()].is_some()
+                {
                     continue;
                 }
                 if several && !common[data.module.index()] {
-                    budget.push(Retained, &mut moments, Moment::InterfaceHazard { module: data.module })?;
+                    budget.push(
+                        Retained,
+                        &mut moments,
+                        Moment::InterfaceHazard {
+                            module: data.module,
+                        },
+                    )?;
                 }
                 let local = &locals[initializer.index()];
                 let mut entry = budget.filled(Scratch, data.operations.len(), None)?;
@@ -464,8 +495,19 @@ impl ProgramInitialization {
                 )?;
                 storage::release(entry, Scratch, budget)?;
                 statements[initializer.index()] = Some(points);
-                if several && program.entries().iter().any(|entry| entry.module == data.module) {
-                    budget.push(Retained, &mut moments, Moment::InterfaceReady { module: data.module })?;
+                if several
+                    && program
+                        .entries()
+                        .iter()
+                        .any(|entry| entry.module == data.module)
+                {
+                    budget.push(
+                        Retained,
+                        &mut moments,
+                        Moment::InterfaceReady {
+                            module: data.module,
+                        },
+                    )?;
                 }
             }
             storage::release(common, Scratch, budget)?;
@@ -475,7 +517,8 @@ impl ProgramInitialization {
                 program.cells.iter().enumerate().map(|(index, storage)| {
                     let cell = CellId::from_index(index).unwrap();
                     match storage.binding {
-                        CellBinding::Function(_) => program.unit(storage.owner)
+                        CellBinding::Function(_) => program
+                            .unit(storage.owner)
                             .filter(|owner| owner.kind == UnitKind::ModuleInitialization)
                             .map(|_| RootPoint::INSTANTIATION),
                         CellBinding::Local if storage.declared_define => {
@@ -565,7 +608,12 @@ impl ProgramInitialization {
         let count = program.units.len();
         let mut hazards = budget.filled(Retained, self.moments.len(), false)?;
         for (point, moment) in self.moments.iter().enumerate() {
-            if matches!(moment, Moment::HostModules | Moment::InterfaceHazard { .. } | Moment::InterfaceReady { .. }) {
+            if matches!(
+                moment,
+                Moment::HostModules
+                    | Moment::InterfaceHazard { .. }
+                    | Moment::InterfaceReady { .. }
+            ) {
                 hazards[point] = true;
             }
         }
@@ -720,15 +768,24 @@ impl ProgramInitialization {
                 ready[module.index()] = RootPoint(index as u32);
             }
         }
-        let interface = program.entries().iter().enumerate().flat_map(|(index, entry)| {
-            let point = if graph.seal() == Seal::Module && !host_modules {
-                ready[entry.module.index()]
-            } else { RootPoint::INSTANTIATION };
-            program.entry_exports(index).iter().filter_map(move |export| match export.target {
-                InterfaceTarget::Value(cell) => Some((cell, point)),
-                InterfaceTarget::Type(_) => None,
+        let interface = program
+            .entries()
+            .iter()
+            .enumerate()
+            .flat_map(|(index, entry)| {
+                let point = if graph.seal() == Seal::Module && !host_modules {
+                    ready[entry.module.index()]
+                } else {
+                    RootPoint::INSTANTIATION
+                };
+                program
+                    .entry_exports(index)
+                    .iter()
+                    .filter_map(move |export| match export.target {
+                        InterfaceTarget::Value(cell) => Some((cell, point)),
+                        InterfaceTarget::Type(_) => None,
+                    })
             })
-        })
             .chain(program.modules.iter().flat_map(|module| {
                 module
                     .namespace

@@ -11,8 +11,8 @@ use crate::compilation_policy::{BudgetLedger, ResolvedPolicy, WorkKind};
 use crate::output_budget::{
     AllocationBudget, AllocationClass::Retained, AllocationError, RetainedCharge,
 };
-use std::mem::size_of;
 use crate::representation::{ChoiceFamily as Family, ChoiceKey, SiteId};
+use std::mem::size_of;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OpportunityView<'a> {
@@ -35,11 +35,21 @@ impl OpportunityView<'_> {
             Self::Product(cell) => (Family::ProductLayout, SiteId::Cell(cell.index() as u32)),
             Self::Inline(cell) => (Family::InlineBody, SiteId::Cell(cell.index() as u32)),
             Self::Function(body) => (Family::CallLayout, SiteId::Unit(body.index() as u32)),
-            Self::String { definitions, choice } => {
+            Self::String {
+                definitions,
+                choice,
+            } => {
                 let first = definitions[0];
-                (match choice { StringChoice::LiteralAtDefinition => Family::StringLiteral,
-                    StringChoice::SharedLiteral {..} => Family::SharedString },
-                    SiteId::Value { unit: first.unit.index() as u32, value: first.value.index() as u32 })
+                (
+                    match choice {
+                        StringChoice::LiteralAtDefinition => Family::StringLiteral,
+                        StringChoice::SharedLiteral { .. } => Family::SharedString,
+                    },
+                    SiteId::Value {
+                        unit: first.unit.index() as u32,
+                        value: first.value.index() as u32,
+                    },
+                )
             }
         };
         ChoiceKey { family, site }

@@ -207,17 +207,34 @@ fn private_products_do_not_make_classic_script_host_writes_strict() {
             serde_json::to_string(&javascript).unwrap(),
         );
         let result = Command::new("node").args(["-e", &script]).output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        assert_eq!(serde_json::from_slice::<Json>(&result.stdout).unwrap(), json!([7]));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Json>(&result.stdout).unwrap(),
+            json!([7])
+        );
         // The same write in a library module remains strict and must throw.
         let library = output(source, compact, true).unwrap();
         let script = format!(
             "globalThis.target=Object.freeze({{}});let result;try{{await import('data:text/javascript,'+encodeURIComponent({}));result='returned'}}catch(error){{result=error.name}}process.stdout.write(JSON.stringify(result));",
             serde_json::to_string(&library).unwrap(),
         );
-        let result = Command::new("node").args(["--input-type=module", "-e", &script]).output().unwrap();
-        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-        assert_eq!(serde_json::from_slice::<Json>(&result.stdout).unwrap(), json!("TypeError"));
+        let result = Command::new("node")
+            .args(["--input-type=module", "-e", &script])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Json>(&result.stdout).unwrap(),
+            json!("TypeError")
+        );
     }
 }
 
@@ -356,7 +373,10 @@ fn struct_arrays_keep_value_semantics_through_indexing_methods_and_spread() {
         let text = format!("struct P{{int x;}}{body}");
         let syntax = crate::parse_source(&arena, &text).unwrap();
         let error = crate::analyze(&syntax).unwrap_err();
-        assert!(error.message.contains("no portable identity contract"), "{error}");
+        assert!(
+            error.message.contains("no portable identity contract"),
+            "{error}"
+        );
     }
 }
 

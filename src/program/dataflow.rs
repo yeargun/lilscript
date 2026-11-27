@@ -257,7 +257,9 @@ impl<'a, 'b, 'c, A: Forward, E, W: FnMut(usize) -> Result<(), E>> Solver<'a, 'b,
             .operations
             .iter()
             .map(|op| match op.kind {
-                OperationKind::Loop { .. } | OperationKind::ForIn { .. } | OperationKind::ForOf { .. } => 1,
+                OperationKind::Loop { .. }
+                | OperationKind::ForIn { .. }
+                | OperationKind::ForOf { .. } => 1,
                 OperationKind::Try { finally, .. } => 1 + usize::from(finally.is_some()),
                 _ => 0,
             })
@@ -315,7 +317,9 @@ impl<'a, 'b, 'c, A: Forward, E, W: FnMut(usize) -> Result<(), E>> Solver<'a, 'b,
                 if matches!(target.kind, TargetKind::Finally | TargetKind::Try) {
                     self.analysis.join(&mut target.state, &state);
                 }
-                if target.kind == TargetKind::Try { break; }
+                if target.kind == TargetKind::Try {
+                    break;
+                }
             }
             state = self.operation(operation, state)?;
         }
@@ -566,13 +570,21 @@ impl<'a, 'b, 'c, A: Forward, E, W: FnMut(usize) -> Result<(), E>> Solver<'a, 'b,
         analysis.join(&mut self.exit, &finished);
         // Executing cleanup on an abrupt path does not turn that path into a
         // normal continuation after the try statement.
-        if continues { Ok(finished) } else { self.empty() }
+        if continues {
+            Ok(finished)
+        } else {
+            self.empty()
+        }
     }
 
     fn finalizers_before(&mut self, destination: Option<TargetKind>, state: &A::State) {
         for target in self.targets.iter_mut().rev() {
-            if Some(target.kind) == destination { break; }
-            if target.kind == TargetKind::Finally { self.analysis.join(&mut target.state, state); }
+            if Some(target.kind) == destination {
+                break;
+            }
+            if target.kind == TargetKind::Finally {
+                self.analysis.join(&mut target.state, state);
+            }
         }
     }
 

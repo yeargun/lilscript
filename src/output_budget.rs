@@ -259,7 +259,9 @@ impl<'a> AllocationBudget<'a> {
 
     pub(crate) fn work(&mut self, kind: WorkKind, units: u64) -> Result<(), AllocationError> {
         if let Some(remaining) = self.prepaid_work.as_deref_mut() {
-            *remaining = remaining.checked_sub(units).ok_or(BudgetError::InvalidPlan)?;
+            *remaining = remaining
+                .checked_sub(units)
+                .ok_or(BudgetError::InvalidPlan)?;
         }
         if let Some(ledger) = self.ledger.as_deref_mut() {
             ledger.charge(self.domain, kind, units)?;
@@ -738,10 +740,15 @@ mod tests {
             let mut budget = AllocationBudget::prepaid_work(&mut remaining);
             budget.work(WorkKind::Analysis, 2).unwrap();
             budget.scope().work(WorkKind::Analysis, 3).unwrap();
-            assert_eq!(budget.work(WorkKind::Analysis, 3),
-                Err(AllocationError::Budget(BudgetError::InvalidPlan)));
+            assert_eq!(
+                budget.work(WorkKind::Analysis, 3),
+                Err(AllocationError::Budget(BudgetError::InvalidPlan))
+            );
             budget.work(WorkKind::Analysis, 2).unwrap();
-            assert_eq!(budget.retain(AllocationClass::Scratch, 1), Err(AllocationError::Unaccounted));
+            assert_eq!(
+                budget.retain(AllocationClass::Scratch, 1),
+                Err(AllocationError::Unaccounted)
+            );
         }
         assert_eq!(remaining, 0);
     }

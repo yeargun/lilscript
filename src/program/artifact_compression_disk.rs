@@ -3,12 +3,12 @@
 //! and a checksum over the complete record make interrupted/concurrent writes
 //! misses; no decision, source proof or artifact eligibility is stored here.
 use super::{Key, Measurement};
+use crate::cache_identity::compiler_identity;
 use crate::compression;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use crate::cache_identity::compiler_identity;
 
 const SLOTS: usize = 4096;
 const RECORD: usize = 96;
@@ -19,7 +19,6 @@ pub(super) struct Disk {
     path: PathBuf,
     compiler: [u8; 32],
 }
-
 
 impl Disk {
     pub(super) fn new(directory: &Path) -> Option<Self> {

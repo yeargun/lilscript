@@ -218,13 +218,15 @@ fn d3_8_async_settlement_and_generator_interleaving_are_preserved() {
     let native = crate::config::ProjectConfig::default()
         .resolve_policy(CompilationRequest::Native)
         .unwrap();
-    compiler.with_native_c(source, &native, WorkDomain::Baseline, |output| {
-        super::native_tests::compile_and_execute(
-            output.as_str(),
-            "yield 0\ngot 0\nyield 1\ngot 1\na:start\nb:start\nsync\na:end1\nb:end1\n",
-            "async-generator-interleaving",
-        );
-    }).unwrap();
+    compiler
+        .with_native_c(source, &native, WorkDomain::Baseline, |output| {
+            super::native_tests::compile_and_execute(
+                output.as_str(),
+                "yield 0\ngot 0\nyield 1\ngot 1\na:start\nb:start\nsync\na:end1\nb:end1\n",
+                "async-generator-interleaving",
+            );
+        })
+        .unwrap();
     assert_eq!(compiler.finish().retained_bytes(), 0);
 }
 
@@ -244,7 +246,8 @@ fn d3_9_script_and_module_frames_keep_their_meaning() {
     // strict module.
     let with_struct = "extern JsValue this;extern void invoke(JsValue callback);extern bool isGlobal(JsValue value);struct P{int x;}\
                        void probe(P point){print(point.x);invoke(this);}probe(P{1});";
-    let script_host = "globalThis.invoke=v=>console.log(v===globalThis);globalThis.isGlobal=v=>v===globalThis;";
+    let script_host =
+        "globalThis.invoke=v=>console.log(v===globalThis);globalThis.isGlobal=v=>v===globalThis;";
     let script_js = compile(with_struct, false).unwrap();
     assert!(!script_js.contains("use strict"), "{script_js}");
     assert_eq!(run(&script_js, script_host, false), "1\ntrue\n");

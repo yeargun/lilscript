@@ -286,8 +286,6 @@ impl RegionPolicy {
     pub const fn is_default(self) -> bool {
         !self.pool_strings && self.choices.is_empty()
     }
-
-
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -495,8 +493,12 @@ pub enum ForInitializer<'ast, 'src> {
 
 impl<'ast, 'src> Expr<'ast, 'src> {
     pub fn is_const_list(&self) -> bool {
-        let ExprKind::ArrayLiteral { elements, .. } = &self.kind else { return false; };
-        elements.iter().all(|element| matches!(element, ArrayElement::Value(value) if value.is_const_scalar()))
+        let ExprKind::ArrayLiteral { elements, .. } = &self.kind else {
+            return false;
+        };
+        elements
+            .iter()
+            .all(|element| matches!(element, ArrayElement::Value(value) if value.is_const_scalar()))
     }
 
     pub const fn is_const_scalar(&self) -> bool {
@@ -619,7 +621,8 @@ pub struct SourceIdentity {
 impl SourceIdentity {
     /// Recover a node only within its retained source identity's range.
     pub(crate) fn node(&self, index: usize) -> Option<SourceNodeId> {
-        (index < self.len()).then(|| SourceNodeId(std::num::NonZeroU32::new(index as u32 + 1).unwrap()))
+        (index < self.len())
+            .then(|| SourceNodeId(std::num::NonZeroU32::new(index as u32 + 1).unwrap()))
     }
     pub fn len(&self) -> usize {
         self.nodes as usize

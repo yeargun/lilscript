@@ -5,7 +5,11 @@ use crate::primitive::ParameterPassing;
 
 impl Emitter<'_, '_, '_, '_, '_> {
     pub(super) fn header(&mut self) -> Result<(), NativeError> {
-        self.write(format_args!("#ifndef LILSCRIPT_NATIVE_{}_ABI_V3_H\n#define LILSCRIPT_NATIVE_{}_ABI_V3_H\n",crate::native_symbols::Component(self.symbol_prefix),crate::native_symbols::Component(self.symbol_prefix)))?;
+        self.write(format_args!(
+            "#ifndef LILSCRIPT_NATIVE_{}_ABI_V3_H\n#define LILSCRIPT_NATIVE_{}_ABI_V3_H\n",
+            crate::native_symbols::Component(self.symbol_prefix),
+            crate::native_symbols::Component(self.symbol_prefix)
+        ))?;
         self.namespace_macros(true)?;
         self.text("#define LILSCRIPT_NATIVE_CALLBACK_ABI_VERSION 3\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n")?;
         self.text(include_str!("runtime/call.h"))?;
@@ -37,7 +41,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
         self.array_declarations()?;
         for (index, signature) in self.plan.signatures.iter().enumerate() {
             self.budget.work(WorkKind::Render, 1)?;
-            if !self.plan.callable_signature_needed(index) { continue; }
+            if !self.plan.callable_signature_needed(index) {
+                continue;
+            }
             self.write(format_args!(
                 "typedef struct {{\n{} (*code)(void *",
                 signature.result
@@ -110,7 +116,11 @@ impl Emitter<'_, '_, '_, '_, '_> {
             }
         }
         if signature.has_optional() {
-            self.text(if names { ",ls_native_arguments ls_args" } else { ",ls_native_arguments" })?;
+            self.text(if names {
+                ",ls_native_arguments ls_args"
+            } else {
+                ",ls_native_arguments"
+            })?;
         }
         Ok(())
     }
@@ -150,7 +160,11 @@ impl Emitter<'_, '_, '_, '_, '_> {
         }
         Ok(())
     }
-    fn alias_name(&mut self, link: impl fmt::Display, position: Option<usize>) -> Result<(), NativeError> {
+    fn alias_name(
+        &mut self,
+        link: impl fmt::Display,
+        position: Option<usize>,
+    ) -> Result<(), NativeError> {
         match position {
             Some(position) => self.write(format_args!("{link}_arg{position}")),
             None => self.write(format_args!("{link}_result")),
@@ -166,17 +180,25 @@ impl Emitter<'_, '_, '_, '_, '_> {
         self.write(format_args!("typedef {ty} "))?;
         self.alias_name(link, position)?;
         self.text(";\n")?;
-        if ty==NativeType::Void {return Ok(());}
+        if ty == NativeType::Void {
+            return Ok(());
+        }
         self.write(format_args!("static LS_NATIVE_UNUSED inline {ty} "))?;
         self.alias_name(link, position)?;
         self.write(format_args!("_retain({ty} value) {{\n"))?;
-        if let Some(retain)=ty.retain("value") {self.text(&retain)?;}
+        if let Some(retain) = ty.retain("value") {
+            self.text(&retain)?;
+        }
         self.text("return value;\n}\nstatic LS_NATIVE_UNUSED inline void ")?;
         self.alias_name(link, position)?;
         self.write(format_args!("_release({ty} value) {{\n(void)value;\n"))?;
-        if let Some(release)=ty.release("value") {self.text(&release)?;}
+        if let Some(release) = ty.release("value") {
+            self.text(&release)?;
+        }
         self.text("}\n")?;
-        let NativeType::Callable(index)=ty else {return Ok(());};
+        let NativeType::Callable(index) = ty else {
+            return Ok(());
+        };
         self.write(format_args!(
             "static LS_NATIVE_UNUSED inline {} ",
             self.plan.signatures[index].result
@@ -217,14 +239,26 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 for field in definition.fields.clone() {
                     let ty = self.plan.field_type(field);
                     let value = format!("value.ls_f{}", program.fields[field].index);
-                    let operation = if action == "retain" { ty.retain(&value) } else { ty.release(&value) };
-                    if let Some(operation) = operation { self.text(&operation)?; }
+                    let operation = if action == "retain" {
+                        ty.retain(&value)
+                    } else {
+                        ty.release(&value)
+                    };
+                    if let Some(operation) = operation {
+                        self.text(&operation)?;
+                    }
                 }
                 self.text("}\n")?;
             }
             self.write(format_args!("static LS_NATIVE_UNUSED inline void ls_t{index}_trace(ls_t{index} value, ls_native_visit visit, void *context) {{ (void)value; (void)visit; (void)context;\n"))?;
             for field in definition.fields.clone() {
-                if let Some(trace) = self.plan.field_type(field).trace(&format!("value.ls_f{}", program.fields[field].index)) { self.text(&trace)?; }
+                if let Some(trace) = self
+                    .plan
+                    .field_type(field)
+                    .trace(&format!("value.ls_f{}", program.fields[field].index))
+                {
+                    self.text(&trace)?;
+                }
             }
             self.write(format_args!("}}\nstatic LS_NATIVE_UNUSED inline void ls_t{index}_copy(ls_t{index} *slot, ls_t{index} value) {{ ls_t{index}_retain(value); ls_t{index}_release(*slot); *slot = value; }}\nstatic LS_NATIVE_UNUSED inline void ls_t{index}_take(ls_t{index} *slot, ls_t{index} value) {{ ls_t{index}_release(*slot); *slot = value; }}\nstatic LS_NATIVE_UNUSED inline void ls_t{index}_clear(ls_t{index} *slot) {{ ls_t{index}_release(*slot); *slot = (ls_t{index}){{0}}; }}\n"))?;
         }

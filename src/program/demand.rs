@@ -329,7 +329,9 @@ pub(super) struct DemandPlan<'program, 'src> {
 
 impl<'program, 'src> DemandPlan<'program, 'src> {
     pub(super) fn discardable_body(&self, unit: UnitId) -> bool {
-        self.effects.summary(unit).is_some_and(|summary| summary.discardable())
+        self.effects
+            .summary(unit)
+            .is_some_and(|summary| summary.discardable())
     }
     pub(super) fn build(
         program: &'program Program<'src>,
@@ -339,7 +341,15 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         mode: DemandMode,
         budget: Option<(&mut BudgetLedger, WorkDomain)>,
     ) -> Result<Self, DemandError> {
-        Self::build_with_reuse(program, uses, implementations, contract, mode, budget, false)
+        Self::build_with_reuse(
+            program,
+            uses,
+            implementations,
+            contract,
+            mode,
+            budget,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -352,7 +362,16 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         budget: Option<(&mut BudgetLedger, WorkDomain)>,
         reuse_effects: bool,
     ) -> Result<Self, DemandError> {
-        Self::build_selected(program, uses, implementations, contract, mode, budget, reuse_effects, &[])
+        Self::build_selected(
+            program,
+            uses,
+            implementations,
+            contract,
+            mode,
+            budget,
+            reuse_effects,
+            &[],
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -371,7 +390,9 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         let mut entries = budget.vector(program.entries().len())?;
         for (index, entry) in program.entries().iter().enumerate() {
             budget.work(selected.len() + 1)?;
-            if selected.is_empty() || selected.contains(&entry.name) { entries.push(index); }
+            if selected.is_empty() || selected.contains(&entry.name) {
+                entries.push(index);
+            }
         }
         if entries.is_empty() || (!selected.is_empty() && entries.len() != selected.len()) {
             return Err(unsupported("unknown selected delivery entry"));
@@ -380,12 +401,20 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         let mut pending_modules = budget.vector(program.modules().len())?;
         for &entry in &entries {
             let module = program.entries()[entry].module.index();
-            if !std::mem::replace(&mut reachable[module], true) { pending_modules.push(module); }
+            if !std::mem::replace(&mut reachable[module], true) {
+                pending_modules.push(module);
+            }
         }
         while let Some(module) = pending_modules.pop() {
-            for dependency in program.modules()[module].dependencies.iter().chain(&program.modules()[module].dynamic_dependencies) {
+            for dependency in program.modules()[module]
+                .dependencies
+                .iter()
+                .chain(&program.modules()[module].dynamic_dependencies)
+            {
                 budget.work(1)?;
-                if !std::mem::replace(&mut reachable[dependency.index()], true) { pending_modules.push(dependency.index()); }
+                if !std::mem::replace(&mut reachable[dependency.index()], true) {
+                    pending_modules.push(dependency.index());
+                }
             }
         }
         if let Some(implementations) = implementations {
@@ -451,10 +480,17 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         let seal = super::call_graph::Seal::from_execution(contract.execution);
         let (effects, ranges) = budget.analysis(|budget| {
             let effects = super::effects::ProgramEffects::build_reusing_in(
-                program, seal, None, reuse_effects, budget)?;
+                program,
+                seal,
+                None,
+                reuse_effects,
+                budget,
+            )?;
             let ranges = super::ranges::ProgramRanges::build_in(program, &effects, seal, budget)?;
-            Ok((super::analysis_storage::shared(effects, budget)?,
-                super::analysis_storage::shared(ranges, budget)?))
+            Ok((
+                super::analysis_storage::shared(effects, budget)?,
+                super::analysis_storage::shared(ranges, budget)?,
+            ))
         })?;
         let mut plan = Self {
             program,
@@ -496,7 +532,9 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         plan.index_implementations(implementations, &mut budget)?;
         for &unit in program.initialization.iter() {
             budget.work(1)?;
-            if !reachable[program.units[unit.index()].data().module.index()] { continue; }
+            if !reachable[program.units[unit.index()].data().module.index()] {
+                continue;
+            }
             let context =
                 plan.allocate_context(unit, None, None, ContextKind::Named, &mut budget)?;
             plan.roots.push(context);
@@ -511,7 +549,9 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
             for index in 0..plan.entries.len() {
                 for export in program.entry_exports(plan.entries[index]) {
                     budget.work(1)?;
-                    if let InterfaceTarget::Value(cell) = export.target { plan.need_cell(root, cell, &mut budget)?; }
+                    if let InterfaceTarget::Value(cell) = export.target {
+                        plan.need_cell(root, cell, &mut budget)?;
+                    }
                 }
             }
         }
@@ -522,7 +562,8 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         let bytes = counts.capacity() as u64 * size_of::<usize>() as u64;
         drop(counts);
         budget.release(bytes)?;
-        let bytes = reachable.capacity() as u64 + pending_modules.capacity() as u64 * size_of::<usize>() as u64;
+        let bytes = reachable.capacity() as u64
+            + pending_modules.capacity() as u64 * size_of::<usize>() as u64;
         drop((reachable, pending_modules));
         budget.release(bytes)?;
         plan.work = DemandWork {
@@ -560,15 +601,22 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
         Ok(())
     }
     pub(super) fn root(&self) -> ContextId {
-        self.module_context(self.program.modules[self.program.entries()[self.entries[0]].module.index()].initializer)
-            .expect("verified entry has an initializer context")
+        self.module_context(
+            self.program.modules[self.program.entries()[self.entries[0]].module.index()]
+                .initializer,
+        )
+        .expect("verified entry has an initializer context")
     }
     pub(super) fn roots(&self) -> &[ContextId] {
         &self.roots
     }
-    pub(super) fn entries(&self) -> &[usize] { &self.entries }
+    pub(super) fn entries(&self) -> &[usize] {
+        &self.entries
+    }
     pub(super) fn exports(&self) -> impl Iterator<Item = &Export> {
-        self.entries.iter().flat_map(|&entry| self.program.entry_exports(entry))
+        self.entries
+            .iter()
+            .flat_map(|&entry| self.program.entry_exports(entry))
     }
     pub(super) fn value_exports(&self) -> impl Iterator<Item = (&str, CellId)> {
         self.exports().filter_map(|export| match export.target {
@@ -1234,8 +1282,12 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
                     let discardable = budget.analysis(|allocation| {
                         let mut work = facts::Work::admitted(16_384, 1 << 20, allocation.scope());
                         let discardable = super::rules::evaluate::discardable_call(
-                            self.program, &self.effects, unit, call,
-                            self.contract.assumptions.pristine_builtins, &mut work,
+                            self.program,
+                            &self.effects,
+                            unit,
+                            call,
+                            self.contract.assumptions.pristine_builtins,
+                            &mut work,
                         );
                         work.finish()?;
                         Ok(discardable)
@@ -2601,12 +2653,21 @@ impl<'program, 'src> DemandPlan<'program, 'src> {
             }
             // Existing forwarding evidence is a cheaper sufficient proof; it
             // must not become a requirement on a body's control flow or result.
-            let forwarding = matches!(facts::returned_value_origin(
-                self.program, uses, body, budget, |_, _, _| Ok(()),
-            )?, facts::ReturnedValueOrigin::Parameter { .. });
-            let refusal = if forwarding { None } else { facts::closed_erased_transport(
-                self.program, uses, body, self.contract.execution, budget,
-            )? };
+            let forwarding = matches!(
+                facts::returned_value_origin(self.program, uses, body, budget, |_, _, _| Ok(()),)?,
+                facts::ReturnedValueOrigin::Parameter { .. }
+            );
+            let refusal = if forwarding {
+                None
+            } else {
+                facts::closed_erased_transport(
+                    self.program,
+                    uses,
+                    body,
+                    self.contract.execution,
+                    budget,
+                )?
+            };
             if let Some(span) = refusal {
                 return Err(DemandError::Unsupported(Unsupported {
                     span,
@@ -2899,23 +2960,39 @@ impl<'a> Budget<'a> {
     }
     /// Transfer a fresh analysis into this same demand owner without charging
     /// its retained backing twice. All temporary work finishes before transfer.
-    fn analysis<T>(&mut self,
-        build: impl FnOnce(&mut crate::output_budget::AllocationBudget<'_>) -> Result<T, crate::output_budget::AllocationError>,
+    fn analysis<T>(
+        &mut self,
+        build: impl FnOnce(
+            &mut crate::output_budget::AllocationBudget<'_>,
+        ) -> Result<T, crate::output_budget::AllocationError>,
     ) -> Result<T, DemandError> {
         use crate::output_budget::{AllocationBudget, AllocationClass::Retained, AllocationError};
         let domain = self.domain;
-        let mut allocation = AllocationBudget::new(self.ledger.as_deref_mut().map(|ledger| (ledger, domain)));
+        let mut allocation =
+            AllocationBudget::new(self.ledger.as_deref_mut().map(|ledger| (ledger, domain)));
         let (value, receipt) = allocation.record(build)?;
         if allocation.is_accounted() {
             let receipt = receipt.ok_or(AllocationError::Unaccounted)?;
             let bytes = allocation.retained_bytes(Retained);
-            let next = self.retained.checked_add(bytes).ok_or(AllocationError::Capacity)?;
-            let peak = self.retained.checked_add(receipt.peak_bytes()).ok_or(AllocationError::Capacity)?;
-            let work = receipt.work().try_fold(0u64, |total, (_, units)| total.checked_add(units))
+            let next = self
+                .retained
+                .checked_add(bytes)
                 .ok_or(AllocationError::Capacity)?;
-            let steps = self.steps.checked_add(work).ok_or(AllocationError::Capacity)?;
+            let peak = self
+                .retained
+                .checked_add(receipt.peak_bytes())
+                .ok_or(AllocationError::Capacity)?;
+            let work = receipt
+                .work()
+                .try_fold(0u64, |total, (_, units)| total.checked_add(units))
+                .ok_or(AllocationError::Capacity)?;
+            let steps = self
+                .steps
+                .checked_add(work)
+                .ok_or(AllocationError::Capacity)?;
             let charge = allocation.detach_retained((), bytes)?;
-            let (charged_domain, charged_bytes) = charge.into_parts(&())
+            let (charged_domain, charged_bytes) = charge
+                .into_parts(&())
                 .unwrap_or_else(|_| unreachable!("same demand analysis owner"));
             debug_assert_eq!((charged_domain, charged_bytes), (domain, bytes));
             self.retained = next;

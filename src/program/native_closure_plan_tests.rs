@@ -182,7 +182,8 @@ fn captured_callable_payload_has_a_traced_owner_graph() {
         |program| {
             inspect_plan(&program, |result| {
                 let plan = result.unwrap();
-                assert!(plan.cells.iter().any(|cell| cell.captured && matches!(cell.storage, ValueStorage::Value(NativeType::Callable(_)))));
+                assert!(plan.cells.iter().any(|cell| cell.captured
+                    && matches!(cell.storage, ValueStorage::Value(NativeType::Callable(_)))));
             });
         },
     );
@@ -272,11 +273,13 @@ fn host_symbols_reject_only_aliases_and_wrappers_that_this_interface_emits() {
         ),
         (
             "extern void first(int value);extern void second();first(1);second();",
-            &["host_base_arg0", "host_base_result", "host_base_arg0_retain", "host_base_arg0_release"][..],
             &[
-                "host_base_arg0_call",
-                "host_base_arg1",
+                "host_base_arg0",
+                "host_base_result",
+                "host_base_arg0_retain",
+                "host_base_arg0_release",
             ][..],
+            &["host_base_arg0_call", "host_base_arg1"][..],
         ),
         (
             "extern func()->int first();extern void second();print(first()());second();",

@@ -8,9 +8,9 @@
 //! JavaScript formation moves to `crate::js` in M8, native to `src/native/` in M11.
 
 mod activation;
-mod analysis_storage;
 mod aggregates;
 mod ambient;
+mod analysis_storage;
 mod artifact_provenance;
 mod artifacts;
 pub mod call_graph;
@@ -21,8 +21,8 @@ mod dataflow;
 mod defaults;
 mod demand;
 pub mod effects;
-mod enums;
 mod entries;
+mod enums;
 pub mod facts;
 mod from_source;
 mod function_layout;
@@ -915,7 +915,10 @@ pub enum CallTarget {
 #[derive(Debug, Clone)]
 pub enum OperationKind {
     Constant(Constant),
-    Enum { declaration: NominalId, operation: crate::primitive::EnumOperation },
+    Enum {
+        declaration: NominalId,
+        operation: crate::primitive::EnumOperation,
+    },
     Initialize(CellId),
     /// `let x;` (R3): the cell exists, holding no value until its first
     /// store, which the checker proves precedes every read.
@@ -1201,8 +1204,14 @@ mod nominal_identity_tests;
 impl Program<'_> {
     pub fn source_origin(&self, origin: SourceOriginId) -> Option<(ModuleId, SourceNodeId)> {
         let index = origin.index();
-        let owner = self.modules.partition_point(|module| module.source_offset as usize <= index).checked_sub(1)?;
+        let owner = self
+            .modules
+            .partition_point(|module| module.source_offset as usize <= index)
+            .checked_sub(1)?;
         let source = &self.modules[owner];
-        Some((ModuleId::from_index(owner)?, source.source.node(index - source.source_offset as usize)?))
+        Some((
+            ModuleId::from_index(owner)?,
+            source.source.node(index - source.source_offset as usize)?,
+        ))
     }
 }

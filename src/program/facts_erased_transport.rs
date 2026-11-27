@@ -186,7 +186,9 @@ pub(in crate::program) fn closed_erased_transport<A: Admission>(
                             collection_transport(program, data, operation, receiver)
                         } else if matches!(
                             site.target,
-                            CallTarget::Builtin(BuiltinCall::ObjectKeys | BuiltinCall::ObjectValues)
+                            CallTarget::Builtin(
+                                BuiltinCall::ObjectKeys | BuiltinCall::ObjectValues
+                            )
                         ) {
                             matches!(data.arguments(site.arguments).unwrap(), [CallArgument::Value(value)]
                                 if matches!(program.types[data.values[value.index()].ty.index()], Type::Record(_)))
@@ -217,12 +219,7 @@ pub(in crate::program) fn closed_erased_transport<A: Admission>(
                             }
                             true
                         } else {
-                            closed_callback(
-                                program,
-                                unit,
-                                *call,
-                                admission,
-                            )?
+                            closed_callback(program, unit, *call, admission)?
                         }
                     }
                     OperationKind::Intrinsic(ResolvedIntrinsic::Property(
@@ -233,7 +230,8 @@ pub(in crate::program) fn closed_erased_transport<A: Admission>(
                     // backing with a source array and remain unqualified.
                     OperationKind::TypeTest(target) => matches!(
                         crate::primitive::runtime_type_test(&program.types[target.index()]),
-                        Some(crate::primitive::RuntimeTypeTest::TypeOf(_))),
+                        Some(crate::primitive::RuntimeTypeTest::TypeOf(_))
+                    ),
                     OperationKind::Binary(_) => values.iter().any(|v| {
                         matches!(program.types[data.values[v.index()].ty.index()], Type::Null)
                     }),
@@ -286,8 +284,13 @@ fn closed_callback<A: Admission>(
     admission: &mut A,
 ) -> Result<bool, A::Error> {
     let data = program.unit(unit).unwrap();
-    let CallTarget::Value { callee, invocation: Invocation::Value } =
-        data.calls[call.index()].target else { return Ok(false); };
+    let CallTarget::Value {
+        callee,
+        invocation: Invocation::Value,
+    } = data.calls[call.index()].target
+    else {
+        return Ok(false);
+    };
     let ty = &program.types[data.values[callee.index()].ty.index()];
     Ok(matches!(ty, Type::Function(_)) && closed_type(program, ty, admission)?)
 }

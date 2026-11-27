@@ -153,8 +153,10 @@ pub(crate) fn initialization_order_admitted<I: IntoIterator<Item = usize>>(
 #[path = "module_graph.rs"]
 mod graph;
 pub use graph::{cycle_entries, fresh_orders, lazy_roots, static_cycles};
-pub(crate) use graph::{cycle_entries_admitted, fresh_orders_admitted, lazy_roots_admitted,
-    lazy_roots_from_orders_admitted, static_cycles_admitted};
+pub(crate) use graph::{
+    cycle_entries_admitted, fresh_orders_admitted, lazy_roots_admitted,
+    lazy_roots_from_orders_admitted, static_cycles_admitted,
+};
 
 #[derive(Debug, Clone)]
 pub struct ModuleSource<S = String> {
@@ -370,15 +372,18 @@ pub(crate) fn discover_parsed_modules_with_overrides<'ast, 'src>(
     sources: &'src StableSourceArena,
     syntax: &'ast AdmittedArena<'_>,
 ) -> Result<(ModuleSet<&'src str>, ParsedSources<'ast, 'src>), ModuleDiscoveryError> {
-    let resolver = load_package_resolver(config).map_err(|error| {
-        ModuleError::new(error.path, "", Span::empty(0), error.message)
-    })?;
+    let resolver = load_package_resolver(config)
+        .map_err(|error| ModuleError::new(error.path, "", Span::empty(0), error.message))?;
     discover_with_storage(
         entries,
         root_source,
         overrides,
         resolver,
-        RetainedSources { sources, syntax, parsed: syntax.parsed_sources() },
+        RetainedSources {
+            sources,
+            syntax,
+            parsed: syntax.parsed_sources(),
+        },
     )
 }
 
@@ -454,8 +459,13 @@ fn discover_with_storage<S: DiscoveryStorage>(
             ModuleError::new(overlay.path, overlay.source, Span::empty(0), message)
         })?;
         if overrides.insert(path, overlay.source).is_some() {
-            return Err(ModuleError::new(overlay.path, overlay.source, Span::empty(0),
-                "two source overrides name one module").into());
+            return Err(ModuleError::new(
+                overlay.path,
+                overlay.source,
+                Span::empty(0),
+                "two source overrides name one module",
+            )
+            .into());
         }
     }
     if let Some(source) = root_source {
@@ -699,7 +709,11 @@ trait DiscoveryStorage {
     type Parsed;
     fn work(&mut self, units: u64) -> Result<(), AllocationError>;
     fn read(&mut self, path: &Path) -> Result<Self::Source, ModuleDiscoveryError>;
-    fn copy_override(&mut self, _path: &Path, source: &str) -> Result<Self::Source, AllocationError>;
+    fn copy_override(
+        &mut self,
+        _path: &Path,
+        source: &str,
+    ) -> Result<Self::Source, AllocationError>;
     fn imports(
         &mut self,
         path: &Path,
@@ -941,7 +955,10 @@ impl<S: DiscoveryStorage> ModuleLoader<'_, S> {
                 .ok_or_else(|| format!("cannot resolve foreign module `{specifier}`"))?
         };
         let extension = path.extension().and_then(|value| value.to_str());
-        if !matches!(extension, Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")) {
+        if !matches!(
+            extension,
+            Some("js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts")
+        ) {
             return Err(format!(
                 "foreign module `{specifier}` must use a JavaScript or TypeScript extension"
             ));

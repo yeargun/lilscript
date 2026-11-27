@@ -915,11 +915,24 @@ fn prepare_delivery_in(
         }
         let entries = semantic.program.entries().len();
         if module.delivery.is_none()
-            && (entries > 1 || !contract.select.is_empty() || !module.imports.is_empty() || module.root_rows.iter().any(|row| row.origin == crate::js::RowOrigin::Host) || module.expressions.iter().any(|node| matches!(node, crate::js::Expr::LoadModule { .. }))
+            && (entries > 1
+                || !contract.select.is_empty()
+                || !module.imports.is_empty()
+                || module
+                    .root_rows
+                    .iter()
+                    .any(|row| row.origin == crate::js::RowOrigin::Host)
+                || module
+                    .expressions
+                    .iter()
+                    .any(|node| matches!(node, crate::js::Expr::LoadModule { .. }))
                 || contract.mode != crate::config::DeliveryMode::Single
                 || contract.container.annotations != crate::config::ConsumerAnnotations::Off
                 || contract.container.source_maps != crate::config::SourceMaps::Off
-                || matches!(contract.format, crate::config::JavaScriptFormat::Cjs | crate::config::JavaScriptFormat::Umd)
+                || matches!(
+                    contract.format,
+                    crate::config::JavaScriptFormat::Cjs | crate::config::JavaScriptFormat::Umd
+                )
                 || (contract.library && contract.format == crate::config::JavaScriptFormat::Iife))
         {
             let dynamic_import = policy.javascript_contract().is_some_and(|language| {
@@ -1250,7 +1263,9 @@ impl Formations<'_, '_> {
                         choices.families,
                         &choices.choices,
                         self.policy.cache().normalization_reuse,
-                        self.policy.objective().map(|objective| (objective.codec, objective.codec_settings)),
+                        self.policy
+                            .objective()
+                            .map(|objective| (objective.codec, objective.codec_settings)),
                         budget,
                     )
                     .map_err(formation_error)?;
@@ -1432,11 +1447,21 @@ impl SemanticView<'_, '_> {
     /// Source origin for a target refusal. Rewrites may move an operation to
     /// another unit; its original module still owns its span.
     pub fn native_error_location(&self, error: &NativeError) -> Option<(usize, crate::span::Span)> {
-        let NativeError::Unsupported { unit: Some(unit), operation, span, .. } = error else { return None; };
+        let NativeError::Unsupported {
+            unit: Some(unit),
+            operation,
+            span,
+            ..
+        } = error
+        else {
+            return None;
+        };
         let program = &self.checkpoint.semantic.program;
         let data = program.unit(*unit)?;
-        let module = operation.and_then(|op| data.operations.get(op.index()))
-            .and_then(|op| op.origin).and_then(|origin| program.source_origin(origin))
+        let module = operation
+            .and_then(|op| data.operations.get(op.index()))
+            .and_then(|op| op.origin)
+            .and_then(|origin| program.source_origin(origin))
             .map_or(data.module, |(module, _)| module);
         Some((module.index(), *span))
     }
@@ -1494,8 +1519,17 @@ pub struct Compilation<'src> {
 
 impl<'src> Compilation<'src> {
     pub(crate) fn adopt_source_maps(&mut self, prepared: crate::source_maps::PreparedSources) {
-        assert!(self.source_maps.is_none(), "one source-map owner per compilation");
-        self.source_maps = Some((prepared.sources, Charge { domain: WorkDomain::Baseline, bytes: prepared.bytes }));
+        assert!(
+            self.source_maps.is_none(),
+            "one source-map owner per compilation"
+        );
+        self.source_maps = Some((
+            prepared.sources,
+            Charge {
+                domain: WorkDomain::Baseline,
+                bytes: prepared.bytes,
+            },
+        ));
     }
     pub(crate) fn measurement_stats(
         &self,
@@ -2399,7 +2433,12 @@ impl<'src> Compilation<'src> {
     }
 
     /// Policy admission shared by checking and both C publication routes.
-    fn native_checkpoint(&mut self, source: SemanticId, policy: &ResolvedPolicy, domain: WorkDomain) -> Result<usize, NativeError> {
+    fn native_checkpoint(
+        &mut self,
+        source: SemanticId,
+        policy: &ResolvedPolicy,
+        domain: WorkDomain,
+    ) -> Result<usize, NativeError> {
         let index = self.lookup(source)?;
         match policy.contract() {
             CompilationContract::Native { abi_version }
@@ -2430,12 +2469,22 @@ impl<'src> Compilation<'src> {
 
     /// Validate native representation and ABI without rendering or running an
     /// external compiler. Uses exactly the plan that C formation consumes.
-    pub fn check_native(&mut self, source: SemanticId, policy: &ResolvedPolicy,
-        domain: WorkDomain, hosts: &NativeHostBindings<'_>) -> Result<(), NativeError> {
+    pub fn check_native(
+        &mut self,
+        source: SemanticId,
+        policy: &ResolvedPolicy,
+        domain: WorkDomain,
+        hosts: &NativeHostBindings<'_>,
+    ) -> Result<(), NativeError> {
         let index = self.native_checkpoint(source, policy, domain)?;
         let checkpoint = self.slots[index].checkpoint.as_ref().unwrap();
         let mut budget = AllocationBudget::new(Some((&mut self.ledger, domain)));
-        super::native::check(&checkpoint.semantic.program, &checkpoint.semantic.uses, hosts, &mut budget)
+        super::native::check(
+            &checkpoint.semantic.program,
+            &checkpoint.semantic.uses,
+            hosts,
+            &mut budget,
+        )
     }
 
     /// Inspect a complete, unqualified C11 translation unit from checked
@@ -2922,8 +2971,10 @@ impl<'src> Compilation<'src> {
         policy: &ResolvedPolicy,
     ) -> Result<super::artifacts::QualificationCredit, CandidateError> {
         self.check_existing_javascript_contract(policy, WorkDomain::Baseline)?;
-        self.artifacts.prepare_requalification(policy,
-            &mut AllocationBudget::new(Some((&mut self.ledger, WorkDomain::Baseline))))
+        self.artifacts.prepare_requalification(
+            policy,
+            &mut AllocationBudget::new(Some((&mut self.ledger, WorkDomain::Baseline))),
+        )
     }
 
     pub(super) fn requalify_prepared_artifact(
@@ -2934,7 +2985,8 @@ impl<'src> Compilation<'src> {
         baseline: Option<&QualifiedArtifact>,
         credit: super::artifacts::QualificationCredit,
     ) -> Result<QualifiedArtifact, CandidateError> {
-        self.artifacts.requalify_prepared(qualified, policy, runtime, baseline, credit)
+        self.artifacts
+            .requalify_prepared(qualified, policy, runtime, baseline, credit)
     }
 
     pub fn with_qualified_artifact<R>(
@@ -3060,7 +3112,8 @@ impl<'src> Compilation<'src> {
         domain: WorkDomain,
     ) -> Result<Option<BoundJavaScript>, CandidateError> {
         let payload = admitted_contract_payload(policy.contract(), &mut self.ledger, domain)?;
-        self.artifacts.configure_measurements(policy.cache(), policy.execution());
+        self.artifacts
+            .configure_measurements(policy.cache(), policy.execution());
         // Every size the compilation measures is judged with the objective's
         // codec settings (law B2).
         if let Some(objective) = policy.objective() {
@@ -3212,7 +3265,9 @@ impl<'src> Compilation<'src> {
         } = self;
         if let Some((sources, charge)) = source_maps {
             drop(sources);
-            charge.release(&mut ledger).expect("owned source-map inputs");
+            charge
+                .release(&mut ledger)
+                .expect("owned source-map inputs");
         }
         if let Some((names, charge)) = module_names {
             drop(names);
@@ -3406,24 +3461,48 @@ fn copy_javascript_contract(
             .transpose()
     };
     let mut globals = Vec::new();
-    globals.try_reserve_exact(delivery.container.globals.len()).map_err(|_|CandidateError::AllocationFailed)?;
-    for (key,value) in &delivery.container.globals {
-        let mut key_copy=String::new(); key_copy.try_reserve_exact(key.len()).map_err(|_|CandidateError::AllocationFailed)?;key_copy.push_str(key);
-        let mut value_copy=String::new(); value_copy.try_reserve_exact(value.len()).map_err(|_|CandidateError::AllocationFailed)?;value_copy.push_str(value);
-        globals.push((key_copy,value_copy));
+    globals
+        .try_reserve_exact(delivery.container.globals.len())
+        .map_err(|_| CandidateError::AllocationFailed)?;
+    for (key, value) in &delivery.container.globals {
+        let mut key_copy = String::new();
+        key_copy
+            .try_reserve_exact(key.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        key_copy.push_str(key);
+        let mut value_copy = String::new();
+        value_copy
+            .try_reserve_exact(value.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        value_copy.push_str(value);
+        globals.push((key_copy, value_copy));
     }
     let mut selected = Vec::new();
     let mut external_specifiers = Vec::new();
-    external_specifiers.try_reserve_exact(delivery.container.external_specifiers.len()).map_err(|_|CandidateError::AllocationFailed)?;
-    for (key,value) in &delivery.container.external_specifiers {
-        let mut key_copy=String::new(); key_copy.try_reserve_exact(key.len()).map_err(|_|CandidateError::AllocationFailed)?;key_copy.push_str(key);
-        let mut value_copy=String::new(); value_copy.try_reserve_exact(value.len()).map_err(|_|CandidateError::AllocationFailed)?;value_copy.push_str(value);
-        external_specifiers.push((key_copy,value_copy));
+    external_specifiers
+        .try_reserve_exact(delivery.container.external_specifiers.len())
+        .map_err(|_| CandidateError::AllocationFailed)?;
+    for (key, value) in &delivery.container.external_specifiers {
+        let mut key_copy = String::new();
+        key_copy
+            .try_reserve_exact(key.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        key_copy.push_str(key);
+        let mut value_copy = String::new();
+        value_copy
+            .try_reserve_exact(value.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        value_copy.push_str(value);
+        external_specifiers.push((key_copy, value_copy));
     }
-    selected.try_reserve_exact(delivery.select.len()).map_err(|_| CandidateError::AllocationFailed)?;
+    selected
+        .try_reserve_exact(delivery.select.len())
+        .map_err(|_| CandidateError::AllocationFailed)?;
     for name in &delivery.select {
         let mut copied = String::new();
-        copied.try_reserve_exact(name.len()).map_err(|_| CandidateError::AllocationFailed)?;
+        copied
+            .try_reserve_exact(name.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
         copied.push_str(name);
         selected.push(copied);
     }
@@ -3436,7 +3515,11 @@ fn copy_javascript_contract(
             chunk_names: copy(&delivery.chunk_names)?,
             module_names: copy(&delivery.module_names)?,
             container: crate::compilation_policy::ContainerContract {
-                global:copy(&delivery.container.global)?,source_root:copy(&delivery.container.source_root)?,globals,external_specifiers,..delivery.container
+                global: copy(&delivery.container.global)?,
+                source_root: copy(&delivery.container.source_root)?,
+                globals,
+                external_specifiers,
+                ..delivery.container
             },
             ..*delivery
         },
@@ -3446,9 +3529,18 @@ fn copy_javascript_contract(
 // artifact still owns and qualifies against its exact packaging contract.
 fn compatible_output_contracts(a: &CompilationContract, b: &CompilationContract) -> bool {
     match (a, b) {
-        (CompilationContract::JavaScript { language: a, preserved_properties: ap, delivery: ad },
-         CompilationContract::JavaScript { language: b, preserved_properties: bp, delivery: bd }) =>
-            a == b && ap == bp && ad.host_modules == bd.host_modules,
+        (
+            CompilationContract::JavaScript {
+                language: a,
+                preserved_properties: ap,
+                delivery: ad,
+            },
+            CompilationContract::JavaScript {
+                language: b,
+                preserved_properties: bp,
+                delivery: bd,
+            },
+        ) => a == b && ap == bp && ad.host_modules == bd.host_modules,
         _ => false,
     }
 }

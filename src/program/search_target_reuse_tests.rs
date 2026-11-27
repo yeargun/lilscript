@@ -17,8 +17,12 @@ thread_local! {
     static REPRINT_ACTIVITY: Cell<usize> = const { Cell::new(0) };
 }
 
-pub(super) fn record_reprint() { REPRINT_ACTIVITY.with(|count| count.set(count.get() + 1)); }
-pub(super) fn reprints_for_test() -> usize { REPRINT_ACTIVITY.with(Cell::get) }
+pub(super) fn record_reprint() {
+    REPRINT_ACTIVITY.with(|count| count.set(count.get() + 1));
+}
+pub(super) fn reprints_for_test() -> usize {
+    REPRINT_ACTIVITY.with(Cell::get)
+}
 
 pub(super) struct AdmittedOutputOwner<T>(Option<T>);
 
@@ -168,7 +172,9 @@ fn with_source<R>(
     result
 }
 
-pub(super) fn formed_for_test() -> usize { TARGET_ACTIVITY.with(Cell::get).1 }
+pub(super) fn formed_for_test() -> usize {
+    TARGET_ACTIVITY.with(Cell::get).1
+}
 
 fn counts() -> (usize, usize) {
     assert_eq!(TARGET_ACTIVITY.with(Cell::get).0, 0);
@@ -474,8 +480,10 @@ fn public_service_transfers_winners_without_reforming_targets() {
         .sum();
     let after = counts();
     assert_eq!(after.1 - before.1, 6 + moves, "{stages:?}");
-    assert!(after.0 - before.0 < after.1 - before.1,
-        "repeated output assignments must share physical targets: {stages:?}");
+    assert!(
+        after.0 - before.0 < after.1 - before.1,
+        "repeated output assignments must share physical targets: {stages:?}"
+    );
     for (codec, stage) in CODECS.into_iter().zip(stages) {
         assert_eq!(stage["codec"], format!("{codec:?}").to_lowercase());
         let artifact = output.javascript(codec).unwrap();
@@ -483,8 +491,10 @@ fn public_service_transfers_winners_without_reforming_targets() {
             assert_eq!(artifact.javascript(), MANGLED);
         }
         assert_eq!(artifact.sizes().raw, artifact.javascript().len());
-        assert_eq!(artifact.sizes().get(codec), Some(
-            crate::compression::measure(artifact.javascript().as_bytes(), codec).unwrap()));
+        assert_eq!(
+            artifact.sizes().get(codec),
+            Some(crate::compression::measure(artifact.javascript().as_bytes(), codec).unwrap())
+        );
         execute_answer(artifact.javascript());
     }
 }

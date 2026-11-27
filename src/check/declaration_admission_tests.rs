@@ -10,7 +10,8 @@ const WORK: u64 = 1_000_000;
 
 fn initial_type_pool_bytes() -> u64 {
     let mut pool = type_pool::TypePool::default();
-    pool.intern(&Type::Int, &mut AllocationBudget::new(None)).unwrap();
+    pool.intern(&Type::Int, &mut AllocationBudget::new(None))
+        .unwrap();
     pool.storage_bytes()
 }
 
@@ -310,14 +311,22 @@ fn all_four_backings_and_detached_symbols_release_on_callback_error_and_unwind()
     let arena = bumpalo::Bump::new();
     let syntax = crate::parse_source(&arena, source).unwrap();
     let mut complete = ledger(WORK, 1_000_000);
-    let (expected, pool) = with_single_analyzer(&syntax,
-        &mut AllocationBudget::new(Some((&mut complete, WorkDomain::Baseline))), |model, _| {
-        (format!("{model:?}"), model.declarations.types.storage_bytes())
-    }).unwrap();
+    let (expected, pool) = with_single_analyzer(
+        &syntax,
+        &mut AllocationBudget::new(Some((&mut complete, WorkDomain::Baseline))),
+        |model, _| {
+            (
+                format!("{model:?}"),
+                model.declarations.types.storage_bytes(),
+            )
+        },
+    )
+    .unwrap();
     let peak = complete.peak_retained_bytes() - SENTINEL;
     let work = complete.work_used(WorkDomain::Baseline);
     let nodes = syntax.source_identity().len() as u64;
-    let facts = nodes * (size_of::<Option<CheckedTypeId>>() + size_of::<SourceInfo<'_, '_>>()) as u64;
+    let facts =
+        nodes * (size_of::<Option<CheckedTypeId>>() + size_of::<SourceInfo<'_, '_>>()) as u64;
     let s = size_of::<Symbol<'_>>() as u64;
     let m = size_of::<Option<crate::module::ModuleId>>() as u64;
     let t = size_of::<StructInfo<'_>>() as u64;

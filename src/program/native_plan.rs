@@ -3,10 +3,10 @@
 //! owns C storage/call choices, not a second checker or optimization pipeline.
 use super::activation::StructuredDominance;
 use super::native::{NativeError, NativeHostBinding, NativeHostBindings};
-#[path = "native_signatures.rs"]
-mod signatures;
 #[path = "native_conversions.rs"]
 mod conversions;
+#[path = "native_signatures.rs"]
+mod signatures;
 #[path = "native_specialization.rs"]
 mod specialization;
 use super::native_runtime::{Helper, Helpers};
@@ -85,11 +85,14 @@ impl fmt::Display for NativeType {
             Self::Array(index) => write!(f, "ls_array{index} *"),
             Self::Dynamic(_) => f.write_str("ls_value"),
             Self::Object(_)
-            | Self::Shape | Self::Record
+            | Self::Shape
+            | Self::Record
             | Self::Map
             | Self::Set
             | Self::Symbol
-            | Self::Regex | Self::Generator | Self::Task
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
             | Self::Buffer
             | Self::Typed(_) => f.write_str("ls_native_object *"),
         }
@@ -107,11 +110,14 @@ impl NativeType {
                 | Self::Callable(_)
                 | Self::Array(_)
                 | Self::Object(_)
-                | Self::Shape | Self::Record
-            | Self::Map
+                | Self::Shape
+                | Self::Record
+                | Self::Map
                 | Self::Set
                 | Self::Symbol
-                | Self::Regex | Self::Generator | Self::Task
+                | Self::Regex
+                | Self::Generator
+                | Self::Task
                 | Self::Buffer
                 | Self::Typed(_)
                 | Self::Dynamic(Tagged { owns: true, .. })
@@ -125,11 +131,14 @@ impl NativeType {
             Self::Callable(_) => Some(format!("ls_native_retain({value}.environment);\n")),
             Self::Array(_)
             | Self::Object(_)
-            | Self::Shape | Self::Record
+            | Self::Shape
+            | Self::Record
             | Self::Map
             | Self::Set
             | Self::Symbol
-            | Self::Regex | Self::Generator | Self::Task
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
             | Self::Buffer
             | Self::Typed(_) => Some(format!("ls_native_retain({value});\n")),
             Self::Dynamic(Tagged { owns: true, .. }) => {
@@ -146,11 +155,14 @@ impl NativeType {
             Self::Callable(_) => Some(format!("ls_native_release({value}.environment);\n")),
             Self::Array(_)
             | Self::Object(_)
-            | Self::Shape | Self::Record
+            | Self::Shape
+            | Self::Record
             | Self::Map
             | Self::Set
             | Self::Symbol
-            | Self::Regex | Self::Generator | Self::Task
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
             | Self::Buffer
             | Self::Typed(_) => Some(format!("ls_native_release({value});\n")),
             Self::Dynamic(Tagged { owns: true, .. }) => {
@@ -167,11 +179,14 @@ impl NativeType {
             Self::Callable(signature) => Some(format!("ls_callable{signature}")),
             Self::Array(index) => Some(format!("ls_array{index}")),
             Self::Object(_)
-            | Self::Shape | Self::Record
+            | Self::Shape
+            | Self::Record
             | Self::Map
             | Self::Set
             | Self::Symbol
-            | Self::Regex | Self::Generator | Self::Task
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
             | Self::Buffer
             | Self::Typed(_) => Some("ls_object".to_owned()),
             Self::Dynamic(Tagged { owns: true, .. }) => Some("ls_value".to_owned()),
@@ -183,10 +198,21 @@ impl NativeType {
             Self::String => Some(format!("visit({value}.owner, context);\n")),
             Self::Struct(index) => Some(format!("ls_t{index}_trace({value}, visit, context);\n")),
             Self::Callable(_) => Some(format!("visit({value}.environment, context);\n")),
-            Self::Array(_) | Self::Object(_) | Self::Shape | Self::Record
-            | Self::Map | Self::Set | Self::Symbol | Self::Regex | Self::Generator | Self::Task
-            | Self::Buffer | Self::Typed(_) => Some(format!("visit({value}, context);\n")),
-            Self::Dynamic(Tagged { owns: true, .. }) => Some(format!("ls_value_trace({value}, visit, context);\n")),
+            Self::Array(_)
+            | Self::Object(_)
+            | Self::Shape
+            | Self::Record
+            | Self::Map
+            | Self::Set
+            | Self::Symbol
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
+            | Self::Buffer
+            | Self::Typed(_) => Some(format!("visit({value}, context);\n")),
+            Self::Dynamic(Tagged { owns: true, .. }) => {
+                Some(format!("ls_value_trace({value}, visit, context);\n"))
+            }
             _ => None,
         }
     }
@@ -196,11 +222,14 @@ impl NativeType {
             Self::Callable(_) | Self::String | Self::Struct(_) => " = {0}",
             Self::Array(_)
             | Self::Object(_)
-            | Self::Shape | Self::Record
+            | Self::Shape
+            | Self::Record
             | Self::Map
             | Self::Set
             | Self::Symbol
-            | Self::Regex | Self::Generator | Self::Task
+            | Self::Regex
+            | Self::Generator
+            | Self::Task
             | Self::Buffer
             | Self::Typed(_) => " = NULL",
             Self::Dynamic(_) => " = {0}",
@@ -251,7 +280,11 @@ pub(super) enum PreparedTarget {
     MathImul,
     RecordBuiltin(BuiltinCall),
     TaskBuiltin(BuiltinCall),
-    TaskMethod {receiver:ValueId, kind:TaskMethod, callback:usize},
+    TaskMethod {
+        receiver: ValueId,
+        kind: TaskMethod,
+        callback: usize,
+    },
     CharCodeAt {
         receiver: ValueId,
     },
@@ -298,14 +331,23 @@ pub(super) enum PreparedTarget {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TaskMethod {Then, Catch, Finally}
+pub(super) enum TaskMethod {
+    Then,
+    Catch,
+    Finally,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum PlaceRecipe {
     Cell(CellId),
     Value(ValueId),
-    RegexLastIndex { receiver: ValueId },
-    TaskMethod {receiver:ValueId,kind:TaskMethod},
+    RegexLastIndex {
+        receiver: ValueId,
+    },
+    TaskMethod {
+        receiver: ValueId,
+        kind: TaskMethod,
+    },
     Record {
         receiver: ValueId,
         key: RecordKey,
@@ -375,8 +417,8 @@ pub(super) struct UnitPlan {
     pub(super) named_adapter_needed: bool,
     pub(super) may_throw: bool,
     pub(super) conversion_checks: Vec<bool>,
-    pub(super) catch_bindings: Vec<(RegionId,CellId)>,
-    pub(super) iterators: Vec<(RegionId,OpId)>,
+    pub(super) catch_bindings: Vec<(RegionId, CellId)>,
+    pub(super) iterators: Vec<(RegionId, OpId)>,
 }
 
 #[derive(Debug)]
@@ -399,7 +441,7 @@ pub(super) struct NativePlan<'program, 'src> {
     /// Callable adapters `(from, to)` between physical signatures, used where
     /// an admitted value transfer or container view crosses signatures.
     pub(super) adapters: Vec<(usize, usize)>,
-    conversions: Vec<(NativeType,NativeType)>,
+    conversions: Vec<(NativeType, NativeType)>,
     boxed_callables: Vec<usize>,
     unboxed_callables: Vec<usize>,
     /// Units something creates. A body nothing creates never runs (the
@@ -479,7 +521,13 @@ pub(super) fn native_type<'program, 'src>(
 ) -> Result<Option<NativeType>, NativeError> {
     Ok(Some(match ty {
         Type::Int => NativeType::I32,
-        Type::Enum(declaration) => if declaration.is_string() { NativeType::String } else { NativeType::I32 },
+        Type::Enum(declaration) => {
+            if declaration.is_string() {
+                NativeType::String
+            } else {
+                NativeType::I32
+            }
+        }
         Type::Float => NativeType::F64,
         Type::Bool => NativeType::Bool,
         Type::String => NativeType::String,
@@ -492,8 +540,7 @@ pub(super) fn native_type<'program, 'src>(
             let Some(definition) = program.structs.get(index) else {
                 return Ok(None);
             };
-            if definition.identity != declaration.identity
-            {
+            if definition.identity != declaration.identity {
                 return Ok(None);
             }
             NativeType::Struct(index)
@@ -513,7 +560,10 @@ pub(super) fn native_type<'program, 'src>(
         }
         // A host (extern) class instance is a JavaScript object.
         ty @ (Type::Class(_) | Type::ClassInstance { .. } | Type::Intersection(_))
-            if super::schema::is_shape(program, ty) => NativeType::Shape,
+            if super::schema::is_shape(program, ty) =>
+        {
+            NativeType::Shape
+        }
         Type::Class(declaration) | Type::ClassInstance { declaration, .. } => {
             work(budget, 1)?;
             match program
@@ -526,7 +576,9 @@ pub(super) fn native_type<'program, 'src>(
         }
         // Keys and values live in tagged entries.
         Type::Record(value) => {
-            if dynamic_member(program, value, tables, budget)?.is_none() { return Ok(None); }
+            if dynamic_member(program, value, tables, budget)?.is_none() {
+                return Ok(None);
+            }
             NativeType::Record
         }
         Type::Map(key, value) => {
@@ -574,9 +626,13 @@ pub(super) fn native_type<'program, 'src>(
         }
         // A type parameter may stand for anything the tag can carry.
         Type::TypeParameter(parameter) => {
-            work(budget,tables.substitutions.len())?;
-            if let Some(actual) = tables.substitutions.iter().find_map(|(id,actual)| (*id==parameter.identity).then_some(*actual).flatten()) {
-                return native_type(program,&program.types[actual.index()],tables,budget);
+            work(budget, tables.substitutions.len())?;
+            if let Some(actual) = tables
+                .substitutions
+                .iter()
+                .find_map(|(id, actual)| (*id == parameter.identity).then_some(*actual).flatten())
+            {
+                return native_type(program, &program.types[actual.index()], tables, budget);
             }
             NativeType::Dynamic(Tagged::ANY)
         }
@@ -624,7 +680,14 @@ fn compatible(expected: ValueStorage, actual: ValueStorage) -> bool {
 /// Attach a checked type occurrence only on failure. The success path neither
 /// rebuilds a type-use index nor scans the program for each interned type.
 fn type_error(program: &Program<'_>, index: usize, error: NativeError) -> NativeError {
-    let NativeError::Unsupported { unit: None, feature, .. } = error else { return error; };
+    let NativeError::Unsupported {
+        unit: None,
+        feature,
+        ..
+    } = error
+    else {
+        return error;
+    };
     if let Some(cell) = program.cells.iter().find(|cell| cell.ty.index() == index) {
         return fail(Some(cell.owner), None, cell.declaration, feature);
     }
@@ -632,13 +695,27 @@ fn type_error(program: &Program<'_>, index: usize, error: NativeError) -> Native
         for value in &unit.data().values {
             if value.ty.index() == index {
                 let operation = &unit.data().operations[value.definition.index()];
-                return fail(Some(unit.id()), Some(value.definition), operation.span, feature);
+                return fail(
+                    Some(unit.id()),
+                    Some(value.definition),
+                    operation.span,
+                    feature,
+                );
             }
         }
     }
     for definition in program.structs.iter() {
-        if definition.fields.clone().any(|field| program.fields[field].ty.index() == index) {
-            return fail(Some(program.modules[definition.module.index()].initializer), None, definition.span, feature);
+        if definition
+            .fields
+            .clone()
+            .any(|field| program.fields[field].ty.index() == index)
+        {
+            return fail(
+                Some(program.modules[definition.module.index()].initializer),
+                None,
+                definition.span,
+                feature,
+            );
         }
     }
     error
@@ -725,7 +802,8 @@ fn plan_places(
             // This linear scan runs only for a refusal, never for valid places.
             let operation = unit.operations.iter().enumerate().find(|(_, operation)|
                 matches!(operation.kind, OperationKind::Load(place) | OperationKind::Store(place) if place.index() == index));
-            let (at, span) = operation.map(|(at, operation)| (OpId::from_index(at), operation.span))
+            let (at, span) = operation
+                .map(|(at, operation)| (OpId::from_index(at), operation.span))
                 .unwrap_or((None, unit.regions[unit.entry.index()].span));
             fail(Some(unit_id), at, span, feature)
         };
@@ -748,12 +826,20 @@ fn plan_places(
             {
                 let key = match *place {
                     Place::Member { key, .. } => RecordKey::Literal(key),
-                    Place::Index { key, .. } if values[key.index()] == ValueStorage::Value(NativeType::String) => RecordKey::Value(key),
+                    Place::Index { key, .. }
+                        if values[key.index()] == ValueStorage::Value(NativeType::String) =>
+                    {
+                        RecordKey::Value(key)
+                    }
                     _ => return Err(error("native record key representation")),
                 };
                 helpers.require(Helper::Records);
                 PlacePlan {
-                    recipe: PlaceRecipe::Record { receiver, key, omit_absent: false },
+                    recipe: PlaceRecipe::Record {
+                        receiver,
+                        key,
+                        omit_absent: false,
+                    },
                     storage: ValueStorage::Value(NativeType::Dynamic(Tagged::ANY)),
                     root_cell: None,
                     writable: true,
@@ -776,9 +862,7 @@ fn plan_places(
                     {
                         (None, Some(NativeType::I32))
                     }
-                    _ => {
-                        return Err(error("native host aggregate place"))
-                    }
+                    _ => return Err(error("native host aggregate place")),
                 };
                 let Some((array, kind, item)) = indexed_union(
                     program,
@@ -862,28 +946,57 @@ fn plan_places(
             }
             Place::Member { receiver, key }
                 if values[receiver.index()] == ValueStorage::Value(NativeType::Regex)
-                    && program.strings[key.index()].as_unicode() == Some("lastIndex") => {
+                    && program.strings[key.index()].as_unicode() == Some("lastIndex") =>
+            {
                 helpers.require(Helper::Regex);
-                PlacePlan { recipe: PlaceRecipe::RegexLastIndex { receiver },
-                    storage: ValueStorage::Value(NativeType::F64), root_cell: None, writable: true }
+                PlacePlan {
+                    recipe: PlaceRecipe::RegexLastIndex { receiver },
+                    storage: ValueStorage::Value(NativeType::F64),
+                    root_cell: None,
+                    writable: true,
+                }
             }
-            Place::Member {receiver,key} if values[receiver.index()]==ValueStorage::Value(NativeType::Task) => {
-                let kind=match program.strings[key.index()].as_unicode() {Some("then")=>TaskMethod::Then,Some("catch")=>TaskMethod::Catch,Some("finally")=>TaskMethod::Finally,_=>return Err(error("native task method"))};
+            Place::Member { receiver, key }
+                if values[receiver.index()] == ValueStorage::Value(NativeType::Task) =>
+            {
+                let kind = match program.strings[key.index()].as_unicode() {
+                    Some("then") => TaskMethod::Then,
+                    Some("catch") => TaskMethod::Catch,
+                    Some("finally") => TaskMethod::Finally,
+                    _ => return Err(error("native task method")),
+                };
                 helpers.require(Helper::Tasks);
-                PlacePlan {recipe:PlaceRecipe::TaskMethod {receiver,kind},storage:ValueStorage::Value(NativeType::Void),root_cell:None,writable:false}
+                PlacePlan {
+                    recipe: PlaceRecipe::TaskMethod { receiver, kind },
+                    storage: ValueStorage::Value(NativeType::Void),
+                    root_cell: None,
+                    writable: false,
+                }
             }
             Place::Member { .. } => {
                 return Err(error("native host member place"));
             }
             Place::ClassField { receiver, field }
-                if values[receiver.index()] == ValueStorage::Value(NativeType::Shape) => {
-                let Some((key, _)) = program.class_field(field) else { return Err(error("native shape field")); };
-                let declared = super::schema::place_type(program, unit, PlaceId::from_index(index).unwrap(), budget)?
-                    .ok_or_else(|| error("native shape field schema"))?;
+                if values[receiver.index()] == ValueStorage::Value(NativeType::Shape) =>
+            {
+                let Some((key, _)) = program.class_field(field) else {
+                    return Err(error("native shape field"));
+                };
+                let declared = super::schema::place_type(
+                    program,
+                    unit,
+                    PlaceId::from_index(index).unwrap(),
+                    budget,
+                )?
+                .ok_or_else(|| error("native shape field schema"))?;
                 let omit_absent = native_optional_key(&declared);
                 helpers.require(Helper::Records);
                 PlacePlan {
-                    recipe: PlaceRecipe::Record { receiver, key: RecordKey::Literal(key), omit_absent },
+                    recipe: PlaceRecipe::Record {
+                        receiver,
+                        key: RecordKey::Literal(key),
+                        omit_absent,
+                    },
                     storage: ValueStorage::Value(NativeType::Dynamic(Tagged::ANY)),
                     root_cell: None,
                     writable: true,
@@ -924,7 +1037,9 @@ fn plan_places(
                     ValueStorage::Value(NativeType::Dynamic(_)) => {
                         let declared = super::schema::place_type(program, unit, base, budget)?
                             .ok_or_else(|| error("native product field schema"))?;
-                        let (Type::Struct(declaration) | Type::StructInstance { declaration, .. }) = declared.as_ref() else {
+                        let (Type::Struct(declaration) | Type::StructInstance { declaration, .. }) =
+                            declared.as_ref()
+                        else {
                             return Err(error("native field receiver representation"));
                         };
                         let index = declaration.identity.index();
@@ -961,9 +1076,7 @@ fn plan_places(
                     writable: parent.writable,
                 }
             }
-            _ => {
-                return Err(error("native host aggregate place"))
-            }
+            _ => return Err(error("native host aggregate place")),
         };
         places.push(plan);
     }
@@ -1026,8 +1139,12 @@ pub(super) fn declaring_class(program: &Program<'_>, mut class: usize, slot: usi
 fn addressable(places: &[PlacePlan], mut place: PlaceId) -> bool {
     loop {
         match places[place.index()].recipe {
-            PlaceRecipe::Field { base, unbox: None, .. } => place = base,
-            PlaceRecipe::Cell(_) | PlaceRecipe::Member { .. } | PlaceRecipe::RegexLastIndex { .. } => return true,
+            PlaceRecipe::Field {
+                base, unbox: None, ..
+            } => place = base,
+            PlaceRecipe::Cell(_)
+            | PlaceRecipe::Member { .. }
+            | PlaceRecipe::RegexLastIndex { .. } => return true,
             _ => return false,
         }
     }
@@ -1039,7 +1156,9 @@ fn reference_parameter(program: &Program<'_>, cell: CellId) -> bool {
         return false;
     };
     let data = program.unit(source.owner).unwrap();
-    let Some(signature) = signatures::signature_of(&program.types[data.callable_type.unwrap().index()]) else {
+    let Some(signature) =
+        signatures::signature_of(&program.types[data.callable_type.unwrap().index()])
+    else {
         return false;
     };
     signature.params[position as usize].passing
@@ -1081,7 +1200,12 @@ fn validate_hosts(
         )?;
         let error = |feature| {
             let cell = program.cells.get(host.cell.index());
-            fail(cell.map(|cell| cell.owner), None, cell.map_or(Span::default(), |cell| cell.declaration), feature)
+            fail(
+                cell.map(|cell| cell.owner),
+                None,
+                cell.map_or(Span::default(), |cell| cell.declaration),
+                feature,
+            )
         };
         if previous.is_some_and(|cell| cell >= host.cell) {
             return Err(error("native host binding order or duplicate"));
@@ -1106,7 +1230,7 @@ fn validate_hosts(
         if !crate::catalog::native_link_identifier(host.link_name) {
             return Err(error("native host link identifier or provider namespace"));
         }
-        if !crate::native_providers::signature(host.link_name,signature) {
+        if !crate::native_providers::signature(host.link_name, signature) {
             return Err(error("native bundled provider name or source signature"));
         }
         for old in &hosts[..index] {
@@ -1126,9 +1250,15 @@ fn validate_hosts(
             else {
                 unreachable!("earlier host row was validated")
             };
-            if crate::native_symbols::generated_host_symbol(old.link_name, old_signature, host.link_name)
-                || crate::native_symbols::generated_host_symbol(host.link_name, signature, old.link_name)
-            {
+            if crate::native_symbols::generated_host_symbol(
+                old.link_name,
+                old_signature,
+                host.link_name,
+            ) || crate::native_symbols::generated_host_symbol(
+                host.link_name,
+                signature,
+                old.link_name,
+            ) {
                 return Err(error("native host generated interface symbol collision"));
             }
         }
@@ -1136,63 +1266,99 @@ fn validate_hosts(
     Ok(())
 }
 
-
 impl<'program, 'src> NativePlan<'program, 'src> {
     /// The shared initialization owner includes module order, recursive calls,
     /// escaping callbacks and host reentry. A target-local call scan cannot
     /// substitute for that proof. One uncertain access keeps the cell's guard.
-    pub(super) fn resolve_effects(&mut self, uses: &UseIndex, elide_guards: bool,
-        budget: &mut AllocationBudget<'_>) -> Result<(), NativeError> {
-        if !elide_guards { return Ok(()); }
+    pub(super) fn resolve_effects(
+        &mut self,
+        uses: &UseIndex,
+        elide_guards: bool,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<(), NativeError> {
+        if !elide_guards {
+            return Ok(());
+        }
         let program = self.program;
         budget.with_temporary(
-            |budget| Ok::<_, NativeError>(super::effects::ProgramEffects::build_reusing_in(
-                program, super::call_graph::Seal::Module, None, false, budget)?),
+            |budget| {
+                Ok::<_, NativeError>(super::effects::ProgramEffects::build_reusing_in(
+                    program,
+                    super::call_graph::Seal::Module,
+                    None,
+                    false,
+                    budget,
+                )?)
+            },
             |effects, budget| {
                 for (index, target) in self.units.iter_mut().enumerate() {
                     work(budget, 1)?;
-                    let data=program.unit(UnitId::from_index(index).unwrap()).unwrap();
-                    target.may_throw=data.suspension!=Suspension::Async && (data.parameter_region.is_some() || target.conversion_checks.iter().any(|&checked|checked) || effects.summary(UnitId::from_index(index).unwrap()).is_none_or(|summary|summary.effects.may_throw));
+                    let data = program.unit(UnitId::from_index(index).unwrap()).unwrap();
+                    target.may_throw = data.suspension != Suspension::Async
+                        && (data.parameter_region.is_some()
+                            || target.conversion_checks.iter().any(|&checked| checked)
+                            || effects
+                                .summary(UnitId::from_index(index).unwrap())
+                                .is_none_or(|summary| summary.effects.may_throw));
                 }
                 // Physical checks add native failures to the common call graph;
                 // propagate only this target fact, never build another graph.
-                let mut pending=Vec::new();
-                for (index,target) in self.units.iter().enumerate() {
-                    if target.may_throw {budget.push(Scratch,&mut pending,UnitId::from_index(index).unwrap())?;}
+                let mut pending = Vec::new();
+                for (index, target) in self.units.iter().enumerate() {
+                    if target.may_throw {
+                        budget.push(Scratch, &mut pending, UnitId::from_index(index).unwrap())?;
+                    }
                 }
-                while let Some(callee)=pending.pop() {
+                while let Some(callee) = pending.pop() {
                     for edge in effects.graph().callers_of(callee) {
-                        work(budget,1)?;
-                        if program.unit(edge.caller).unwrap().suspension!=Suspension::Async && !self.units[edge.caller.index()].may_throw {
-                            self.units[edge.caller.index()].may_throw=true;
-                            budget.push(Scratch,&mut pending,edge.caller)?;
+                        work(budget, 1)?;
+                        if program.unit(edge.caller).unwrap().suspension != Suspension::Async
+                            && !self.units[edge.caller.index()].may_throw
+                        {
+                            self.units[edge.caller.index()].may_throw = true;
+                            budget.push(Scratch, &mut pending, edge.caller)?;
                         }
                     }
                 }
-                release(pending,budget)?;
+                release(pending, budget)?;
                 for (index, target) in self.cells.iter_mut().enumerate() {
                     work(budget, 1)?;
-                    if !target.global { continue; }
+                    if !target.global {
+                        continue;
+                    }
                     let cell = CellId::from_index(index).unwrap();
                     let mut safe = true;
                     for site in uses.cell(cell).expect("complete checked cell uses").sites() {
                         work(budget, 1)?;
                         match *site {
                             CellUseSite::Unit { unit, usage } => {
-                                if unit == program.cells[index].owner { continue; }
+                                if unit == program.cells[index].owner {
+                                    continue;
+                                }
                                 let at = match usage {
-                                    CellUse::Read { operation, .. } | CellUse::Write { operation, .. }
+                                    CellUse::Read { operation, .. }
+                                    | CellUse::Write { operation, .. }
                                     | CellUse::Reference { operation, .. } => operation,
                                     CellUse::Capture => continue,
-                                    _ => { safe = false; break; }
+                                    _ => {
+                                        safe = false;
+                                        break;
+                                    }
                                 };
                                 // initialized() follows at most one creator per unit.
                                 work(budget, program.units.len() + 1)?;
-                                if !effects.initialization().initialized(program, unit, at, cell) {
-                                    safe = false; break;
+                                if !effects
+                                    .initialization()
+                                    .initialized(program, unit, at, cell)
+                                {
+                                    safe = false;
+                                    break;
                                 }
                             }
-                            CellUseSite::Export { .. } => { safe = false; break; }
+                            CellUseSite::Export { .. } => {
+                                safe = false;
+                                break;
+                            }
                         }
                     }
                     target.global_guard = !safe;
@@ -1218,15 +1384,17 @@ impl<'program, 'src> NativePlan<'program, 'src> {
         hosts: &'program NativeHostBindings<'program>,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<Self, NativeError> {
-        Self::build_with_options(program,uses,hosts,false,budget)
+        Self::build_with_options(program, uses, hosts, false, budget)
     }
     pub(super) fn build_with_options(
-        program: &'program Program<'src>, uses: &UseIndex,
-        hosts: &'program NativeHostBindings<'program>, specialize: bool,
+        program: &'program Program<'src>,
+        uses: &UseIndex,
+        hosts: &'program NativeHostBindings<'program>,
+        specialize: bool,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<Self, NativeError> {
         work(budget, 1)?;
-        work(budget,program.exports().len())?;
+        work(budget, program.exports().len())?;
         if uses.tables_revision() != program.tables_revision {
             return Err(fail(None, None, Span::default(), "stale native use index"));
         }
@@ -1240,7 +1408,14 @@ impl<'program, 'src> NativePlan<'program, 'src> {
         }
         validate_hosts(program, hosts.bindings, budget)?;
         let created = super::rules::created_units_in_class(program, Scratch, budget)?;
-        let specialization::Bindings {types:substitutions,callbacks}=if specialize {specialization::bindings(program,uses,budget)?} else {specialization::Bindings::default()};
+        let specialization::Bindings {
+            types: substitutions,
+            callbacks,
+        } = if specialize {
+            specialization::bindings(program, uses, budget)?
+        } else {
+            specialization::Bindings::default()
+        };
         let mut tables = TypeTables {
             arrays: Vec::new(),
             signatures: Vec::new(),
@@ -1250,14 +1425,14 @@ impl<'program, 'src> NativePlan<'program, 'src> {
         for (index, ty) in program.types.iter().enumerate() {
             work(budget, 1)?;
             let classify = (|| {
-            let class = if let Some(ty) = native_type(program, ty, &mut tables, budget)? {
-                TypeClass::Value(ty)
-            } else if matches!(ty, Type::Function(_) | Type::GenericFunction(_)) {
-                TypeClass::Function(signatures::register(program, &mut tables, ty, budget)?)
-            } else {
-                return Err(fail(None, None, Span::default(), "native source type"));
-            };
-            Ok(class)
+                let class = if let Some(ty) = native_type(program, ty, &mut tables, budget)? {
+                    TypeClass::Value(ty)
+                } else if matches!(ty, Type::Function(_) | Type::GenericFunction(_)) {
+                    TypeClass::Function(signatures::register(program, &mut tables, ty, budget)?)
+                } else {
+                    return Err(fail(None, None, Span::default(), "native source type"));
+                };
+                Ok(class)
             })();
             let class = classify.map_err(|error| type_error(program, index, error))?;
             classes.push(class);
@@ -1267,10 +1442,12 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             mut signatures,
             substitutions,
         } = tables;
-        release(substitutions,budget)?;
+        release(substitutions, budget)?;
         let struct_order = struct_layouts(program, &classes, budget)?;
         for element in &arrays {
-            if let NativeType::Callable(signature) = *element { signatures::require(&mut signatures, signature, budget)?; }
+            if let NativeType::Callable(signature) = *element {
+                signatures::require(&mut signatures, signature, budget)?;
+            }
         }
         for field in program.fields.iter() {
             work(budget, 1)?;
@@ -1353,7 +1530,7 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             for site in sites {
                 work(budget, 1)?;
                 let CellUseSite::Unit { unit, usage } = *site else {
-                    captured|=matches!(storage,ValueStorage::Value(_));
+                    captured |= matches!(storage, ValueStorage::Value(_));
                     continue;
                 };
                 match usage {
@@ -1379,11 +1556,12 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                         return Err(error("native mutable static callable identity"));
                     }
                     CellUse::CatchBinding { region, .. } => {
-                        if unit != cell.owner || !matches!(initialization, Initialization::Missing) {
+                        if unit != cell.owner || !matches!(initialization, Initialization::Missing)
+                        {
                             return Err(error("native unique catch initialization"));
                         }
                         initialization = Initialization::Catch(region);
-                    },
+                    }
                     CellUse::Capture if matches!(storage, ValueStorage::Value(_)) => {
                         captured = true
                     }
@@ -1411,7 +1589,7 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             if global {
                 captured = false;
             }
-            if captured && reference_parameter(program,id) {
+            if captured && reference_parameter(program, id) {
                 // The shared language forbids escaping reference parameters.
                 return Err(error("native captured reference parameter lifetime"));
             }
@@ -1437,10 +1615,24 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 .ok_or(AllocationError::Capacity)?,
         )?;
         let mut helpers = Helpers::default();
-        if !arrays.is_empty() { helpers.require(Helper::Arrays); }
-        if classes.iter().any(|c|matches!(c,TypeClass::Value(NativeType::Generator))) {helpers.require(Helper::Iterators);}
-        if classes.iter().any(|c|matches!(c,TypeClass::Value(NativeType::Task))) {helpers.require(Helper::Tasks);}
-        if !hosts.bindings.is_empty() || !program.exports().is_empty() { helpers.require(Helper::Exceptions); }
+        if !arrays.is_empty() {
+            helpers.require(Helper::Arrays);
+        }
+        if classes
+            .iter()
+            .any(|c| matches!(c, TypeClass::Value(NativeType::Generator)))
+        {
+            helpers.require(Helper::Iterators);
+        }
+        if classes
+            .iter()
+            .any(|c| matches!(c, TypeClass::Value(NativeType::Task)))
+        {
+            helpers.require(Helper::Tasks);
+        }
+        if !hosts.bindings.is_empty() || !program.exports().is_empty() {
+            helpers.require(Helper::Exceptions);
+        }
         if signatures.iter().any(|signature| signature.needed)
             || cells.iter().any(|cell| cell.captured)
             || classes
@@ -1449,7 +1641,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
         {
             helpers.require(Helper::ClosureRuntime);
         }
-        if !hosts.bindings.is_empty() && classes.iter().any(|class| matches!(class, TypeClass::Value(NativeType::String))) {
+        if !hosts.bindings.is_empty()
+            && classes
+                .iter()
+                .any(|class| matches!(class, TypeClass::Value(NativeType::String)))
+        {
             helpers.require(Helper::Strings);
         }
         if classes
@@ -1476,8 +1672,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             class_fields,
             class_tests: budget.filled(Scratch, program.classes.len(), false)?,
             adapters: Vec::new(),
-            conversions: Vec::new(), boxed_callables: Vec::new(), unboxed_callables: Vec::new(),
-            created, task_callbacks:Vec::new(),
+            conversions: Vec::new(),
+            boxed_callables: Vec::new(),
+            unboxed_callables: Vec::new(),
+            created,
+            task_callbacks: Vec::new(),
         };
         for frozen in &program.units {
             work(budget, 1)?;
@@ -1497,7 +1696,9 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             {
                 return Err(unit_error("stale native unit index"));
             }
-            let return_type = if data.kind == UnitKind::ModuleInitialization || data.suspension==Suspension::Generator {
+            let return_type = if data.kind == UnitKind::ModuleInitialization
+                || data.suspension == Suspension::Generator
+            {
                 NativeType::Void
             } else {
                 let TypeClass::Function(signature) =
@@ -1505,10 +1706,20 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 else {
                     return Err(unit_error("native function signature"));
                 };
-                if data.suspension==Suspension::Async {plan.signatures[signature].task_result.ok_or_else(||unit_error("native async result schema"))?} else {plan.signatures[signature].result}
+                if data.suspension == Suspension::Async {
+                    plan.signatures[signature]
+                        .task_result
+                        .ok_or_else(|| unit_error("native async result schema"))?
+                } else {
+                    plan.signatures[signature].result
+                }
             };
-            if data.suspension==Suspension::Generator { plan.helpers.require(Helper::Iterators); }
-            if data.suspension==Suspension::Async { plan.helpers.require(Helper::Tasks); }
+            if data.suspension == Suspension::Generator {
+                plan.helpers.require(Helper::Iterators);
+            }
+            if data.suspension == Suspension::Async {
+                plan.helpers.require(Helper::Tasks);
+            }
             let mut has_environment = data.kind == UnitKind::Closure;
             for &capture in &data.captures {
                 work(budget, 1)?;
@@ -1593,7 +1804,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 budget,
             )?;
             for place in &places {
-                if let PlaceRecipe::Record { key: RecordKey::Literal(key), .. } = place.recipe {
+                if let PlaceRecipe::Record {
+                    key: RecordKey::Literal(key),
+                    ..
+                } = place.recipe
+                {
                     plan.strings[key.index()] = true;
                 }
             }
@@ -1635,14 +1850,35 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                         },
                         _ => return Err(error("native dynamic value call")),
                     },
-                    CallTarget::Reference {place} if matches!(places[place.index()].recipe,PlaceRecipe::TaskMethod {..}) => {
-                        let PlaceRecipe::TaskMethod {receiver,kind}=places[place.index()].recipe else {unreachable!()};
-                        let [CallArgument::Value(value)]=data.arguments(call.arguments).unwrap() else {return Err(error("native task callback"));};
-                        let NativeType::Callable(callback)=plan.value_type(values[value.index()]) else {return Err(error("native task callback representation"));};
-                        work(budget,plan.task_callbacks.len())?;
-                        if !plan.task_callbacks.contains(&callback) {budget.push(Scratch,&mut plan.task_callbacks,callback)?;}
-                        signatures::require(&mut plan.signatures,callback,budget)?;
-                        PreparedTarget::TaskMethod {receiver,kind,callback}
+                    CallTarget::Reference { place }
+                        if matches!(
+                            places[place.index()].recipe,
+                            PlaceRecipe::TaskMethod { .. }
+                        ) =>
+                    {
+                        let PlaceRecipe::TaskMethod { receiver, kind } =
+                            places[place.index()].recipe
+                        else {
+                            unreachable!()
+                        };
+                        let [CallArgument::Value(value)] = data.arguments(call.arguments).unwrap()
+                        else {
+                            return Err(error("native task callback"));
+                        };
+                        let NativeType::Callable(callback) = plan.value_type(values[value.index()])
+                        else {
+                            return Err(error("native task callback representation"));
+                        };
+                        work(budget, plan.task_callbacks.len())?;
+                        if !plan.task_callbacks.contains(&callback) {
+                            budget.push(Scratch, &mut plan.task_callbacks, callback)?;
+                        }
+                        signatures::require(&mut plan.signatures, callback, budget)?;
+                        PreparedTarget::TaskMethod {
+                            receiver,
+                            kind,
+                            callback,
+                        }
                     }
                     CallTarget::Reference { place } => match data.places[place.index()] {
                         Place::Cell(cell)
@@ -1660,24 +1896,47 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             _ => return Err(error("native host reference call")),
                         },
                     },
-                    CallTarget::Builtin(builtin @ (BuiltinCall::ObjectKeys | BuiltinCall::ObjectValues
-                        | BuiltinCall::ObjectHasOwn | BuiltinCall::ObjectAssign | BuiltinCall::JsonStringify | BuiltinCall::JsonParse)) => {
-                        plan.helpers.require(match builtin { BuiltinCall::JsonStringify => Helper::Json, BuiltinCall::JsonParse => Helper::JsonParse, _ => Helper::Records });
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinCall::ObjectKeys
+                        | BuiltinCall::ObjectValues
+                        | BuiltinCall::ObjectHasOwn
+                        | BuiltinCall::ObjectAssign
+                        | BuiltinCall::JsonStringify
+                        | BuiltinCall::JsonParse),
+                    ) => {
+                        plan.helpers.require(match builtin {
+                            BuiltinCall::JsonStringify => Helper::Json,
+                            BuiltinCall::JsonParse => Helper::JsonParse,
+                            _ => Helper::Records,
+                        });
                         PreparedTarget::RecordBuiltin(builtin)
                     }
-                    CallTarget::Builtin(builtin @ (BuiltinCall::TaskResolve|BuiltinCall::TaskReject|BuiltinCall::TaskAll)) => {
-                        plan.helpers.require(Helper::Tasks);PreparedTarget::TaskBuiltin(builtin)
+                    CallTarget::Builtin(
+                        builtin @ (BuiltinCall::TaskResolve
+                        | BuiltinCall::TaskReject
+                        | BuiltinCall::TaskAll),
+                    ) => {
+                        plan.helpers.require(Helper::Tasks);
+                        PreparedTarget::TaskBuiltin(builtin)
                     }
                     CallTarget::Builtin(BuiltinCall::Print) => PreparedTarget::Print,
                     CallTarget::Builtin(BuiltinCall::JsAssume) => PreparedTarget::Assume,
-                    CallTarget::Intrinsic { operation: ResolvedIntrinsic::Constructor(Intrinsic::RegexNew), receiver: None } => {
+                    CallTarget::Intrinsic {
+                        operation: ResolvedIntrinsic::Constructor(Intrinsic::RegexNew),
+                        receiver: None,
+                    } => {
                         plan.helpers.require(Helper::Regex);
                         PreparedTarget::Construct(Intrinsic::RegexNew)
                     }
-                    CallTarget::Intrinsic { operation: ResolvedIntrinsic::Method(Intrinsic::RegexTest), receiver: Some(receiver) }
-                        if values[receiver.index()] == ValueStorage::Value(NativeType::Regex) => {
+                    CallTarget::Intrinsic {
+                        operation: ResolvedIntrinsic::Method(Intrinsic::RegexTest),
+                        receiver: Some(receiver),
+                    } if values[receiver.index()] == ValueStorage::Value(NativeType::Regex) => {
                         plan.helpers.require(Helper::Regex);
-                        PreparedTarget::ScalarMethod { receiver, method: Intrinsic::RegexTest }
+                        PreparedTarget::ScalarMethod {
+                            receiver,
+                            method: Intrinsic::RegexTest,
+                        }
                     }
                     CallTarget::Intrinsic {
                         operation:
@@ -1782,7 +2041,10 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             }
                             Intrinsic::StringReplace | Intrinsic::StringSearch => {
                                 plan.helpers.require(Helper::Regex);
-                                PreparedTarget::ScalarMethod { receiver, method: intrinsic }
+                                PreparedTarget::ScalarMethod {
+                                    receiver,
+                                    method: intrinsic,
+                                }
                             }
                             Intrinsic::StringIncludes
                             | Intrinsic::StringIndexOf
@@ -1799,7 +2061,10 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             | Intrinsic::StringSplit
                             | Intrinsic::StringCodePointLength => {
                                 plan.helpers.require(Helper::Strings);
-                                if matches!(intrinsic, Intrinsic::StringToUpperCase | Intrinsic::StringToLowerCase) {
+                                if matches!(
+                                    intrinsic,
+                                    Intrinsic::StringToUpperCase | Intrinsic::StringToLowerCase
+                                ) {
                                     plan.helpers.require(Helper::Unicode);
                                 }
                                 if intrinsic == Intrinsic::StringSplit {
@@ -1871,7 +2136,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             Intrinsic::ArrayPop => PreparedTarget::ArrayPop { receiver, array },
                             Intrinsic::ArrayJoin => {
                                 plan.helpers.require(Helper::Dynamic);
-                                PreparedTarget::ArrayMethod { receiver, array, method: intrinsic }
+                                PreparedTarget::ArrayMethod {
+                                    receiver,
+                                    array,
+                                    method: intrinsic,
+                                }
                             }
                             Intrinsic::ArrayForEach
                             | Intrinsic::ArrayMap
@@ -1914,30 +2183,53 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                     }
                     _ => return Err(error("native prepared call convention")),
                 };
-                let target=match specialization::callback(data,target,&callbacks,budget)? {
-                    Some(function)=>PreparedTarget::Function(function),
-                    None=>target,
+                let target = match specialization::callback(data, target, &callbacks, budget)? {
+                    Some(function) => PreparedTarget::Function(function),
+                    None => target,
                 };
                 calls.push(target);
             }
-            let mut catch_bindings=Vec::new();let mut iterators=Vec::new();
-            for (index,operation) in data.operations.iter().enumerate() {
-                work(budget,1)?;
-                if let OperationKind::Try {catch:Some((Some(cell),region)),..}|OperationKind::ForOf {item:cell,body:region}=operation.kind {
-                    budget.push(Scratch,&mut catch_bindings,(region,cell))?;
+            let mut catch_bindings = Vec::new();
+            let mut iterators = Vec::new();
+            for (index, operation) in data.operations.iter().enumerate() {
+                work(budget, 1)?;
+                if let OperationKind::Try {
+                    catch: Some((Some(cell), region)),
+                    ..
                 }
-                if let OperationKind::ForOf {body,..}=operation.kind {budget.push(Scratch,&mut iterators,(body,OpId::from_index(index).unwrap()))?;}
+                | OperationKind::ForOf {
+                    item: cell,
+                    body: region,
+                } = operation.kind
+                {
+                    budget.push(Scratch, &mut catch_bindings, (region, cell))?;
+                }
+                if let OperationKind::ForOf { body, .. } = operation.kind {
+                    budget.push(
+                        Scratch,
+                        &mut iterators,
+                        (body, OpId::from_index(index).unwrap()),
+                    )?;
+                }
             }
             // The callable result is settled. A body may return another task
             // (including through a generic/union value), which resolution adopts.
             // Keep ordinary typed results; widen only a differing physical return.
-            let mut return_type=return_type;
-            if data.suspension==Suspension::Async {
+            let mut return_type = return_type;
+            if data.suspension == Suspension::Async {
                 for operation in &data.operations {
-                    work(budget,1)?;
-                    if matches!(operation.kind,OperationKind::Return) {
-                        if let Some(&value)=data.operands(operation.operands).unwrap().first() {
-                            if !plan.compatible(ValueStorage::Value(return_type),values[value.index()]) || matches!(plan.value_type(values[value.index()]),NativeType::Dynamic(_)) && !matches!(return_type,NativeType::Dynamic(_)) {return_type=NativeType::Dynamic(Tagged::ANY);}
+                    work(budget, 1)?;
+                    if matches!(operation.kind, OperationKind::Return) {
+                        if let Some(&value) = data.operands(operation.operands).unwrap().first() {
+                            if !plan
+                                .compatible(ValueStorage::Value(return_type), values[value.index()])
+                                || matches!(
+                                    plan.value_type(values[value.index()]),
+                                    NativeType::Dynamic(_)
+                                ) && !matches!(return_type, NativeType::Dynamic(_))
+                            {
+                                return_type = NativeType::Dynamic(Tagged::ANY);
+                            }
                         }
                     }
                 }
@@ -1950,8 +2242,9 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 has_environment,
                 named_adapter_needed: false,
                 may_throw: true,
-                conversion_checks: budget.filled(Scratch,data.operations.len(),false)?,
-                catch_bindings,iterators,
+                conversion_checks: budget.filled(Scratch, data.operations.len(), false)?,
+                catch_bindings,
+                iterators,
             };
             let parents = budget
                 .filled(Scratch, data.regions.len(), None)
@@ -1969,7 +2262,8 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 let at = OpId::from_index(index).unwrap();
                 let operands = data.operands(operation.operands).unwrap();
                 work(budget, operands.len())?;
-                unit_plan.conversion_checks[index]=plan.operation_conversions(data,&unit_plan,operation,operands,budget)?;
+                unit_plan.conversion_checks[index] =
+                    plan.operation_conversions(data, &unit_plan, operation, operands, budget)?;
                 plan.check_operation(
                     unit,
                     data,
@@ -1995,43 +2289,65 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             }
             plan.units.push(unit_plan);
         }
-        for (_,cell) in program.value_exports() {
-            work(budget,1)?;
-            if let ValueStorage::Function(function)=plan.cell_storage(cell) {
-                plan.units[function.index()].named_adapter_needed=true;
-                let signature=plan.signature_for_unit(function);
-                signatures::require(&mut plan.signatures,signature,budget)?;
+        for (_, cell) in program.value_exports() {
+            work(budget, 1)?;
+            if let ValueStorage::Function(function) = plan.cell_storage(cell) {
+                plan.units[function.index()].named_adapter_needed = true;
+                let signature = plan.signature_for_unit(function);
+                signatures::require(&mut plan.signatures, signature, budget)?;
             }
         }
         for export in program.exports() {
-            if let InterfaceTarget::Type(identity)=export.target {
-                if let Some(class)=program.class_index(identity) {
+            if let InterfaceTarget::Type(identity) = export.target {
+                if let Some(class) = program.class_index(identity) {
                     if !program.classes[class].shape {
-                        plan.class_tests[class]=true;
-                        for &(method,cell) in &program.classes[class].prototype {
-                            let to=plan.signature_for_type(program.cells[cell.index()].ty).unwrap();
+                        plan.class_tests[class] = true;
+                        for &(method, cell) in &program.classes[class].prototype {
+                            let to = plan
+                                .signature_for_type(program.cells[cell.index()].ty)
+                                .unwrap();
                             for actual in 0..program.classes.len() {
-                                work(budget,1)?;
-                                if !plan.class_extends(actual,class) {continue;}
-                                let mut current=Some(actual);
-                                while let Some(index)=current {
-                                    work(budget,program.classes[index].prototype.len()+1)?;
-                                    if let Some((_,cell))=program.classes[index].prototype.iter().find(|(key,_)|*key==method) {
-                                        let from=plan.signature_for_type(program.cells[cell.index()].ty).unwrap();
-                                        if let ValueStorage::Function(unit)=plan.cell_storage(*cell) {plan.units[unit.index()].named_adapter_needed=true;}
-                                        signatures::require(&mut plan.signatures,from,budget)?;
-                                        plan.demand_conversion(NativeType::Callable(from),NativeType::Callable(to),budget)?;
+                                work(budget, 1)?;
+                                if !plan.class_extends(actual, class) {
+                                    continue;
+                                }
+                                let mut current = Some(actual);
+                                while let Some(index) = current {
+                                    work(budget, program.classes[index].prototype.len() + 1)?;
+                                    if let Some((_, cell)) = program.classes[index]
+                                        .prototype
+                                        .iter()
+                                        .find(|(key, _)| *key == method)
+                                    {
+                                        let from = plan
+                                            .signature_for_type(program.cells[cell.index()].ty)
+                                            .unwrap();
+                                        if let ValueStorage::Function(unit) =
+                                            plan.cell_storage(*cell)
+                                        {
+                                            plan.units[unit.index()].named_adapter_needed = true;
+                                        }
+                                        signatures::require(&mut plan.signatures, from, budget)?;
+                                        plan.demand_conversion(
+                                            NativeType::Callable(from),
+                                            NativeType::Callable(to),
+                                            budget,
+                                        )?;
                                         break;
                                     }
-                                    current=program.classes[index].base.and_then(|id|program.class_index(id));
+                                    current = program.classes[index]
+                                        .base
+                                        .and_then(|id| program.class_index(id));
                                 }
                             }
                         }
                     }
                 }
-                if let Some(definition)=program.enum_definition(identity) {
+                if let Some(definition) = program.enum_definition(identity) {
                     for variant in &definition.variants {
-                        if let Constant::String(id)=variant.value {plan.strings[id.index()]=true;}
+                        if let Constant::String(id) = variant.value {
+                            plan.strings[id.index()] = true;
+                        }
                     }
                 }
             }
@@ -2102,7 +2418,9 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             let signature = plan.signature_for_unit(function);
                             signatures::require(&mut plan.signatures, signature, budget)?;
                         }
-                        ValueStorage::Host(_) => {plan.helpers.require(Helper::ClosureRuntime);}
+                        ValueStorage::Host(_) => {
+                            plan.helpers.require(Helper::ClosureRuntime);
+                        }
                         _ => unreachable!(),
                     }
                 }
@@ -2122,9 +2440,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             }
         }
         plan.finish_conversions(budget)?;
-        release(callbacks,budget)?;
+        release(callbacks, budget)?;
         release(initializations, budget)?;
-        if plan.helpers.contains(Helper::Dynamic) && !plan.struct_order.is_empty() { plan.helpers.require(Helper::Products); }
+        if plan.helpers.contains(Helper::Dynamic) && !plan.struct_order.is_empty() {
+            plan.helpers.require(Helper::Products);
+        }
         Ok(plan)
     }
 
@@ -2223,26 +2543,45 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                     | NativeType::Struct(_)
                     | NativeType::Object(_)
                     | NativeType::Callable(_)
-                    | NativeType::Shape | NativeType::Record
+                    | NativeType::Shape
+                    | NativeType::Record
                     | NativeType::Map
                     | NativeType::Set
                     | NativeType::Symbol
-                    | NativeType::Regex | NativeType::Generator | NativeType::Task
+                    | NativeType::Regex
+                    | NativeType::Generator
+                    | NativeType::Task
                     | NativeType::Buffer
                     | NativeType::Typed(_)
             )
         };
-        let (from,to)=(self.value_type(actual),self.value_type(expected));
-        if let (NativeType::Callable(from),NativeType::Callable(to))=(from,to) {
-            if self.adapters.contains(&(from,to)) { return true; }
+        let (from, to) = (self.value_type(actual), self.value_type(expected));
+        if let (NativeType::Callable(from), NativeType::Callable(to)) = (from, to) {
+            if self.adapters.contains(&(from, to)) {
+                return true;
+            }
         }
         compatible(expected, actual)
             || match (expected, actual) {
-                (ValueStorage::Value(NativeType::Array(expected)), ValueStorage::Value(NativeType::Array(actual))) =>
-                    self.compatible(ValueStorage::Value(self.arrays[expected]), ValueStorage::Value(self.arrays[actual])),
-                (ValueStorage::Value(NativeType::Dynamic(_)), ValueStorage::Value(NativeType::Dynamic(_))) => true,
-                (ValueStorage::Value(NativeType::Dynamic(_)), ValueStorage::Value(NativeType::Callable(_)))
-                | (ValueStorage::Value(NativeType::Callable(_)), ValueStorage::Value(NativeType::Dynamic(_)))
+                (
+                    ValueStorage::Value(NativeType::Array(expected)),
+                    ValueStorage::Value(NativeType::Array(actual)),
+                ) => self.compatible(
+                    ValueStorage::Value(self.arrays[expected]),
+                    ValueStorage::Value(self.arrays[actual]),
+                ),
+                (
+                    ValueStorage::Value(NativeType::Dynamic(_)),
+                    ValueStorage::Value(NativeType::Dynamic(_)),
+                ) => true,
+                (
+                    ValueStorage::Value(NativeType::Dynamic(_)),
+                    ValueStorage::Value(NativeType::Callable(_)),
+                )
+                | (
+                    ValueStorage::Value(NativeType::Callable(_)),
+                    ValueStorage::Value(NativeType::Dynamic(_)),
+                )
                 | (ValueStorage::Value(NativeType::Dynamic(_)), ValueStorage::Function(_)) => true,
                 (ValueStorage::Value(NativeType::Dynamic(_)), ValueStorage::Value(actual)) => {
                     payload(actual)
@@ -2266,19 +2605,43 @@ impl<'program, 'src> NativePlan<'program, 'src> {
     /// the C calling convention. Object slots all use ls_native_object*; every
     /// other slot, ref/default/rest convention and return remains identical.
     pub(super) fn callable_view(&self, from: NativeType, to: NativeType) -> bool {
-        let (NativeType::Callable(from), NativeType::Callable(to)) = (from, to) else { return false; };
+        let (NativeType::Callable(from), NativeType::Callable(to)) = (from, to) else {
+            return false;
+        };
         let (from, to) = (&self.signatures[from], &self.signatures[to]);
-        let view = |actual, expected| actual == expected || match (actual,expected) {
-            (NativeType::Object(a),NativeType::Object(b))=>self.class_extends(a,b),
-            (NativeType::Array(_),NativeType::Array(_))=>true,
-            _=>false,
+        let view = |actual, expected| {
+            actual == expected
+                || match (actual, expected) {
+                    (NativeType::Object(a), NativeType::Object(b)) => self.class_extends(a, b),
+                    (NativeType::Array(_), NativeType::Array(_)) => true,
+                    _ => false,
+                }
         };
         from.parameters.len() == to.parameters.len()
-            && view(from.result,to.result)
-            && from.parameters.iter().zip(&to.parameters).zip(&from.source.params).all(|((&inner,&outer),parameter)|
-                if parameter.passing==crate::primitive::ParameterPassing::Value {view(outer,inner)} else {inner==outer})
-            && from.source.params.iter().zip(&to.source.params).all(|(a, b)|
-                a.passing == b.passing && a.optional == b.optional && a.rest == b.rest && a.receiver == b.receiver)
+            && view(from.result, to.result)
+            && from
+                .parameters
+                .iter()
+                .zip(&to.parameters)
+                .zip(&from.source.params)
+                .all(|((&inner, &outer), parameter)| {
+                    if parameter.passing == crate::primitive::ParameterPassing::Value {
+                        view(outer, inner)
+                    } else {
+                        inner == outer
+                    }
+                })
+            && from
+                .source
+                .params
+                .iter()
+                .zip(&to.source.params)
+                .all(|(a, b)| {
+                    a.passing == b.passing
+                        && a.optional == b.optional
+                        && a.rest == b.rest
+                        && a.receiver == b.receiver
+                })
     }
     pub(super) fn reference_parameter(&self, cell: CellId) -> bool {
         reference_parameter(self.program, cell)
@@ -2335,12 +2698,18 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 .zip(&to.parameters)
                 .all(|(&inner, &outer)| {
                     (self.compatible(ValueStorage::Value(inner), ValueStorage::Value(outer))
-                            || matches!((inner, outer), (NativeType::Object(_), NativeType::Object(_))))
+                        || matches!(
+                            (inner, outer),
+                            (NativeType::Object(_), NativeType::Object(_))
+                        ))
                 })
             && (self.compatible(
                 ValueStorage::Value(to.result),
                 ValueStorage::Value(from.result),
-            ) || matches!((from.result,to.result),(NativeType::Object(_),NativeType::Object(_)))))
+            ) || matches!(
+                (from.result, to.result),
+                (NativeType::Object(_), NativeType::Object(_))
+            )))
         .then_some((source, target))
     }
     fn admit_adapter(
@@ -2355,7 +2724,12 @@ impl<'program, 'src> NativePlan<'program, 'src> {
         self.register_adapter(from, to, budget)?;
         Ok(true)
     }
-    fn register_adapter(&mut self, from: usize, to: usize, budget: &mut AllocationBudget<'_>) -> Result<(), NativeError> {
+    fn register_adapter(
+        &mut self,
+        from: usize,
+        to: usize,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<(), NativeError> {
         signatures::require(&mut self.signatures, from, budget)?;
         signatures::require(&mut self.signatures, to, budget)?;
         work(budget, self.adapters.len())?;
@@ -2387,11 +2761,14 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 class,
                 TypeClass::Value(
                     NativeType::Object(_)
-                        | NativeType::Shape | NativeType::Record
-                    | NativeType::Map
+                        | NativeType::Shape
+                        | NativeType::Record
+                        | NativeType::Map
                         | NativeType::Set
                         | NativeType::Symbol
-                        | NativeType::Regex | NativeType::Generator | NativeType::Task
+                        | NativeType::Regex
+                        | NativeType::Generator
+                        | NativeType::Task
                         | NativeType::Buffer
                         | NativeType::Typed(_)
                 )
@@ -2482,15 +2859,19 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             match initializations[cell.index()] {
                 Initialization::Parameter | Initialization::Foreign => Ok(()),
                 Initialization::Catch(region) => {
-                    let mut current=operation.region;
+                    let mut current = operation.region;
                     for _ in 0..=data.regions.len() {
-                        work(budget,1)?;
-                        if current==region { return Ok(()); }
-                        let Some(parent)=dominance.parent(current) else {break};
-                        current=data.operations[parent.index()].region;
+                        work(budget, 1)?;
+                        if current == region {
+                            return Ok(());
+                        }
+                        let Some(parent) = dominance.parent(current) else {
+                            break;
+                        };
+                        current = data.operations[parent.index()].region;
                     }
                     Err(error("native catch access outside its region"))
-                },
+                }
                 Initialization::Operation(initialize)
                     if dominance.after(data, initialize, at, |n| work(budget, n))? =>
                 {
@@ -2500,18 +2881,37 @@ impl<'program, 'src> NativePlan<'program, 'src> {
             }
         };
         match &operation.kind {
-            OperationKind::Enum { declaration, operation } => {
+            OperationKind::Enum {
+                declaration,
+                operation,
+            } => {
                 use crate::primitive::EnumOperation as E;
-                let definition = self.program.enum_definition(*declaration).ok_or_else(|| error("native enum domain"))?;
-                let primitive = if definition.abi == crate::ast::EnumAbi::String { Text } else { I32 };
+                let definition = self
+                    .program
+                    .enum_definition(*declaration)
+                    .ok_or_else(|| error("native enum domain"))?;
+                let primitive = if definition.abi == crate::ast::EnumAbi::String {
+                    Text
+                } else {
+                    I32
+                };
                 let valid = match operation {
                     E::Abi => operand(0) == Stored(primitive) && result == Some(Stored(primitive)),
                     E::Ordinal => operand(0) == Stored(primitive) && result == Some(Stored(I32)),
-                    E::From => operand(0) == Stored(primitive) && matches!(result, Some(Stored(NativeType::Dynamic(_)))),
-                    E::Has => operand(0) == Stored(I32) && operand(1) == Stored(I32) && result == Some(Stored(Bool)),
+                    E::From => {
+                        operand(0) == Stored(primitive)
+                            && matches!(result, Some(Stored(NativeType::Dynamic(_))))
+                    }
+                    E::Has => {
+                        operand(0) == Stored(I32)
+                            && operand(1) == Stored(I32)
+                            && result == Some(Stored(Bool))
+                    }
                 };
                 expect(valid, "native enum operation representation")?;
-                if *operation == E::From { self.helpers.require(Helper::Dynamic); }
+                if *operation == E::From {
+                    self.helpers.require(Helper::Dynamic);
+                }
                 if matches!(operation, E::From | E::Ordinal) {
                     for variant in &definition.variants {
                         work(budget, 1)?;
@@ -2541,22 +2941,47 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 "native null representation",
             ),
             OperationKind::ClosedClassTest(identity) => {
-                let class = self.program.class_index(*identity).ok_or_else(|| error("native closed class identity"))?;
+                let class = self
+                    .program
+                    .class_index(*identity)
+                    .ok_or_else(|| error("native closed class identity"))?;
                 self.class_tests[class] = true;
-                expect(operands.len() == 1 && result == Some(Stored(Bool)) && matches!(operand(0),
-                    Stored(NativeType::Object(_) | NativeType::Dynamic(_))), "native closed class test")
+                expect(
+                    operands.len() == 1
+                        && result == Some(Stored(Bool))
+                        && matches!(
+                            operand(0),
+                            Stored(NativeType::Object(_) | NativeType::Dynamic(_))
+                        ),
+                    "native closed class test",
+                )
             }
-            OperationKind::TypeTest(target) if super::schema::is_shape(self.program, &self.program.types[target.index()]) => {
+            OperationKind::TypeTest(target)
+                if super::schema::is_shape(self.program, &self.program.types[target.index()]) =>
+            {
                 let ty = &self.program.types[target.index()];
-                let (Type::Class(declaration) | Type::ClassInstance { declaration, .. }) = ty else { return Err(error("native shape test schema")); };
+                let (Type::Class(declaration) | Type::ClassInstance { declaration, .. }) = ty
+                else {
+                    return Err(error("native shape test schema"));
+                };
                 let definition = self.program.class(declaration.identity).unwrap();
-                let (slot, tag) = definition.discriminant.ok_or_else(|| error("native shape test tag"))?;
+                let (slot, tag) = definition
+                    .discriminant
+                    .ok_or_else(|| error("native shape test tag"))?;
                 self.strings[definition.fields[slot as usize].0.index()] = true;
-                if let Constant::String(id) = tag { self.strings[id.index()] = true; }
-                if let Constant::Integer(_) = tag { self.helpers.require(Helper::FromU32); }
+                if let Constant::String(id) = tag {
+                    self.strings[id.index()] = true;
+                }
+                if let Constant::Integer(_) = tag {
+                    self.helpers.require(Helper::FromU32);
+                }
                 self.helpers.require(Helper::Records);
-                expect(operands.len() == 1 && result == Some(Stored(Bool))
-                    && self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), operand(0)), "native shape test")
+                expect(
+                    operands.len() == 1
+                        && result == Some(Stored(Bool))
+                        && self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), operand(0)),
+                    "native shape test",
+                )
             }
             OperationKind::TypeTest(target) => {
                 if let Type::Class(declaration) = &self.program.types[target.index()] {
@@ -2660,19 +3085,38 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 }
                 Ok(())
             }
-            OperationKind::Allocate { kind: AllocationKind::Record(keys), .. } => {
-                expect(result == Some(Stored(NativeType::Record)) && keys.len() == operands.len()
-                    && operands.iter().all(|&arg| self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), value(arg))),
-                    "native record construction")?;
-                for key in keys { self.strings[key.index()] = true; }
+            OperationKind::Allocate {
+                kind: AllocationKind::Record(keys),
+                ..
+            } => {
+                expect(
+                    result == Some(Stored(NativeType::Record))
+                        && keys.len() == operands.len()
+                        && operands.iter().all(|&arg| {
+                            self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), value(arg))
+                        }),
+                    "native record construction",
+                )?;
+                for key in keys {
+                    self.strings[key.index()] = true;
+                }
                 self.helpers.require(Helper::Records);
                 Ok(())
             }
-            OperationKind::Allocate { kind: AllocationKind::Instance { keys, .. } | AllocationKind::Object(keys), .. }
-                if result == Some(Stored(NativeType::Shape)) => {
-                expect(keys.len() == operands.len() && operands.iter().all(|&arg|
-                    self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), value(arg))), "native shape construction")?;
-                for key in keys { self.strings[key.index()] = true; }
+            OperationKind::Allocate {
+                kind: AllocationKind::Instance { keys, .. } | AllocationKind::Object(keys),
+                ..
+            } if result == Some(Stored(NativeType::Shape)) => {
+                expect(
+                    keys.len() == operands.len()
+                        && operands.iter().all(|&arg| {
+                            self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), value(arg))
+                        }),
+                    "native shape construction",
+                )?;
+                for key in keys {
+                    self.strings[key.index()] = true;
+                }
                 self.helpers.require(Helper::Records);
                 Ok(())
             }
@@ -2725,11 +3169,26 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 self.helpers.require(Helper::ClosureRuntime);
                 Ok(())
             }
-            OperationKind::Intrinsic(ResolvedIntrinsic::Property(intrinsic @ (Intrinsic::RegexSource | Intrinsic::RegexFlags
-                | Intrinsic::RegexGlobal | Intrinsic::RegexIgnoreCase | Intrinsic::RegexMultiline
-                | Intrinsic::RegexDotAll | Intrinsic::RegexSticky | Intrinsic::RegexUnicode))) => {
-                let output = if matches!(intrinsic, Intrinsic::RegexSource | Intrinsic::RegexFlags) { Text } else { Bool };
-                expect(operand(0) == Stored(NativeType::Regex) && result == Some(Stored(output)), "native regex property")?;
+            OperationKind::Intrinsic(ResolvedIntrinsic::Property(
+                intrinsic @ (Intrinsic::RegexSource
+                | Intrinsic::RegexFlags
+                | Intrinsic::RegexGlobal
+                | Intrinsic::RegexIgnoreCase
+                | Intrinsic::RegexMultiline
+                | Intrinsic::RegexDotAll
+                | Intrinsic::RegexSticky
+                | Intrinsic::RegexUnicode),
+            )) => {
+                let output = if matches!(intrinsic, Intrinsic::RegexSource | Intrinsic::RegexFlags)
+                {
+                    Text
+                } else {
+                    Bool
+                };
+                expect(
+                    operand(0) == Stored(NativeType::Regex) && result == Some(Stored(output)),
+                    "native regex property",
+                )?;
                 self.helpers.require(Helper::Regex);
                 Ok(())
             }
@@ -2994,10 +3453,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 )?;
                 match plan.calls[call.index()] {
                     PreparedTarget::Assume => {
-                        let valid=arguments.len()==1 && matches!(result,Some(Stored(ty)) if ty!=Void)
-                            && argument(0).is_some_and(|source|self.value_type(source)!=Void);
+                        let valid = arguments.len() == 1
+                            && matches!(result,Some(Stored(ty)) if ty!=Void)
+                            && argument(0).is_some_and(|source| self.value_type(source) != Void);
                         expect(valid, "native checked view representation")
-                    },
+                    }
                     PreparedTarget::Function(function) => {
                         expect(
                             matches!(
@@ -3098,32 +3558,87 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             "native callable result representation",
                         )
                     }
-                    PreparedTarget::TaskBuiltin(builtin) => {
-                        expect(arguments.len()==1 && result==Some(Stored(NativeType::Task)) && match builtin {
-                            BuiltinCall::TaskAll=>matches!(argument(0),Some(Stored(NativeType::Array(a))) if self.arrays[a]==NativeType::Task),
-                            _=>argument(0).is_some_and(|ty|ty==Stored(Void) || self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)),ty)),
-                        },"native task builtin representation")
-                    }
-                    PreparedTarget::TaskMethod {receiver,kind,callback} => {
-                        let signature=&self.signatures[callback];
-                        expect(arguments.len()==1 && result==Some(Stored(NativeType::Task)) && value(receiver)==Stored(NativeType::Task)
-                            && signature.parameters.len()<=1 && (kind!=TaskMethod::Finally || signature.parameters.is_empty())
-                            && signature.source.params.iter().all(|p|p.passing==crate::primitive::ParameterPassing::Value),"native task continuation")
+                    PreparedTarget::TaskBuiltin(builtin) => expect(
+                        arguments.len() == 1
+                            && result == Some(Stored(NativeType::Task))
+                            && match builtin {
+                                BuiltinCall::TaskAll => {
+                                    matches!(argument(0),Some(Stored(NativeType::Array(a))) if self.arrays[a]==NativeType::Task)
+                                }
+                                _ => argument(0).is_some_and(|ty| {
+                                    ty == Stored(Void)
+                                        || self.compatible(
+                                            Stored(NativeType::Dynamic(Tagged::ANY)),
+                                            ty,
+                                        )
+                                }),
+                            },
+                        "native task builtin representation",
+                    ),
+                    PreparedTarget::TaskMethod {
+                        receiver,
+                        kind,
+                        callback,
+                    } => {
+                        let signature = &self.signatures[callback];
+                        expect(
+                            arguments.len() == 1
+                                && result == Some(Stored(NativeType::Task))
+                                && value(receiver) == Stored(NativeType::Task)
+                                && signature.parameters.len() <= 1
+                                && (kind != TaskMethod::Finally || signature.parameters.is_empty())
+                                && signature.source.params.iter().all(|p| {
+                                    p.passing == crate::primitive::ParameterPassing::Value
+                                }),
+                            "native task continuation",
+                        )
                     }
                     PreparedTarget::RecordBuiltin(builtin) => {
                         let record = Some(Stored(NativeType::Record));
                         let valid = match builtin {
-                            BuiltinCall::ObjectKeys => arguments.len() == 1 && argument(0) == record
-                                && matches!(result, Some(Stored(NativeType::Array(array))) if self.arrays[array] == Text),
-                            BuiltinCall::ObjectValues => arguments.len() == 1 && argument(0) == record
-                                && matches!(result, Some(Stored(NativeType::Array(array))) if self.compatible(Stored(self.arrays[array]), Stored(NativeType::Dynamic(Tagged::ANY)))),
-                            BuiltinCall::ObjectHasOwn => arguments.len() == 2 && argument(0) == record
-                                && argument(1) == Some(Stored(Text)) && result == Some(Stored(Bool)),
-                            BuiltinCall::ObjectAssign => arguments.len() == 2 && argument(0) == record && argument(1) == record && result == record,
-                            BuiltinCall::JsonParse => arguments.len() == 1 && argument(0) == Some(Stored(Text))
-                                && result == Some(Stored(NativeType::Dynamic(Tagged::ANY))),
-                            BuiltinCall::JsonStringify => arguments.len() == 1 && result == Some(Stored(Text))
-                                && matches!(argument(0), Some(Stored(I32 | F64 | Bool | Text | NativeType::Dynamic(_) | NativeType::Array(_) | NativeType::Shape | NativeType::Record))),
+                            BuiltinCall::ObjectKeys => {
+                                arguments.len() == 1
+                                    && argument(0) == record
+                                    && matches!(result, Some(Stored(NativeType::Array(array))) if self.arrays[array] == Text)
+                            }
+                            BuiltinCall::ObjectValues => {
+                                arguments.len() == 1
+                                    && argument(0) == record
+                                    && matches!(result, Some(Stored(NativeType::Array(array))) if self.compatible(Stored(self.arrays[array]), Stored(NativeType::Dynamic(Tagged::ANY))))
+                            }
+                            BuiltinCall::ObjectHasOwn => {
+                                arguments.len() == 2
+                                    && argument(0) == record
+                                    && argument(1) == Some(Stored(Text))
+                                    && result == Some(Stored(Bool))
+                            }
+                            BuiltinCall::ObjectAssign => {
+                                arguments.len() == 2
+                                    && argument(0) == record
+                                    && argument(1) == record
+                                    && result == record
+                            }
+                            BuiltinCall::JsonParse => {
+                                arguments.len() == 1
+                                    && argument(0) == Some(Stored(Text))
+                                    && result == Some(Stored(NativeType::Dynamic(Tagged::ANY)))
+                            }
+                            BuiltinCall::JsonStringify => {
+                                arguments.len() == 1
+                                    && result == Some(Stored(Text))
+                                    && matches!(
+                                        argument(0),
+                                        Some(Stored(
+                                            I32 | F64
+                                                | Bool
+                                                | Text
+                                                | NativeType::Dynamic(_)
+                                                | NativeType::Array(_)
+                                                | NativeType::Shape
+                                                | NativeType::Record
+                                        ))
+                                    )
+                            }
                             _ => false,
                         };
                         expect(valid, "native record builtin representation")
@@ -3146,8 +3661,11 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                     PreparedTarget::Construct(intrinsic) => {
                         let (admitted, output) = match intrinsic {
                             Intrinsic::RegexNew => (
-                                (1..=2).contains(&arguments.len()) && argument(0) == Some(Stored(Text))
-                                    && (arguments.len() == 1 || argument(1) == Some(Stored(Text))), NativeType::Regex),
+                                (1..=2).contains(&arguments.len())
+                                    && argument(0) == Some(Stored(Text))
+                                    && (arguments.len() == 1 || argument(1) == Some(Stored(Text))),
+                                NativeType::Regex,
+                            ),
                             Intrinsic::MapNew => (arguments.is_empty(), NativeType::Map),
                             Intrinsic::SetNew => (arguments.is_empty(), NativeType::Set),
                             Intrinsic::ArrayBufferNew | Intrinsic::SharedArrayBufferNew => (
@@ -3236,8 +3754,16 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             }
                             Intrinsic::StringRepeat => (count == 1 && int(0), Text),
                             Intrinsic::RegexTest => (count == 1 && text(0), Bool),
-                            Intrinsic::StringSearch => (count == 1 && argument(0) == Some(Stored(NativeType::Regex)), I32),
-                            Intrinsic::StringReplace => (count == 2 && argument(0) == Some(Stored(NativeType::Regex)) && text(1), Text),
+                            Intrinsic::StringSearch => (
+                                count == 1 && argument(0) == Some(Stored(NativeType::Regex)),
+                                I32,
+                            ),
+                            Intrinsic::StringReplace => (
+                                count == 2
+                                    && argument(0) == Some(Stored(NativeType::Regex))
+                                    && text(1),
+                                Text,
+                            ),
                             Intrinsic::StringToUpperCase
                             | Intrinsic::StringToLowerCase
                             | Intrinsic::StringTrim
@@ -3278,13 +3804,17 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                     PreparedTarget::ArrayPush { array, .. } => {
                         let expected = Stored(self.arrays[array]);
                         let compatible = match argument(0) {
-                            Some(actual) => self.compatible(expected, actual)
-                                || self.admit_adapter(expected, actual, budget)?,
+                            Some(actual) => {
+                                self.compatible(expected, actual)
+                                    || self.admit_adapter(expected, actual, budget)?
+                            }
                             None => false,
                         };
-                        expect(arguments.len() == 1 && compatible && result == Some(Stored(I32)),
-                            "native array push operands")
-                    },
+                        expect(
+                            arguments.len() == 1 && compatible && result == Some(Stored(I32)),
+                            "native array push operands",
+                        )
+                    }
                     PreparedTarget::ArrayPop { array, .. } => expect(
                         arguments.is_empty()
                             && result.is_some_and(|result| {
@@ -3323,8 +3853,12 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                         let int = |position: usize| argument(position) == Some(Stored(I32));
                         let admitted = match method {
                             Intrinsic::ArrayJoin => {
-                                arguments.len() <= 1 && (arguments.is_empty() || argument(0) == Some(Stored(Text)))
-                                    && matches!(self.arrays[kind], I32 | F64 | Bool | Text | NativeType::Dynamic(_))
+                                arguments.len() <= 1
+                                    && (arguments.is_empty() || argument(0) == Some(Stored(Text)))
+                                    && matches!(
+                                        self.arrays[kind],
+                                        I32 | F64 | Bool | Text | NativeType::Dynamic(_)
+                                    )
                                     && result == Some(Stored(Text))
                             }
                             Intrinsic::ArrayForEach => {
@@ -3336,24 +3870,33 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                                 arguments.len() == 1
                                     && match (callback(0, &[item]), result) {
                                         (Some(mapped), Some(Stored(NativeType::Array(out)))) => {
-                                            self.compatible(Stored(self.arrays[out]), Stored(mapped))
+                                            self.compatible(
+                                                Stored(self.arrays[out]),
+                                                Stored(mapped),
+                                            )
                                         }
                                         _ => false,
                                     }
                             }
                             Intrinsic::ArrayFilter => {
                                 arguments.len() == 1
-                                    && callback(0, &[item]).is_some_and(|produced| self.compatible(Stored(Bool),Stored(produced)))
+                                    && callback(0, &[item]).is_some_and(|produced| {
+                                        self.compatible(Stored(Bool), Stored(produced))
+                                    })
                                     && result == Some(array)
                             }
                             Intrinsic::ArraySome | Intrinsic::ArrayEvery => {
                                 arguments.len() == 1
-                                    && callback(0, &[item]).is_some_and(|produced| self.compatible(Stored(Bool),Stored(produced)))
+                                    && callback(0, &[item]).is_some_and(|produced| {
+                                        self.compatible(Stored(Bool), Stored(produced))
+                                    })
                                     && result == Some(Stored(Bool))
                             }
                             Intrinsic::ArrayFindIndex => {
                                 arguments.len() == 1
-                                    && callback(0, &[item]).is_some_and(|produced| self.compatible(Stored(Bool),Stored(produced)))
+                                    && callback(0, &[item]).is_some_and(|produced| {
+                                        self.compatible(Stored(Bool), Stored(produced))
+                                    })
                                     && result == Some(Stored(I32))
                             }
                             Intrinsic::ArrayReduce => match (argument(1), result) {
@@ -3382,7 +3925,8 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                             }
                             Intrinsic::ArrayConcat => {
                                 arguments.len() == 1
-                                    && argument(0).is_some_and(|value| self.compatible(array,value))
+                                    && argument(0)
+                                        .is_some_and(|value| self.compatible(array, value))
                                     && result == Some(array)
                             }
                             Intrinsic::ArrayReverse => {
@@ -3501,27 +4045,71 @@ impl<'program, 'src> NativePlan<'program, 'src> {
                 region_result(*test).is_none_or(|value| value == Stored(Bool)),
                 "native loop condition",
             ),
-            OperationKind::ForOf {item,..} => {
+            OperationKind::ForOf { item, .. } => {
                 self.helpers.require(Helper::Iterators);
-                expect(matches!(operand(0),Stored(NativeType::Generator|NativeType::Set)) && self.compatible(self.cell_storage(*item),Stored(NativeType::Dynamic(Tagged::ANY))),"native iterable binding")
+                expect(
+                    matches!(operand(0), Stored(NativeType::Generator | NativeType::Set))
+                        && self.compatible(
+                            self.cell_storage(*item),
+                            Stored(NativeType::Dynamic(Tagged::ANY)),
+                        ),
+                    "native iterable binding",
+                )
             }
             OperationKind::Await => {
                 self.helpers.require(Helper::Tasks);
-                expect(data.suspension==Suspension::Async && operands.len()==1 && operand(0)==Stored(NativeType::Task)
-                    && result.is_some_and(|ty|ty==Stored(Void) || self.compatible(ty,Stored(NativeType::Dynamic(Tagged::ANY)))),"native awaited representation")
+                expect(
+                    data.suspension == Suspension::Async
+                        && operands.len() == 1
+                        && operand(0) == Stored(NativeType::Task)
+                        && result.is_some_and(|ty| {
+                            ty == Stored(Void)
+                                || self.compatible(ty, Stored(NativeType::Dynamic(Tagged::ANY)))
+                        }),
+                    "native awaited representation",
+                )
             }
-            OperationKind::Yield {delegate} => {
+            OperationKind::Yield { delegate } => {
                 self.helpers.require(Helper::Iterators);
-                if matches!(operand(0),Stored(NativeType::Typed(_))) {self.helpers.require(Helper::Binary);}
-                expect(data.suspension==Suspension::Generator && operands.len()==1 && if *delegate {matches!(operand(0),Stored(NativeType::Generator|NativeType::Array(_)|NativeType::Typed(_)))} else {self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)),operand(0))},"native generator yield")
+                if matches!(operand(0), Stored(NativeType::Typed(_))) {
+                    self.helpers.require(Helper::Binary);
+                }
+                expect(
+                    data.suspension == Suspension::Generator
+                        && operands.len() == 1
+                        && if *delegate {
+                            matches!(
+                                operand(0),
+                                Stored(
+                                    NativeType::Generator
+                                        | NativeType::Array(_)
+                                        | NativeType::Typed(_)
+                                )
+                            )
+                        } else {
+                            self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), operand(0))
+                        },
+                    "native generator yield",
+                )
             }
             OperationKind::Try { catch, .. } => {
                 self.helpers.require(Helper::Exceptions);
-                expect(catch.is_none_or(|(cell,_)| cell.is_none_or(|cell| matches!(self.cell_storage(cell),Stored(NativeType::Dynamic(_))))), "native exception binding")
+                expect(
+                    catch.is_none_or(|(cell, _)| {
+                        cell.is_none_or(|cell| {
+                            matches!(self.cell_storage(cell), Stored(NativeType::Dynamic(_)))
+                        })
+                    }),
+                    "native exception binding",
+                )
             }
             OperationKind::Throw => {
                 self.helpers.require(Helper::Exceptions);
-                expect(operands.len()==1 && self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)),operand(0)), "native thrown representation")
+                expect(
+                    operands.len() == 1
+                        && self.compatible(Stored(NativeType::Dynamic(Tagged::ANY)), operand(0)),
+                    "native thrown representation",
+                )
             }
             OperationKind::Return => expect(
                 match operands {
@@ -3680,8 +4268,15 @@ fn must_return(data: &UnitData, budget: &mut AllocationBudget<'_>) -> Result<boo
                 work(budget, 1)?;
                 let ends = match data.operations[operation.index()].kind {
                     OperationKind::Return | OperationKind::Throw => true,
-                    OperationKind::Try {body,catch,finally} => finally.is_some_and(|r|returning[r.index()])
-                        || (returning[body.index()] && catch.is_none_or(|(_,r)|returning[r.index()])) ,
+                    OperationKind::Try {
+                        body,
+                        catch,
+                        finally,
+                    } => {
+                        finally.is_some_and(|r| returning[r.index()])
+                            || (returning[body.index()]
+                                && catch.is_none_or(|(_, r)| returning[r.index()]))
+                    }
                     OperationKind::Block(child) => returning[child.index()],
                     OperationKind::If { yes, no: Some(no) } => {
                         returning[yes.index()] && returning[no.index()]

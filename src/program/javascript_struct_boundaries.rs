@@ -7,7 +7,10 @@ use super::*;
 
 /// Products at a value position have no backing-array identity. Collections
 /// containing products remain reference values and stop this particular walk.
-fn product_variant(ty: &Type<'_>, budget: &mut AllocationBudget<'_>) -> Result<bool, FormationError> {
+fn product_variant(
+    ty: &Type<'_>,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<bool, FormationError> {
     let mut scope = budget.scope();
     let mut pending = scope.vector(AllocationClass::Scratch, 1)?;
     scope.push(AllocationClass::Scratch, &mut pending, ty)?;
@@ -15,8 +18,14 @@ fn product_variant(ty: &Type<'_>, budget: &mut AllocationBudget<'_>) -> Result<b
         scope.work(WorkKind::Analysis, 1)?;
         match ty {
             Type::Struct(_) | Type::StructInstance { .. } => return Ok(true),
-            Type::Nullable(inner) => scope.push(AllocationClass::Scratch, &mut pending, inner.as_ref())?,
-            Type::Union(members) => for member in members { scope.push(AllocationClass::Scratch, &mut pending, member)?; },
+            Type::Nullable(inner) => {
+                scope.push(AllocationClass::Scratch, &mut pending, inner.as_ref())?
+            }
+            Type::Union(members) => {
+                for member in members {
+                    scope.push(AllocationClass::Scratch, &mut pending, member)?;
+                }
+            }
             _ => {}
         }
     }
@@ -25,33 +34,62 @@ fn product_variant(ty: &Type<'_>, budget: &mut AllocationBudget<'_>) -> Result<b
 
 impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
     pub(super) fn foreign_product_call(
-        &mut self, context: ContextId, call: CallId,
+        &mut self,
+        context: ContextId,
+        call: CallId,
     ) -> Result<bool, FormationError> {
         let data = self.data(context);
-        let CallTarget::Value { callee, .. } = data.calls[call.index()].target else { return Ok(false); };
-        self.foreign_product_callee(context,
-            &data.operations[data.values[callee.index()].definition.index()])
+        let CallTarget::Value { callee, .. } = data.calls[call.index()].target else {
+            return Ok(false);
+        };
+        self.foreign_product_callee(
+            context,
+            &data.operations[data.values[callee.index()].definition.index()],
+        )
     }
     /// A concrete foreign callable may cross products at its call sites.
     /// Its raw identity never becomes a private callable value: each use is
     /// a directly prepared host call whose arguments/result use the codecs.
     fn foreign_product_callee(
-        &mut self, context: ContextId, operation: &Operation,
+        &mut self,
+        context: ContextId,
+        operation: &Operation,
     ) -> Result<bool, FormationError> {
-        let OperationKind::Load(place) = operation.kind else { return Ok(false); };
+        let OperationKind::Load(place) = operation.kind else {
+            return Ok(false);
+        };
         let data = self.data(context);
-        let Place::Cell(cell) = data.places[place.index()] else { return Ok(false); };
+        let Place::Cell(cell) = data.places[place.index()] else {
+            return Ok(false);
+        };
         let storage = &self.program.cells[cell.index()];
-        if storage.binding != CellBinding::Foreign { return Ok(false); }
-        let Type::Function(signature) = &self.program.types[storage.ty.index()] else { return Ok(false); };
-        if !public_structs::adaptable_callable(self.program, signature, self.budget)? { return Ok(false); }
-        let Some(value) = operation.result else { return Ok(false); };
-        let Some(uses) = self.uses.and_then(|uses| uses.unit(self.semantic(context)))
-            .and_then(|uses| uses.value_uses(value)) else { return Ok(false); };
+        if storage.binding != CellBinding::Foreign {
+            return Ok(false);
+        }
+        let Type::Function(signature) = &self.program.types[storage.ty.index()] else {
+            return Ok(false);
+        };
+        if !public_structs::adaptable_callable(self.program, signature, self.budget)? {
+            return Ok(false);
+        }
+        let Some(value) = operation.result else {
+            return Ok(false);
+        };
+        let Some(uses) = self
+            .uses
+            .and_then(|uses| uses.unit(self.semantic(context)))
+            .and_then(|uses| uses.value_uses(value))
+        else {
+            return Ok(false);
+        };
         for usage in uses {
             self.work(1)?;
-            let super::super::uses::ValueUse::CallCallee { call, .. } = *usage else { return Ok(false); };
-            if !self.host_call_boundary(context, call) { return Ok(false); }
+            let super::super::uses::ValueUse::CallCallee { call, .. } = *usage else {
+                return Ok(false);
+            };
+            if !self.host_call_boundary(context, call) {
+                return Ok(false);
+            }
         }
         Ok(true)
     }
@@ -59,8 +97,10 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
     fn product_record_query(&self, context: ContextId, call: CallId) -> bool {
         let data = self.data(context);
         let call = &data.calls[call.index()];
-        matches!(call.target, CallTarget::Builtin(BuiltinCall::ObjectKeys | BuiltinCall::ObjectValues))
-            && matches!(data.arguments(call.arguments).unwrap(), [CallArgument::Value(value)]
+        matches!(
+            call.target,
+            CallTarget::Builtin(BuiltinCall::ObjectKeys | BuiltinCall::ObjectValues)
+        ) && matches!(data.arguments(call.arguments).unwrap(), [CallArgument::Value(value)]
                 if matches!(self.program.types[data.values[value.index()].ty.index()], Type::Record(_)))
     }
 
@@ -97,28 +137,51 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                 // A checked narrowing/widening selects the same nominal
                 // private recipe. Dynamic erasure still requires a codec;
                 // an opaque union member is never that codec's permission.
-                (Type::Union(expected), actual) if !matches!(actual, Type::Dynamic | Type::Unknown) => {
-                    let actual = if let Type::Union(members) = actual { members.as_slice() }
-                        else { std::slice::from_ref(actual) };
+                (Type::Union(expected), actual)
+                    if !matches!(actual, Type::Dynamic | Type::Unknown) =>
+                {
+                    let actual = if let Type::Union(members) = actual {
+                        members.as_slice()
+                    } else {
+                        std::slice::from_ref(actual)
+                    };
                     for actual in actual {
                         let mut found = false;
                         for expected in expected {
                             self.work(1)?;
-                            found |= crate::check::type_relation::type_equal_with(expected, actual,
-                                &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?;
+                            found |= crate::check::type_relation::type_equal_with(
+                                expected,
+                                actual,
+                                &mut crate::check::type_admission::TypeQueryAdmission::new(
+                                    self.budget,
+                                ),
+                            )?;
                         }
-                        if !found { return Err(self.error(span, "value-struct union transfer requires an ABI adapter")); }
+                        if !found {
+                            return Err(self.error(
+                                span,
+                                "value-struct union transfer requires an ABI adapter",
+                            ));
+                        }
                     }
                     None
                 }
-                (expected, Type::Union(actual)) if !matches!(expected, Type::Dynamic | Type::Unknown) => {
+                (expected, Type::Union(actual))
+                    if !matches!(expected, Type::Dynamic | Type::Unknown) =>
+                {
                     let mut found = false;
                     for actual in actual {
                         self.work(1)?;
-                        found |= crate::check::type_relation::type_equal_with(expected, actual,
-                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?;
+                        found |= crate::check::type_relation::type_equal_with(
+                            expected,
+                            actual,
+                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget),
+                        )?;
                     }
-                    if !found { return Err(self.error(span, "value-struct union narrowing requires an ABI adapter")); }
+                    if !found {
+                        return Err(self
+                            .error(span, "value-struct union narrowing requires an ABI adapter"));
+                    }
                     None
                 }
                 (Type::Array(expected), Type::Array(actual))
@@ -369,16 +432,25 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
         let receiver = match data.places[place.index()] {
             Place::ClassField { .. } => {
                 self.public_storage_type(context, place)?;
-                return Ok(super::super::schema::place_type(program, data, place, self.budget)?);
+                return Ok(super::super::schema::place_type(
+                    program,
+                    data,
+                    place,
+                    self.budget,
+                )?);
             }
             Place::Member { receiver, .. } | Place::Index { receiver, .. } => receiver,
             _ => return Ok(None),
         };
-        Ok(match &program.types[data.values[receiver.index()].ty.index()] {
-            Type::Array(inner) | Type::Record(inner) => Some(std::borrow::Cow::Borrowed(inner.as_ref())),
-            dynamic @ Type::Dynamic => Some(std::borrow::Cow::Borrowed(dynamic)),
-            _ => None,
-        })
+        Ok(
+            match &program.types[data.values[receiver.index()].ty.index()] {
+                Type::Array(inner) | Type::Record(inner) => {
+                    Some(std::borrow::Cow::Borrowed(inner.as_ref()))
+                }
+                dynamic @ Type::Dynamic => Some(std::borrow::Cow::Borrowed(dynamic)),
+                _ => None,
+            },
+        )
     }
 
     fn struct_load_interface(
@@ -514,15 +586,26 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                 }
                 AllocationKind::Instance { class, .. } => {
                     let program = self.program;
-                    let definition = program.class(*class)
+                    let definition = program
+                        .class(*class)
                         .ok_or_else(|| self.error(span, "missing class schema"))?;
                     for (slot, &value) in operands.iter().enumerate() {
                         self.work(1)?;
-                        if !self.struct_boundary_value(context, value) { continue; }
-                        let ty = super::super::schema::class_field_type(program, result_type.unwrap(),
-                            FieldRef { nominal: *class, slot: slot as u32 },
-                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?
-                            .ok_or_else(|| self.error(span, "missing instantiated construction field"))?;
+                        if !self.struct_boundary_value(context, value) {
+                            continue;
+                        }
+                        let ty = super::super::schema::class_field_type(
+                            program,
+                            result_type.unwrap(),
+                            FieldRef {
+                                nominal: *class,
+                                slot: slot as u32,
+                            },
+                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget),
+                        )?
+                        .ok_or_else(|| {
+                            self.error(span, "missing instantiated construction field")
+                        })?;
                         if definition.reflected || definition.external {
                             self.require_storage_adapter(&ty, span)?;
                         }
@@ -531,12 +614,19 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                 }
                 AllocationKind::Object(_) => {
                     let fields = if matches!(result_type, Some(Type::Intersection(_))) {
-                        super::super::schema::shape_fields(self.program, result_type.unwrap(),
-                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?
-                    } else { None };
+                        super::super::schema::shape_fields(
+                            self.program,
+                            result_type.unwrap(),
+                            &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget),
+                        )?
+                    } else {
+                        None
+                    };
                     for (index, &value) in operands.iter().enumerate() {
                         self.work(1)?;
-                        if !self.struct_boundary_value(context, value) { continue; }
+                        if !self.struct_boundary_value(context, value) {
+                            continue;
+                        }
                         if let Some(fields) = &fields {
                             let ty = &fields[index].1;
                             self.require_storage_adapter(ty, span)?;
@@ -544,7 +634,9 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                         } else if matches!(result_type, Some(Type::Dynamic)) {
                             self.struct_transfer(context, value, &Type::Dynamic, span)?;
                         } else {
-                            return Err(self.error(span, "value-struct object entry ABI adaptation"));
+                            return Err(
+                                self.error(span, "value-struct object entry ABI adaptation")
+                            );
                         }
                     }
                 }
@@ -856,9 +948,17 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                 boundary |= self.struct_boundary_value(context, *value);
             }
             let mut product_value = false;
-            if boundary && matches!(operation.kind, OperationKind::Binary(_) | OperationKind::TypeTest(_)) {
+            if boundary
+                && matches!(
+                    operation.kind,
+                    OperationKind::Binary(_) | OperationKind::TypeTest(_)
+                )
+            {
                 for &value in operands {
-                    product_value |= product_variant(&self.program.types[data.values[value.index()].ty.index()], self.budget)?;
+                    product_value |= product_variant(
+                        &self.program.types[data.values[value.index()].ty.index()],
+                        self.budget,
+                    )?;
                 }
             }
             match operation.kind {
@@ -1042,18 +1142,25 @@ impl<'program, 'src> Formation<'_, 'program, 'src, '_, '_> {
                 // Source equality must not inherit the identity of this recipe's
                 // backing arrays. Null tests remain ordinary nullable tests.
                 OperationKind::Binary(_)
-                    if product_value && !operands.iter().any(|value| {
-                        matches!(
-                            self.program.types[data.values[value.index()].ty.index()],
-                            Type::Null
-                        )
-                    }) =>
+                    if product_value
+                        && !operands.iter().any(|value| {
+                            matches!(
+                                self.program.types[data.values[value.index()].ty.index()],
+                                Type::Null
+                            )
+                        }) =>
                 {
                     return Err(self.error(operation.span, "value-struct comparison contract"));
                 }
-                OperationKind::TypeTest(target) if product_value
-                    && !matches!(crate::primitive::runtime_type_test(&self.program.types[target.index()]),
-                        Some(crate::primitive::RuntimeTypeTest::TypeOf(_))) => {
+                OperationKind::TypeTest(target)
+                    if product_value
+                        && !matches!(
+                            crate::primitive::runtime_type_test(
+                                &self.program.types[target.index()]
+                            ),
+                            Some(crate::primitive::RuntimeTypeTest::TypeOf(_))
+                        ) =>
+                {
                     return Err(self.error(operation.span, "a value-struct union needs a representation-independent primitive type test"));
                 }
                 _ => {}

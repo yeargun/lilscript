@@ -267,7 +267,15 @@ impl Record {
                 let _timing = crate::timing::ADMISSION_PARSE.scope(0);
                 let bytes =
                     self.text.len() + self.files.iter().map(|file| file.code.len()).sum::<usize>();
-                let bytes=self.files.iter().try_fold(bytes,|sum,file|file.structure.parts.iter().try_fold(sum, |sum, part| sum.checked_add(part.end.saturating_sub(part.start)))).ok_or(CandidateError::Capacity)?;
+                let bytes = self
+                    .files
+                    .iter()
+                    .try_fold(bytes, |sum, file| {
+                        file.structure.parts.iter().try_fold(sum, |sum, part| {
+                            sum.checked_add(part.end.saturating_sub(part.start))
+                        })
+                    })
+                    .ok_or(CandidateError::Capacity)?;
                 budget.work(
                     WorkKind::Analysis,
                     crate::admission_parse::work_units(bytes),
@@ -290,16 +298,37 @@ impl Record {
                         Some(layout) => {
                             let module = layout.format == crate::config::JavaScriptFormat::Esm;
                             for (index, file) in self.files.iter().enumerate() {
-                                if matches!(layout.files[index].role, crate::js::delivery::FileRole::SourceMap(_)) {
+                                if matches!(
+                                    layout.files[index].role,
+                                    crate::js::delivery::FileRole::SourceMap(_)
+                                ) {
                                     let mut json = serde_json::Deserializer::from_str(&file.code);
-                                    <serde::de::IgnoredAny as serde::Deserialize>::deserialize(&mut json)
-                                        .and_then(|_| json.end())
-                                        .map_err(|error| crate::admission_parse::Refusal(format!("source map {}: {error}", file.name)))?;
+                                    <serde::de::IgnoredAny as serde::Deserialize>::deserialize(
+                                        &mut json,
+                                    )
+                                    .and_then(|_| json.end())
+                                    .map_err(|error| {
+                                        crate::admission_parse::Refusal(format!(
+                                            "source map {}: {error}",
+                                            file.name
+                                        ))
+                                    })?;
                                     continue;
                                 }
                                 for part in &file.structure.parts {
-                                    let core=file.code.get(part.start..part.end).ok_or_else(||crate::admission_parse::Refusal("invalid planned body range".into()))?;
-                                    crate::admission_parse::admit(&part.expected,core,module).map_err(|error|crate::admission_parse::Refusal(format!("file {} planned body: {}",file.name,error.0)))?;
+                                    let core =
+                                        file.code.get(part.start..part.end).ok_or_else(|| {
+                                            crate::admission_parse::Refusal(
+                                                "invalid planned body range".into(),
+                                            )
+                                        })?;
+                                    crate::admission_parse::admit(&part.expected, core, module)
+                                        .map_err(|error| {
+                                            crate::admission_parse::Refusal(format!(
+                                                "file {} planned body: {}",
+                                                file.name, error.0
+                                            ))
+                                        })?;
                                 }
                                 crate::admission_parse::parse_canonical(&file.code, module)
                                     .map_err(|refusal| {
@@ -352,16 +381,31 @@ impl Record {
         for batch in self.files.chunks(4) {
             let mut inputs = [None; 4];
             for (index, file) in batch.iter().enumerate() {
-                if file.sizes.measured(codec).is_none() { inputs[index] = Some(file.code.as_bytes()); }
+                if file.sizes.measured(codec).is_none() {
+                    inputs[index] = Some(file.code.as_bytes());
+                }
             }
-            let prepared = cache.prepare_batch(&inputs, codec, settings, crate::compression::Role::Exact, budget)?;
+            let prepared = cache.prepare_batch(
+                &inputs,
+                codec,
+                settings,
+                crate::compression::Role::Exact,
+                budget,
+            )?;
             for (index, file) in batch.iter().enumerate() {
                 budget.work(WorkKind::Codec, 1)?;
                 let size = match file.sizes.measured(codec) {
                     Some(size) => size,
                     None => {
-                        let size = cache.measure_prepared(owner, file.code.as_bytes(), codec, settings,
-                            crate::compression::Role::Exact, prepared[index], budget)?;
+                        let size = cache.measure_prepared(
+                            owner,
+                            file.code.as_bytes(),
+                            codec,
+                            settings,
+                            crate::compression::Role::Exact,
+                            prepared[index],
+                            budget,
+                        )?;
                         file.sizes.publish(codec, size)?
                     }
                 };
@@ -642,7 +686,11 @@ impl ArtifactArena {
             bound: false,
         }
     }
-    pub(super) fn configure_measurements(&mut self, config: &crate::config::CacheConfig, execution: crate::config::ExecutionConfig) {
+    pub(super) fn configure_measurements(
+        &mut self,
+        config: &crate::config::CacheConfig,
+        execution: crate::config::ExecutionConfig,
+    ) {
         self.measurements.get_mut().configure(config);
         self.measurements.get_mut().jobs = execution.jobs;
     }
@@ -883,19 +931,34 @@ impl ArtifactArena {
         // their strings, then one provenance visit and at most every tactic.
         // An already qualified immutable record needs no second parse.
         let mut work = 2 + TacticId::ALL.len() as u64;
-        if let CompilationContract::JavaScript { preserved_properties, .. } = policy.contract() {
-            work = work.checked_add((preserved_properties.len() as u64).checked_mul(2)
-                .ok_or(AllocationError::Capacity)?).ok_or(AllocationError::Capacity)?;
+        if let CompilationContract::JavaScript {
+            preserved_properties,
+            ..
+        } = policy.contract()
+        {
+            work = work
+                .checked_add(
+                    (preserved_properties.len() as u64)
+                        .checked_mul(2)
+                        .ok_or(AllocationError::Capacity)?,
+                )
+                .ok_or(AllocationError::Capacity)?;
             budget.work(WorkKind::Analysis, work)?;
             for name in preserved_properties {
-                let bytes = (name.len() as u64).checked_mul(2).ok_or(AllocationError::Capacity)?;
+                let bytes = (name.len() as u64)
+                    .checked_mul(2)
+                    .ok_or(AllocationError::Capacity)?;
                 budget.work(WorkKind::Analysis, bytes)?;
                 work = work.checked_add(bytes).ok_or(AllocationError::Capacity)?;
             }
         } else {
             return Err(CandidateError::NotJavaScript);
         }
-        Ok(QualificationCredit { arena: self.identity, policy_fingerprint: policy.fingerprint(), work })
+        Ok(QualificationCredit {
+            arena: self.identity,
+            policy_fingerprint: policy.fingerprint(),
+            work,
+        })
     }
 
     pub(super) fn requalify_prepared(
@@ -912,10 +975,19 @@ impl ArtifactArena {
         self.check_qualified(&qualified)?;
         let record = self.get(qualified.artifact.0)?;
         if !qualified.exact || !matches!(record.parsed.get(), Some(Ok(()))) {
-            return Err(CandidateError::Artifact("requalification requires a parsed, exactly qualified artifact"));
+            return Err(CandidateError::Artifact(
+                "requalification requires a parsed, exactly qualified artifact",
+            ));
         }
-        self.qualify(qualified.artifact, policy.contract(), policy, qualified.codec, runtime,
-            baseline, &mut AllocationBudget::prepaid_work(&mut credit.work))
+        self.qualify(
+            qualified.artifact,
+            policy.contract(),
+            policy,
+            qualified.codec,
+            runtime,
+            baseline,
+            &mut AllocationBudget::prepaid_work(&mut credit.work),
+        )
     }
 
     pub(super) fn qualify(

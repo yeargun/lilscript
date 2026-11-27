@@ -258,7 +258,10 @@ impl ProgramValues {
                         // incomplete call-set answer (for example undefined
                         // before a later caller supplies a callback).
                         if settled[cell.index()].is_some()
-                            || matches!(program.cells[cell.index()].binding, CellBinding::Parameter(_))
+                            || matches!(
+                                program.cells[cell.index()].binding,
+                                CellBinding::Parameter(_)
+                            )
                         {
                             work.push(Scratch, &mut readers[cell.index()], frozen.id())?;
                         }

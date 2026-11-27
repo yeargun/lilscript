@@ -176,7 +176,11 @@ impl Module {
         // Capture buffers keep their outer owner; this walk never grows them.
         let mut captures = captures;
         let mut reach = ReachTree {
-            bindings: phase.filled(AllocationClass::Retained, self.bindings.len(), facts::BindingUse::default())?,
+            bindings: phase.filled(
+                AllocationClass::Retained,
+                self.bindings.len(),
+                facts::BindingUse::default(),
+            )?,
             // Each node enters its result once, even if reached in both
             // strictness contexts. Admit those bounds once, before the walk.
             expressions: phase.vector(AllocationClass::Retained, self.expressions.len())?,
@@ -194,7 +198,9 @@ impl Module {
             row.external = true;
             row.implicit_write();
         }
-        for export in &self.exports { reach.bindings[export.binding.index()].external = true; }
+        for export in &self.exports {
+            reach.bindings[export.binding.index()].external = true;
+        }
         let mut regions = Vec::new();
         phase.push(
             AllocationClass::Scratch,
@@ -217,10 +223,24 @@ impl Module {
                 phase.work(Analysis, 1)?;
                 if seen == 0 {
                     match *statement {
-                        Statement::Let { binding, value: Some(value) } => reach.bindings[binding.index()].value(self, value),
-                        Statement::Function { binding, function } => reach.bindings[binding.index()].declaration(function),
-                        Statement::ForIn { binding, .. } | Statement::ForOf { binding, .. } => reach.bindings[binding.index()].implicit_write(),
-                        Statement::Try { catch: Some(Catch { binding: Some(binding), .. }), .. } => reach.bindings[binding.index()].implicit_write(),
+                        Statement::Let {
+                            binding,
+                            value: Some(value),
+                        } => reach.bindings[binding.index()].value(self, value),
+                        Statement::Function { binding, function } => {
+                            reach.bindings[binding.index()].declaration(function)
+                        }
+                        Statement::ForIn { binding, .. } | Statement::ForOf { binding, .. } => {
+                            reach.bindings[binding.index()].implicit_write()
+                        }
+                        Statement::Try {
+                            catch:
+                                Some(Catch {
+                                    binding: Some(binding),
+                                    ..
+                                }),
+                            ..
+                        } => reach.bindings[binding.index()].implicit_write(),
                         _ => {}
                     }
                 }
@@ -257,7 +277,10 @@ impl Module {
                 phase.reserve_vec(AllocationClass::Scratch, &mut regions, children)?;
                 statement.visit_regions(|child| regions.push((child, depth + 1, owner, strict)));
                 if let Statement::Function { function, .. } = statement {
-                    phase.work(Analysis, self.functions[function.index()].parameters.len() as u64)?;
+                    phase.work(
+                        Analysis,
+                        self.functions[function.index()].parameters.len() as u64,
+                    )?;
                     for parameter in &self.functions[function.index()].parameters {
                         reach.bindings[parameter.index()].parameter();
                     }
@@ -292,15 +315,19 @@ impl Module {
                         reach.expressions.push((id, at));
                         match *expression {
                             Expr::Binding(binding) => reach.bindings[binding.index()].mentions += 1,
-                            Expr::Assign { target, value } => if let Expr::Binding(binding) = self.expressions[target.index()] {
-                                let row = &mut reach.bindings[binding.index()];
-                                row.written = true;
-                                row.assignments += 1;
-                                row.value(self, value);
-                            },
-                            Expr::Call { callee, .. } => if let Expr::Binding(binding) = self.expressions[callee.index()] {
-                                reach.bindings[binding.index()].calls += 1;
-                            },
+                            Expr::Assign { target, value } => {
+                                if let Expr::Binding(binding) = self.expressions[target.index()] {
+                                    let row = &mut reach.bindings[binding.index()];
+                                    row.written = true;
+                                    row.assignments += 1;
+                                    row.value(self, value);
+                                }
+                            }
+                            Expr::Call { callee, .. } => {
+                                if let Expr::Binding(binding) = self.expressions[callee.index()] {
+                                    reach.bindings[binding.index()].calls += 1;
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -310,7 +337,10 @@ impl Module {
                         }
                     }
                     for function in expression.created_functions() {
-                        phase.work(Analysis, self.functions[function.index()].parameters.len() as u64)?;
+                        phase.work(
+                            Analysis,
+                            self.functions[function.index()].parameters.len() as u64,
+                        )?;
                         for parameter in &self.functions[function.index()].parameters {
                             reach.bindings[parameter.index()].parameter();
                         }

@@ -74,7 +74,15 @@ pub(crate) fn program(
         // `let{…}=<host modules>;`: foreign text, compared by kind.
         out.push(Canon::Pattern);
     }
-    let walk = Walk { module, member_imports:&[], lazy:&[], commonjs:false, module_root:false, root_activation:true, inline_loads:false };
+    let walk = Walk {
+        module,
+        member_imports: &[],
+        lazy: &[],
+        commonjs: false,
+        module_root: false,
+        root_activation: true,
+        inline_loads: false,
+    };
     for statement in &module.regions[module.root.index()].statements {
         out.push(walk.statement(statement));
     }
@@ -88,7 +96,7 @@ pub(crate) fn program(
 struct Walk<'a> {
     module: &'a Module,
     member_imports: &'a [BindingId],
-    lazy: &'a [(u32,String)],
+    lazy: &'a [(u32, String)],
     commonjs: bool,
     module_root: bool,
     root_activation: bool,
@@ -97,23 +105,48 @@ struct Walk<'a> {
 
 /// A planned file's source-owned statements, independently of wrapper text.
 /// Import reads and lazy links are part of its explicit delivery recipe.
-pub(super) fn planned_core_digest(module:&Module, statements:&[u32], member_imports:&[BindingId],
-    lazy:&[(u32,String)], commonjs:bool, module_root:bool, inline_loads:bool, hoist:bool) -> StructureDigest {
-    let walk=Walk{module,member_imports,lazy,commonjs,module_root,root_activation:true,inline_loads};
-    let root=&module.regions[module.root.index()].statements;
-    admission_parse::digest(&admission_parse::statement_list(statements.iter().map(|&index| {
-        let statement = &root[index as usize];
-        if hoist {
-            if let Statement::Let { binding, value: Some(value) } = *statement {
-                if module.settled.get(binding.index()).copied().flatten() == Some(0) {
-                    if let Expr::Function(function) = module.expressions[value.index()] {
-                        return walk.statement(&Statement::Function { binding, function });
+pub(super) fn planned_core_digest(
+    module: &Module,
+    statements: &[u32],
+    member_imports: &[BindingId],
+    lazy: &[(u32, String)],
+    commonjs: bool,
+    module_root: bool,
+    inline_loads: bool,
+    hoist: bool,
+) -> StructureDigest {
+    let walk = Walk {
+        module,
+        member_imports,
+        lazy,
+        commonjs,
+        module_root,
+        root_activation: true,
+        inline_loads,
+    };
+    let root = &module.regions[module.root.index()].statements;
+    admission_parse::digest(&admission_parse::statement_list(
+        statements
+            .iter()
+            .map(|&index| {
+                let statement = &root[index as usize];
+                if hoist {
+                    if let Statement::Let {
+                        binding,
+                        value: Some(value),
+                    } = *statement
+                    {
+                        if module.settled.get(binding.index()).copied().flatten() == Some(0) {
+                            if let Expr::Function(function) = module.expressions[value.index()] {
+                                return walk.statement(&Statement::Function { binding, function });
+                            }
+                        }
                     }
                 }
-            }
-        }
-        walk.statement(statement)
-    }).collect()))
+                walk.statement(statement)
+            })
+            .collect(),
+    ))
 }
 
 fn unary(op: Unary) -> &'static str {
@@ -280,7 +313,10 @@ impl Walk<'_> {
     }
 
     fn function(&self, id: FunctionId) -> CanonFunction {
-        let walk=Self{root_activation:self.root_activation && self.module.functions[id.index()].arrow,..*self};
+        let walk = Self {
+            root_activation: self.root_activation && self.module.functions[id.index()].arrow,
+            ..*self
+        };
         walk.function_inner(id)
     }
     fn function_inner(&self, id: FunctionId) -> CanonFunction {
@@ -328,9 +364,12 @@ impl Walk<'_> {
                     Canon::member(self.chain(*object, link), key)
                 }
             }
-            Expr::Call { callee, arguments, .. } => {
-                Canon::Call(Box::new(self.chain(*callee, link)), self.expressions(arguments))
-            }
+            Expr::Call {
+                callee, arguments, ..
+            } => Canon::Call(
+                Box::new(self.chain(*callee, link)),
+                self.expressions(arguments),
+            ),
             _ => self.expression(id),
         }
     }
@@ -344,7 +383,10 @@ impl Walk<'_> {
         {
             let chain = match &self.module.expressions[id.index()] {
                 Expr::Conditional { yes, no, .. } => {
-                    if matches!(self.module.expressions[yes.index()], Expr::Literal(Literal::Undefined)) {
+                    if matches!(
+                        self.module.expressions[yes.index()],
+                        Expr::Literal(Literal::Undefined)
+                    ) {
                         *no
                     } else {
                         *yes
@@ -365,13 +407,18 @@ impl Walk<'_> {
                 }
             }
             Expr::Literal(_) => Canon::Lit,
-            Expr::Binding(binding) => if self.member_imports.binary_search(binding).is_ok() {
-                Canon::member(Canon::Ident,None)
-            } else {Canon::Ident},
+            Expr::Binding(binding) => {
+                if self.member_imports.binary_search(binding).is_ok() {
+                    Canon::member(Canon::Ident, None)
+                } else {
+                    Canon::Ident
+                }
+            }
             Expr::Host(host) if host.kind == crate::catalog::HostKind::ModuleUrl => {
                 if self.commonjs {
                     let require = Canon::Call(Box::new(Canon::Ident), vec![Canon::Lit]);
-                    let url = Canon::Call(Box::new(Canon::member(require, None)), vec![Canon::Ident]);
+                    let url =
+                        Canon::Call(Box::new(Canon::member(require, None)), vec![Canon::Ident]);
                     Canon::member(url, None)
                 } else {
                     Canon::member(Canon::Other("import-meta"), None)
@@ -382,7 +429,13 @@ impl Walk<'_> {
                 .split('.')
                 .skip(1)
                 .fold(Canon::Ident, |object, _| Canon::member(object, None)),
-            Expr::This => if self.root_activation && self.module_root {Canon::Lit} else {Canon::This},
+            Expr::This => {
+                if self.root_activation && self.module_root {
+                    Canon::Lit
+                } else {
+                    Canon::This
+                }
+            }
             Expr::Regex(_) => Canon::Regex,
             Expr::Unary { op, value } => Canon::unary(unary(*op), self.expression(*value)),
             // `|0` is reduced away by the form, printed or not.
@@ -419,14 +472,27 @@ impl Walk<'_> {
                 };
                 Canon::member(self.expression(*object), key)
             }
-            Expr::Call { callee, arguments, .. }
-                if self.module.print_forms.as_ref().is_some_and(|forms| forms.spread[id.index()]) =>
+            Expr::Call {
+                callee, arguments, ..
+            } if self
+                .module
+                .print_forms
+                .as_ref()
+                .is_some_and(|forms| forms.spread[id.index()]) =>
             {
-                let (sources, entries) = self.module.spread_assign(*callee, arguments).expect("proved spread form");
+                let (sources, entries) = self
+                    .module
+                    .spread_assign(*callee, arguments)
+                    .expect("proved spread form");
                 Canon::Object(
                     sources
                         .iter()
-                        .map(|source| (Some(Canon::Other("spread-key")), Canon::Spread(Box::new(self.expression(*source)))))
+                        .map(|source| {
+                            (
+                                Some(Canon::Other("spread-key")),
+                                Canon::Spread(Box::new(self.expression(*source))),
+                            )
+                        })
                         .chain(entries.iter().map(|(key, value)| {
                             let key = match key {
                                 Property::Named(_) => None,
@@ -505,19 +571,56 @@ impl Walk<'_> {
                 Canon::Yield(*delegate, Some(Box::new(self.expression(*value))))
             }
             Expr::LoadModule {
-                module, members, promise, string, ..
+                module,
+                members,
+                promise,
+                string,
+                ..
             } => {
-                if self.inline_loads || self.lazy.iter().any(|(loaded,_)|loaded==module) {
-                    let arrow=|parameters, value| Canon::Function(Box::new(CanonFunction {
-                        arrow:true,asynchronous:false,generator:false,strict:false,
-                        parameters:vec![None;parameters],rest:false,body:vec![Canon::Return(Some(Box::new(value)))],
-                    }));
-                    let loaded=if self.commonjs || self.inline_loads {
-                        let resolve=Canon::Call(Box::new(Canon::member(self.expression(*promise),None)),vec![]);
-                        Canon::Call(Box::new(Canon::member(resolve,None)),vec![arrow(0,Canon::Call(Box::new(Canon::Ident),vec![Canon::Lit]))])
-                    } else {Canon::ImportCall(Box::new(Canon::Lit))};
-                    let error=Canon::Object(vec![(None,Canon::Lit),(None,Canon::Call(Box::new(self.expression(*string)),vec![Canon::Ident]))]);
-                    return Canon::Call(Box::new(Canon::member(loaded,None)),vec![arrow(1,Canon::Call(Box::new(Canon::member(self.expression(*promise),None)),vec![error]))]);
+                if self.inline_loads || self.lazy.iter().any(|(loaded, _)| loaded == module) {
+                    let arrow = |parameters, value| {
+                        Canon::Function(Box::new(CanonFunction {
+                            arrow: true,
+                            asynchronous: false,
+                            generator: false,
+                            strict: false,
+                            parameters: vec![None; parameters],
+                            rest: false,
+                            body: vec![Canon::Return(Some(Box::new(value)))],
+                        }))
+                    };
+                    let loaded = if self.commonjs || self.inline_loads {
+                        let resolve = Canon::Call(
+                            Box::new(Canon::member(self.expression(*promise), None)),
+                            vec![],
+                        );
+                        Canon::Call(
+                            Box::new(Canon::member(resolve, None)),
+                            vec![arrow(
+                                0,
+                                Canon::Call(Box::new(Canon::Ident), vec![Canon::Lit]),
+                            )],
+                        )
+                    } else {
+                        Canon::ImportCall(Box::new(Canon::Lit))
+                    };
+                    let error = Canon::Object(vec![
+                        (None, Canon::Lit),
+                        (
+                            None,
+                            Canon::Call(Box::new(self.expression(*string)), vec![Canon::Ident]),
+                        ),
+                    ]);
+                    return Canon::Call(
+                        Box::new(Canon::member(loaded, None)),
+                        vec![arrow(
+                            1,
+                            Canon::Call(
+                                Box::new(Canon::member(self.expression(*promise), None)),
+                                vec![error],
+                            ),
+                        )],
+                    );
                 }
                 // A single file has no lazy chunk: the namespace is
                 // `P.resolve({})`, or `P.resolve().then(()=>({…}))` a turn later.

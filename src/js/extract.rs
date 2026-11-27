@@ -136,9 +136,19 @@ impl<'a> Output<'a> {
         self.hosts = hosts;
     }
 
-    pub(crate) fn set_sources(&mut self, sources: Option<&'a crate::source_maps::Sources>) -> Result<(), OutputError> {
-        if self.module.delivery.as_ref().is_some_and(|plan| plan.container.source_maps != crate::config::SourceMaps::Off) {
-            self.sources = Some(sources.ok_or(OutputError::Invalid("source maps require retained frontend source inputs"))?);
+    pub(crate) fn set_sources(
+        &mut self,
+        sources: Option<&'a crate::source_maps::Sources>,
+    ) -> Result<(), OutputError> {
+        if self
+            .module
+            .delivery
+            .as_ref()
+            .is_some_and(|plan| plan.container.source_maps != crate::config::SourceMaps::Off)
+        {
+            self.sources = Some(sources.ok_or(OutputError::Invalid(
+                "source maps require retained frontend source inputs",
+            ))?);
         }
         Ok(())
     }
@@ -221,9 +231,7 @@ impl<'a> Output<'a> {
             .map_err(|error| match error {
                 print::PrintError::Admission(error) => OutputError::Admission(error),
                 print::PrintError::ByteLimit => OutputError::ByteLimit,
-                print::PrintError::Container(reason) => {
-                    OutputError::Invalid(reason)
-                }
+                print::PrintError::Container(reason) => OutputError::Invalid(reason),
             })
         })();
         // Lazy Basis caches already installed by this render stay live even if
@@ -363,13 +371,13 @@ impl<'a> Output<'a> {
                         .map_err(|error| match error {
                             print::PrintError::Admission(error) => OutputError::Admission(error),
                             print::PrintError::ByteLimit => OutputError::ByteLimit,
-                            print::PrintError::Container(reason) => {
-                                OutputError::Invalid(reason)
-                            }
+                            print::PrintError::Container(reason) => OutputError::Invalid(reason),
                         })?;
                         used = used
                             .checked_add(text.len())
-                            .and_then(|used| used.checked_add(text.map.as_ref().map_or(0, String::len)))
+                            .and_then(|used| {
+                                used.checked_add(text.map.as_ref().map_or(0, String::len))
+                            })
                             .ok_or(AllocationError::Capacity)?;
                         texts.push(text);
                     }
@@ -411,25 +419,48 @@ impl<'a> Output<'a> {
                 // index remains stable. Maps count as bytes, not runtime requests.
                 let count = texts.len();
                 for index in 0..count {
-                    let Some(map) = texts[index].map.take() else { continue; };
+                    let Some(map) = texts[index].map.take() else {
+                        continue;
+                    };
                     let mut name = render.string(Retained, &file_names[index])?;
                     render.push_str(Retained, &mut name, ".map")?;
                     if file_names.iter().any(|existing| *existing == name) {
-                        return Err(OutputError::Invalid("a source-map filename collides with a JavaScript filename"));
+                        return Err(OutputError::Invalid(
+                            "a source-map filename collides with a JavaScript filename",
+                        ));
                     }
-                    let map_index = u32::try_from(texts.len()).map_err(|_| AllocationError::Capacity)?;
+                    let map_index =
+                        u32::try_from(texts.len()).map_err(|_| AllocationError::Capacity)?;
                     let label = render.copy_slice(Retained, &layout.files[index].label)?;
                     let modules = render.copy_slice(Retained, &layout.files[index].modules)?;
-                    render.push(Retained, &mut layout.files, delivery::LayoutFile {
-                        role: delivery::FileRole::SourceMap(index as u32), label, modules,
-                        anchored: false, imports: Vec::new(), dynamic: Vec::new(),
-                    })?;
+                    render.push(
+                        Retained,
+                        &mut layout.files,
+                        delivery::LayoutFile {
+                            role: delivery::FileRole::SourceMap(index as u32),
+                            label,
+                            modules,
+                            anchored: false,
+                            imports: Vec::new(),
+                            dynamic: Vec::new(),
+                        },
+                    )?;
                     for entry in &mut layout.entries {
                         render.work(WorkKind::Render, entry.closure.len() as u64)?;
-                        if entry.closure.contains(&(index as u32)) { render.push(Retained, &mut entry.closure, map_index)?; }
+                        if entry.closure.contains(&(index as u32)) {
+                            render.push(Retained, &mut entry.closure, map_index)?;
+                        }
                     }
                     render.push(Retained, &mut file_names, name)?;
-                    render.push(Retained, &mut texts, print::PlannedText { code: map, structure: print::PlannedStructure::default(), map: None })?;
+                    render.push(
+                        Retained,
+                        &mut texts,
+                        print::PlannedText {
+                            code: map,
+                            structure: print::PlannedStructure::default(),
+                            map: None,
+                        },
+                    )?;
                 }
                 let containers = crate::output_budget::vector_bytes(&file_names)?
                     .checked_add(crate::output_budget::vector_bytes(&texts)?)
@@ -440,7 +471,9 @@ impl<'a> Output<'a> {
                     .checked_add(crate::output_budget::vector_bytes(&files)?)
                     .ok_or(AllocationError::Capacity)?;
                 for (name, code) in file_names.into_iter().zip(texts) {
-                    bytes = bytes.checked_add(code.structure.heap_bytes()?).ok_or(AllocationError::Capacity)?;
+                    bytes = bytes
+                        .checked_add(code.structure.heap_bytes()?)
+                        .ok_or(AllocationError::Capacity)?;
                     bytes = bytes
                         .checked_add(name.capacity() as u64)
                         .and_then(|sum| sum.checked_add(code.code.capacity() as u64))
@@ -476,7 +509,9 @@ impl Module {
                 .is_some_and(|source| self.carried.iter().any(|carried| carried == source))
         });
         if imported
-            && policy.delivery().is_none_or(|delivery| delivery.format != crate::config::JavaScriptFormat::Cjs)
+            && policy
+                .delivery()
+                .is_none_or(|delivery| delivery.format != crate::config::JavaScriptFormat::Cjs)
             && policy.javascript_contract().is_some_and(|contract| {
                 contract.execution != crate::compilation_contract::JavaScriptExecution::Module
             })
@@ -603,10 +638,20 @@ fn drop_strings(
     budget.release(class, bytes)
 }
 
-fn drop_planned_texts(values:Vec<print::PlannedText>,class:AllocationClass,budget:&mut AllocationBudget<'_>) -> Result<(),AllocationError> {
-    let bytes=crate::output_budget::vector_bytes(&values)?;
-    for value in values {let capacity=value.code.capacity() as u64 + value.structure.heap_bytes()? + value.map.as_ref().map_or(0, |map| map.capacity() as u64);drop(value);budget.release(class,capacity)?;}
-    budget.release(class,bytes)
+fn drop_planned_texts(
+    values: Vec<print::PlannedText>,
+    class: AllocationClass,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), AllocationError> {
+    let bytes = crate::output_budget::vector_bytes(&values)?;
+    for value in values {
+        let capacity = value.code.capacity() as u64
+            + value.structure.heap_bytes()?
+            + value.map.as_ref().map_or(0, |map| map.capacity() as u64);
+        drop(value);
+        budget.release(class, capacity)?;
+    }
+    budget.release(class, bytes)
 }
 
 /// Each file's hex SHA-256 over its text printed with provisional names and
@@ -629,7 +674,8 @@ fn content_hashes(
             hash.update(text.as_bytes());
             if let Some(map) = &text.map {
                 budget.work(WorkKind::Render, map.len() as u64)?;
-                hash.update([0]); hash.update(map.as_bytes());
+                hash.update([0]);
+                hash.update(map.as_bytes());
             }
             own.push(hash.finalize());
         }

@@ -260,7 +260,9 @@ pub(crate) fn statement_list(mut statements: Vec<Canon>) -> Vec<Canon> {
             first -= 1;
         }
         if first + 1 < statements.len() {
-            let Some(Canon::Return(Some(returned))) = statements.pop() else { unreachable!() };
+            let Some(Canon::Return(Some(returned))) = statements.pop() else {
+                unreachable!()
+            };
             let mut items: Vec<Canon> = statements
                 .drain(first..)
                 .map(|statement| match statement {
@@ -425,13 +427,19 @@ fn write(canon: &Canon, out: &mut Vec<u8>) {
             option(out, key.as_deref());
         }
         Canon::OptionalMember(object, key) => {
-            tag(out, 41);write(object,out);option(out,key.as_deref());
+            tag(out, 41);
+            write(object, out);
+            option(out, key.as_deref());
         }
         Canon::Chain(links) => {
-            tag(out, 43);write(links,out);
+            tag(out, 43);
+            write(links, out);
         }
-        Canon::LogicalAssign(operator,target,value) => {
-            tag(out,42);text(out,operator);write(target,out);write(value,out);
+        Canon::LogicalAssign(operator, target, value) => {
+            tag(out, 42);
+            text(out, operator);
+            write(target, out);
+            write(value, out);
         }
         Canon::Sequence(values) => {
             tag(out, 29);
@@ -889,7 +897,10 @@ fn oxc_chain_call(call: &oxc_ast::ast::CallExpression<'_>) -> Canon {
     if call.optional {
         Canon::Other("optional-call")
     } else {
-        Canon::Call(Box::new(oxc_chain_link(&call.callee)), oxc_arguments(&call.arguments))
+        Canon::Call(
+            Box::new(oxc_chain_link(&call.callee)),
+            oxc_arguments(&call.arguments),
+        )
     }
 }
 fn oxc_chain_static(member: &oxc_ast::ast::StaticMemberExpression<'_>) -> Canon {
@@ -964,8 +975,8 @@ fn oxc_expression(expression: &Expression<'_>) -> Canon {
             let operator = assignment.operator;
             if operator == oxc_ast::ast::AssignmentOperator::Assign {
                 Canon::Assign(Box::new(target), Box::new(value))
-            } else if let Some(logical)=operator.to_logical_operator() {
-                Canon::LogicalAssign(logical.as_str(),Box::new(target),Box::new(value))
+            } else if let Some(logical) = operator.to_logical_operator() {
+                Canon::LogicalAssign(logical.as_str(), Box::new(target), Box::new(value))
             } else {
                 let binary = operator
                     .to_binary_operator()
@@ -1024,8 +1035,10 @@ fn oxc_expression(expression: &Expression<'_>) -> Canon {
         Expression::ChainExpression(chain) => Canon::Chain(Box::new(match &chain.expression {
             oxc_ast::ast::ChainElement::CallExpression(call) => oxc_chain_call(call),
             oxc_ast::ast::ChainElement::StaticMemberExpression(member) => oxc_chain_static(member),
-            oxc_ast::ast::ChainElement::ComputedMemberExpression(member) => oxc_chain_computed(member),
-            _=>Canon::Other("chain"),
+            oxc_ast::ast::ChainElement::ComputedMemberExpression(member) => {
+                oxc_chain_computed(member)
+            }
+            _ => Canon::Other("chain"),
         })),
         Expression::ClassExpression(class) => {
             let mut methods = Vec::new();

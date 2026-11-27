@@ -56,17 +56,23 @@ pub(super) fn carries_product(
 /// Nullable ABI metadata is distinct from the product-layout predicate. Shared
 /// validators must not mistake an optional primitive for a value struct.
 pub(super) fn carries_absence(
-    program: &Program<'_>, ty: &Type<'_>, budget: &mut AllocationBudget<'_>,
+    program: &Program<'_>,
+    ty: &Type<'_>,
+    budget: &mut AllocationBudget<'_>,
 ) -> Result<bool, FormationError> {
     use crate::check::type_payload::{measure_payload, Payload, PayloadError};
-    if !program.absence_abi { return Ok(false); }
+    if !program.absence_abi {
+        return Ok(false);
+    }
     let mut found = false;
     let measured = measure_payload(Payload::Type(ty), budget, |node| {
         if let Payload::Type(Type::Nullable(inner)) = node {
-            found |= program.source_contract.unified_absence() || inner.boundary != crate::check::AbsencePin::Auto;
+            found |= program.source_contract.unified_absence()
+                || inner.boundary != crate::check::AbsencePin::Auto;
         }
         if let Payload::Signature(signature) = node {
-            found |= program.source_contract.unified_absence() && signature.params.iter().any(|p| p.optional);
+            found |= program.source_contract.unified_absence()
+                && signature.params.iter().any(|p| p.optional);
         }
         Ok::<_, std::convert::Infallible>(())
     });
@@ -100,11 +106,27 @@ pub(super) fn identity_signature(contract: &JavaScriptCompilationContract, ty: &
 /// product, enum or callable to adapt and, outgoing, no absence to pin.
 fn plain_crossing(ty: &Type<'_>, incoming: bool) -> bool {
     match ty {
-        Type::Int | Type::Float | Type::String | Type::Bool | Type::Void | Type::Null
-        | Type::Dynamic | Type::Unknown | Type::Regex | Type::Symbol | Type::ArrayBuffer
-        | Type::SharedArrayBuffer | Type::Int8Array | Type::Uint8Array
-        | Type::Uint8ClampedArray | Type::Int16Array | Type::Uint16Array | Type::Int32Array
-        | Type::Uint32Array | Type::Float32Array | Type::Float64Array => true,
+        Type::Int
+        | Type::Float
+        | Type::String
+        | Type::Bool
+        | Type::Void
+        | Type::Null
+        | Type::Dynamic
+        | Type::Unknown
+        | Type::Regex
+        | Type::Symbol
+        | Type::ArrayBuffer
+        | Type::SharedArrayBuffer
+        | Type::Int8Array
+        | Type::Uint8Array
+        | Type::Uint8ClampedArray
+        | Type::Int16Array
+        | Type::Uint16Array
+        | Type::Int32Array
+        | Type::Uint32Array
+        | Type::Float32Array
+        | Type::Float64Array => true,
         Type::Array(element) | Type::Set(element) | Type::Record(element) => {
             !matches!(**element, Type::Nullable(_)) && plain_crossing(element, incoming)
         }
@@ -140,9 +162,16 @@ pub(super) fn adaptable(
     if let Type::Union(members) = ty {
         for (index, member) in members.iter().enumerate() {
             budget.work(WorkKind::Analysis, index as u64 + 1)?;
-            let Some(category) = union_category(member) else { return Ok(false); };
-            if members[..index].iter().any(|prior| union_category(prior) == Some(category))
-                || !adaptable(program, member, depth + 1, budget)? { return Ok(false); }
+            let Some(category) = union_category(member) else {
+                return Ok(false);
+            };
+            if members[..index]
+                .iter()
+                .any(|prior| union_category(prior) == Some(category))
+                || !adaptable(program, member, depth + 1, budget)?
+            {
+                return Ok(false);
+            }
         }
         return Ok(true);
     }
@@ -222,7 +251,9 @@ pub(super) fn adaptable_export(
         let callable = if let Some(signature) = parameter.ty.callable_signature() {
             adaptable_callable(program, signature, budget)?
                 && call_only_parameter(program, unit, position, budget)?
-        } else { false };
+        } else {
+            false
+        };
         if parameter.passing != ParameterPassing::Value
             || !(element_array || callable || adaptable(program, &parameter.ty, 0, budget)?)
         {
@@ -237,20 +268,27 @@ pub(super) fn adaptable_export(
 /// Captures and aliases may cross nested bodies, including returned closures,
 /// as long as the callback itself never escapes. Reassignment/defaults supply
 /// the same checked private calling convention; this proves no purity property.
-fn call_only_parameter(program: &Program<'_>, unit: UnitId, position: usize,
-    budget: &mut AllocationBudget<'_>) -> Result<bool, FormationError> {
+fn call_only_parameter(
+    program: &Program<'_>,
+    unit: UnitId,
+    position: usize,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<bool, FormationError> {
     let data = program.units[unit.index()].data();
-    let Some(&parameter) = data.parameters.get(position) else { return Ok(false); };
+    let Some(&parameter) = data.parameters.get(position) else {
+        return Ok(false);
+    };
     let mut scope = budget.scope();
     let mut aliases = scope.vector(AllocationClass::Scratch, 0)?;
-    let loaded_cell = |data: &UnitData, value: ValueId| {
-        match data.operations[data.values[value.index()].definition.index()].kind {
-            OperationKind::Load(place) => match data.places[place.index()] {
-                Place::Cell(cell) => Some(cell),
-                _ => None,
-            },
+    let loaded_cell = |data: &UnitData, value: ValueId| match data.operations
+        [data.values[value.index()].definition.index()]
+    .kind
+    {
+        OperationKind::Load(place) => match data.places[place.index()] {
+            Place::Cell(cell) => Some(cell),
             _ => None,
-        }
+        },
+        _ => None,
     };
     // Build direct initializer edges once. A child's alias may precede its
     // parent's initializer in the unit table, so source-order scanning cannot
@@ -260,15 +298,22 @@ fn call_only_parameter(program: &Program<'_>, unit: UnitId, position: usize,
         for operation in &data.operations {
             scope.work(WorkKind::Analysis, 1)?;
             if let OperationKind::Initialize(to) = operation.kind {
-                if let Some(from) = data.operands(operation.operands).unwrap().first()
-                    .and_then(|&value| loaded_cell(data, value)) {
+                if let Some(from) = data
+                    .operands(operation.operands)
+                    .unwrap()
+                    .first()
+                    .and_then(|&value| loaded_cell(data, value))
+                {
                     scope.push(AllocationClass::Scratch, &mut aliases, (from, to))?;
                 }
             }
         }
     }
     let search_work = u64::from(usize::BITS - aliases.len().leading_zeros()) + 1;
-    scope.work(WorkKind::Analysis, (aliases.len() as u64).saturating_mul(search_work))?;
+    scope.work(
+        WorkKind::Analysis,
+        (aliases.len() as u64).saturating_mul(search_work),
+    )?;
     aliases.sort_unstable();
     let mut tracked = scope.vector(AllocationClass::Scratch, program.cells.len())?;
     scope.work(WorkKind::Analysis, program.cells.len() as u64)?;
@@ -280,13 +325,20 @@ fn call_only_parameter(program: &Program<'_>, unit: UnitId, position: usize,
     while cursor < pending.len() {
         let cell = pending[cursor];
         cursor += 1;
-        if program.units[program.cells[cell.index()].owner.index()].data().kind
-            == UnitKind::ModuleInitialization { return Ok(false); }
+        if program.units[program.cells[cell.index()].owner.index()]
+            .data()
+            .kind
+            == UnitKind::ModuleInitialization
+        {
+            return Ok(false);
+        }
         scope.work(WorkKind::Analysis, search_work)?;
         let start = aliases.partition_point(|&(from, _)| from < cell);
         for &(from, to) in &aliases[start..] {
             scope.work(WorkKind::Analysis, 1)?;
-            if from != cell { break; }
+            if from != cell {
+                break;
+            }
             if !tracked[to.index()] {
                 tracked[to.index()] = true;
                 scope.push(AllocationClass::Scratch, &mut pending, to)?;
@@ -295,23 +347,42 @@ fn call_only_parameter(program: &Program<'_>, unit: UnitId, position: usize,
     }
     for unit in &program.units {
         let data = unit.data();
-        let loads = |value: ValueId| loaded_cell(data, value).is_some_and(|cell| tracked[cell.index()]);
+        let loads =
+            |value: ValueId| loaded_cell(data, value).is_some_and(|cell| tracked[cell.index()]);
         for operation in &data.operations {
             let operands = data.operands(operation.operands).unwrap();
             scope.work(WorkKind::Analysis, operands.len() as u64 + 1)?;
             if !matches!(operation.kind, OperationKind::Initialize(cell) if tracked[cell.index()])
-                && !matches!(operation.kind, OperationKind::IsUndefined { parameter: Some(_), .. })
-                && operands.iter().any(|&value| loads(value)) { return Ok(false); }
+                && !matches!(
+                    operation.kind,
+                    OperationKind::IsUndefined {
+                        parameter: Some(_),
+                        ..
+                    }
+                )
+                && operands.iter().any(|&value| loads(value))
+            {
+                return Ok(false);
+            }
             if let OperationKind::Call(call) = operation.kind {
                 let call = &data.calls[call.index()];
                 // Only ordinary callable invocation may consume the adapter.
                 if matches!(call.target, CallTarget::Intrinsic { receiver: Some(value), .. }
-                    if loads(value)) { return Ok(false); }
+                    if loads(value))
+                {
+                    return Ok(false);
+                }
                 for argument in data.arguments(call.arguments).unwrap() {
                     scope.work(WorkKind::Analysis, 1)?;
                     match *argument {
-                        CallArgument::Value(value) | CallArgument::Spread(value) if loads(value) => return Ok(false),
-                        CallArgument::Reference(place) if matches!(data.places[place.index()], Place::Cell(cell) if tracked[cell.index()]) => return Ok(false),
+                        CallArgument::Value(value) | CallArgument::Spread(value)
+                            if loads(value) =>
+                        {
+                            return Ok(false)
+                        }
+                        CallArgument::Reference(place) if matches!(data.places[place.index()], Place::Cell(cell) if tracked[cell.index()]) => {
+                            return Ok(false)
+                        }
                         _ => {}
                     }
                 }
@@ -321,15 +392,22 @@ fn call_only_parameter(program: &Program<'_>, unit: UnitId, position: usize,
             scope.work(WorkKind::Analysis, 1)?;
             match *place {
                 Place::Member { receiver, .. } | Place::ClassField { receiver, .. }
-                    if loads(receiver) => return Ok(false),
-                Place::Index { receiver, key } if loads(receiver) || loads(key) => return Ok(false),
+                    if loads(receiver) =>
+                {
+                    return Ok(false)
+                }
+                Place::Index { receiver, key } if loads(receiver) || loads(key) => {
+                    return Ok(false)
+                }
                 Place::Value(value) if loads(value) => return Ok(false),
                 _ => {}
             }
         }
         for region in &data.regions {
             scope.work(WorkKind::Analysis, 1)?;
-            if region.result.is_some_and(loads) { return Ok(false); }
+            if region.result.is_some_and(loads) {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -405,9 +483,17 @@ fn read_only_array(
     }
     let loads = |value: ValueId| loads_any(&cells, value);
     let effect_context = effects::Context {
-        program, unit, data, graph: None, summaries: None,
+        program,
+        unit,
+        data,
+        graph: None,
+        summaries: None,
     };
-    let effect_values = effects::DomainFacts { data, domains: &[], roots: &[] };
+    let effect_values = effects::DomainFacts {
+        data,
+        domains: &[],
+        roots: &[],
+    };
     for operation in &data.operations {
         let operands = data.operands(operation.operands).unwrap_or(&[]);
         budget.work(WorkKind::Analysis, operands.len() as u64 + 1)?;
@@ -416,14 +502,23 @@ fn read_only_array(
         // alias while this body keeps reading its decoded snapshot. Ask the
         // shared effect owner; no private syntactic callee/purity whitelist.
         let effect = effects::operation_effects(&effect_context, &effect_values, operation);
-        if effect.runs_user_code || effect.reenters || effect.suspends || effect.obligated()
-            || effect.writes.intersects(effects::Regions::OBSERVABLE) {
+        if effect.runs_user_code
+            || effect.reenters
+            || effect.suspends
+            || effect.obligated()
+            || effect.writes.intersects(effects::Regions::OBSERVABLE)
+        {
             return Ok(false);
         }
         // A trusted dynamic view can introduce a public codec whose getters
         // run at this boundary, although the source view itself is inert.
         // Such values must not reenter a snapshot-array body either.
-        if operation.result.is_some_and(|value| matches!(program.types[data.values[value.index()].ty.index()], Type::Dynamic | Type::Unknown)) {
+        if operation.result.is_some_and(|value| {
+            matches!(
+                program.types[data.values[value.index()].ty.index()],
+                Type::Dynamic | Type::Unknown
+            )
+        }) {
             return Ok(false);
         }
         let admitted = match operation.kind {
@@ -506,9 +601,15 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         value: js::ExprId,
         incoming: bool,
     ) -> Result<js::ExprId, FormationError> {
-        let value = if incoming { self.enum_crossing(ty, value)? } else { value };
+        let value = if incoming {
+            self.enum_crossing(ty, value)?
+        } else {
+            value
+        };
         if ty.callable_signature().is_some()
-            && (carries_product(ty, self.budget)? || carries_absence(self.program, ty, self.budget)?) {
+            && (carries_product(ty, self.budget)?
+                || carries_absence(self.program, ty, self.budget)?)
+        {
             return self.public_callable_type(ty, value, incoming);
         }
         // A read-only array parameter of structs decodes each element once,
@@ -532,17 +633,35 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
             }
         }
         if let Type::Nullable(_) = ty {
-            if carries_product(ty, self.budget)? || carries_absence(self.program, ty, self.budget)? {
-                if !incoming && !carries_product(ty, self.budget)?
-                    && self.contract.ecmascript.allows(JsSyntaxFeature::NullishCoalescing) {
-                    let Type::Nullable(inner) = ty else { unreachable!() };
-                    let right = self.literal(if inner.boundary == crate::check::AbsencePin::Undefined {
-                        js::Literal::Undefined
-                    } else { js::Literal::Null })?;
-                    return self.expression(js::Expr::Binary { op: js::Binary::Nullish, left: value, right });
+            if carries_product(ty, self.budget)? || carries_absence(self.program, ty, self.budget)?
+            {
+                if !incoming
+                    && !carries_product(ty, self.budget)?
+                    && self
+                        .contract
+                        .ecmascript
+                        .allows(JsSyntaxFeature::NullishCoalescing)
+                {
+                    let Type::Nullable(inner) = ty else {
+                        unreachable!()
+                    };
+                    let right =
+                        self.literal(if inner.boundary == crate::check::AbsencePin::Undefined {
+                            js::Literal::Undefined
+                        } else {
+                            js::Literal::Null
+                        })?;
+                    return self.expression(js::Expr::Binary {
+                        op: js::Binary::Nullish,
+                        left: value,
+                        right,
+                    });
                 }
-                if incoming && !carries_product(ty, self.budget)?
-                    && self.contract.checks != crate::compilation_contract::PreconditionChecks::Development {
+                if incoming
+                    && !carries_product(ty, self.budget)?
+                    && self.contract.checks
+                        != crate::compilation_contract::PreconditionChecks::Development
+                {
                     return Ok(value);
                 }
                 let codec = self.public_codec(ty, incoming)?;
@@ -560,8 +679,14 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         if matches!(ty, Type::Union(_)) && carries_product(ty, self.budget)? {
             let codec = self.public_codec(ty, incoming)?;
             let callee = self.reference(codec)?;
-            let arguments = self.budget.copy_slice(AllocationClass::Retained, &[value])?;
-            return self.expression(js::Expr::Call { callee, arguments, invocation: Invocation::Value });
+            let arguments = self
+                .budget
+                .copy_slice(AllocationClass::Retained, &[value])?;
+            return self.expression(js::Expr::Call {
+                callee,
+                arguments,
+                invocation: Invocation::Value,
+            });
         }
         let Some(definition) = super::super::schema::struct_definition(self.program, ty) else {
             return Ok(value);
@@ -625,11 +750,14 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         binding: js::BindingId,
     ) -> Result<js::ExprId, FormationError> {
         let value = self.reference(binding)?;
-        if parameter.optional && self.program.source_contract.unified_absence()
-            && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+        if parameter.optional
+            && self.program.source_contract.unified_absence()
+            && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development
+        {
             let inner = TypeQueryAdmission::new(self.budget).clone_type(&parameter.ty)?;
             let inner = TypeQueryAdmission::new(self.budget).box_type(inner)?;
-            let ty = crate::check::Type::pinned_nullable(inner, crate::check::AbsencePin::Undefined);
+            let ty =
+                crate::check::Type::pinned_nullable(inner, crate::check::AbsencePin::Undefined);
             return self.public_value(&ty, value, true);
         }
         let converted = self.public_value(&parameter.ty, value, true)?;
@@ -666,9 +794,7 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         let Some(ty) = data.callable_type else {
             return Ok(());
         };
-        if self.struct_plan.abi_types.is_empty()
-            || !self.struct_plan.abi_types[ty.index()]
-        {
+        if self.struct_plan.abi_types.is_empty() || !self.struct_plan.abi_types[ty.index()] {
             return Ok(());
         }
         let Some(signature) = self.program.types[ty.index()].callable_signature() else {
@@ -677,13 +803,15 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         for (parameter, &cell) in signature.params.iter().zip(&data.parameters).skip(1) {
             if !carries_product(&parameter.ty, self.budget)?
                 && !carries_absence(self.program, &parameter.ty, self.budget)?
-                && !(parameter.optional && self.program.source_contract.unified_absence()) {
+                && !(parameter.optional && self.program.source_contract.unified_absence())
+            {
                 continue;
             }
             let binding = self.cell_binding(context, cell)?;
             let value = self.public_parameter(parameter, binding)?;
             // An identity crossing (`p=p`) converts nothing.
-            if matches!(self.module.expressions[value.index()], js::Expr::Binding(read) if read == binding) {
+            if matches!(self.module.expressions[value.index()], js::Expr::Binding(read) if read == binding)
+            {
                 continue;
             }
             let target = self.reference(binding)?;
@@ -709,10 +837,15 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
                 Some(crate::check::AbsencePin::Undefined)
             } else if let Type::Nullable(inner) = &parameter.ty {
                 Some(inner.boundary)
-            } else { None };
+            } else {
+                None
+            };
             if let Some(pin) = pin {
-                let ty = if matches!(ty, Type::Null) { Type::Dynamic }
-                    else { TypeQueryAdmission::new(self.budget).clone_type(ty)? };
+                let ty = if matches!(ty, Type::Null) {
+                    Type::Dynamic
+                } else {
+                    TypeQueryAdmission::new(self.budget).clone_type(ty)?
+                };
                 let ty = TypeQueryAdmission::new(self.budget).box_type(ty)?;
                 return self.public_value(&Type::pinned_nullable(ty, pin), value, false);
             }
@@ -732,14 +865,28 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         self.public_callable_type(&self.program.types[ty.index()], value, false)
     }
 
-    pub(super) fn public_callable_type(&mut self, ty: &Type<'src>, value: js::ExprId, incoming: bool)
-        -> Result<js::ExprId, FormationError> {
-        let value = if incoming && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+    pub(super) fn public_callable_type(
+        &mut self,
+        ty: &Type<'src>,
+        value: js::ExprId,
+        incoming: bool,
+    ) -> Result<js::ExprId, FormationError> {
+        let value = if incoming
+            && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development
+        {
             let check = self.crossing_helper(super::checks::Crossing::Function, false)?;
             let callee = self.reference(check)?;
-            let arguments = self.budget.copy_slice(AllocationClass::Retained, &[value])?;
-            self.expression(js::Expr::Call { callee, arguments, invocation: Invocation::Value })?
-        } else { value };
+            let arguments = self
+                .budget
+                .copy_slice(AllocationClass::Retained, &[value])?;
+            self.expression(js::Expr::Call {
+                callee,
+                arguments,
+                invocation: Invocation::Value,
+            })?
+        } else {
+            value
+        };
         let factory = self.public_callable_factory(ty, incoming)?;
         let callee = self.reference(factory)?;
         let mut arguments = self.budget.vector(AllocationClass::Retained, 1)?;
@@ -751,11 +898,17 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         })
     }
 
-    fn public_callable_factory(&mut self, ty: &Type<'src>, incoming: bool) -> Result<js::BindingId, FormationError> {
+    fn public_callable_factory(
+        &mut self,
+        ty: &Type<'src>,
+        incoming: bool,
+    ) -> Result<js::BindingId, FormationError> {
         for index in 0..self.struct_plan.public_callables.len() {
             self.work(1)?;
             let (cached, direction, binding) = &self.struct_plan.public_callables[index];
-            if *direction == incoming && type_equal_with(cached, ty, &mut TypeQueryAdmission::new(self.budget))? {
+            if *direction == incoming
+                && type_equal_with(cached, ty, &mut TypeQueryAdmission::new(self.budget))?
+            {
                 return Ok(*binding);
             }
         }
@@ -790,7 +943,9 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
                 if incoming {
                     let value = self.reference(binding)?;
                     self.outgoing_parameter(parameter, value)?
-                } else { self.public_parameter(parameter, binding)? }
+                } else {
+                    self.public_parameter(parameter, binding)?
+                }
             };
             let value = if parameter.rest {
                 self.expression(js::Expr::Spread(value))?
@@ -910,34 +1065,71 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
             let mut result = None;
             for member in members.iter().rev() {
                 let value = self.reference(parameter)?;
-                let value = if incoming && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+                let value = if incoming
+                    && self.contract.checks
+                        == crate::compilation_contract::PreconditionChecks::Development
+                {
                     if let Some((kind, absent)) = super::checks::Crossing::of(member) {
                         let helper = self.crossing_helper(kind, absent)?;
                         let callee = self.reference(helper)?;
-                        let arguments = self.budget.copy_slice(AllocationClass::Retained, &[value])?;
-                        self.expression(js::Expr::Call { callee, arguments, invocation: Invocation::Value })?
-                    } else { value }
-                } else { value };
+                        let arguments = self
+                            .budget
+                            .copy_slice(AllocationClass::Retained, &[value])?;
+                        self.expression(js::Expr::Call {
+                            callee,
+                            arguments,
+                            invocation: Invocation::Value,
+                        })?
+                    } else {
+                        value
+                    }
+                } else {
+                    value
+                };
                 let converted = self.public_value(member, value, incoming)?;
                 result = Some(if let Some(no) = result {
                     let value = self.reference(parameter)?;
-                    let left = self.expression(js::Expr::Unary { op: js::Unary::TypeOf, value })?;
-                    let category = union_category(member).ok_or_else(|| self.error(Span::default(), "ambiguous public product union"))?;
+                    let left = self.expression(js::Expr::Unary {
+                        op: js::Unary::TypeOf,
+                        value,
+                    })?;
+                    let category = union_category(member).ok_or_else(|| {
+                        self.error(Span::default(), "ambiguous public product union")
+                    })?;
                     let text = self.string(&category.into())?;
                     let right = self.literal(js::Literal::String(text))?;
-                    let condition = self.expression(js::Expr::Binary { op: js::Binary::StrictEqual, left, right })?;
-                    self.expression(js::Expr::Conditional { condition, yes: converted, no })?
-                } else { converted });
+                    let condition = self.expression(js::Expr::Binary {
+                        op: js::Binary::StrictEqual,
+                        left,
+                        right,
+                    })?;
+                    self.expression(js::Expr::Conditional {
+                        condition,
+                        yes: converted,
+                        no,
+                    })?
+                } else {
+                    converted
+                });
             }
             result.ok_or_else(|| self.error(Span::default(), "empty public product union"))?
         } else if let Type::Nullable(inner) = ty {
-            if incoming && inner.boundary != crate::check::AbsencePin::Auto
-                && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+            if incoming
+                && inner.boundary != crate::check::AbsencePin::Auto
+                && self.contract.checks
+                    == crate::compilation_contract::PreconditionChecks::Development
+            {
                 let left = self.reference(parameter)?;
                 let right = self.literal(if inner.boundary == crate::check::AbsencePin::Null {
                     js::Literal::Undefined
-                } else { js::Literal::Null })?;
-                let wrong = self.expression(js::Expr::Binary { op: js::Binary::StrictEqual, left, right })?;
+                } else {
+                    js::Literal::Null
+                })?;
+                let wrong = self.expression(js::Expr::Binary {
+                    op: js::Binary::StrictEqual,
+                    left,
+                    right,
+                })?;
                 self.absence_reject(body, wrong)?;
             }
             let source = self.reference(parameter)?;
@@ -949,19 +1141,32 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
             })?;
             let source = self.reference(parameter)?;
             let mut present = self.public_value(inner, source, incoming)?;
-            if incoming && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+            if incoming
+                && self.contract.checks
+                    == crate::compilation_contract::PreconditionChecks::Development
+            {
                 if let Some((kind, _)) = super::checks::Crossing::of(inner) {
                     let check = self.crossing_helper(kind, false)?;
                     let callee = self.reference(check)?;
-                    let arguments = self.budget.copy_slice(AllocationClass::Retained, &[present])?;
-                    present = self.expression(js::Expr::Call { callee, arguments, invocation: Invocation::Value })?;
+                    let arguments = self
+                        .budget
+                        .copy_slice(AllocationClass::Retained, &[present])?;
+                    present = self.expression(js::Expr::Call {
+                        callee,
+                        arguments,
+                        invocation: Invocation::Value,
+                    })?;
                 }
             }
             let absent_value = if incoming || !carries_absence(program, ty, self.budget)? {
                 self.reference(parameter)?
-            } else { self.literal(if inner.boundary == crate::check::AbsencePin::Undefined {
-                js::Literal::Undefined
-            } else { js::Literal::Null })? };
+            } else {
+                self.literal(if inner.boundary == crate::check::AbsencePin::Undefined {
+                    js::Literal::Undefined
+                } else {
+                    js::Literal::Null
+                })?
+            };
             self.expression(js::Expr::Conditional {
                 condition: absent,
                 yes: absent_value,
@@ -970,7 +1175,10 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
         } else {
             let definition = super::super::schema::struct_definition(program, ty)
                 .ok_or_else(|| self.error(Span::default(), "missing instantiated public schema"))?;
-            if incoming && self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+            if incoming
+                && self.contract.checks
+                    == crate::compilation_contract::PreconditionChecks::Development
+            {
                 let object = self.reference(parameter)?;
                 self.require_data_object(body, object)?;
             }
@@ -997,14 +1205,26 @@ impl<'src> Formation<'_, '_, 'src, '_, '_> {
                         object: source,
                         property,
                     })?;
-                    let value = if self.contract.checks == crate::compilation_contract::PreconditionChecks::Development {
+                    let value = if self.contract.checks
+                        == crate::compilation_contract::PreconditionChecks::Development
+                    {
                         if let Some((kind, absent)) = super::checks::Crossing::of(&field_ty) {
                             let check = self.crossing_helper(kind, absent)?;
                             let callee = self.reference(check)?;
-                            let arguments = self.budget.copy_slice(AllocationClass::Retained, &[value])?;
-                            self.expression(js::Expr::Call { callee, arguments, invocation: Invocation::Value })?
-                        } else { value }
-                    } else { value };
+                            let arguments = self
+                                .budget
+                                .copy_slice(AllocationClass::Retained, &[value])?;
+                            self.expression(js::Expr::Call {
+                                callee,
+                                arguments,
+                                invocation: Invocation::Value,
+                            })?
+                        } else {
+                            value
+                        }
+                    } else {
+                        value
+                    };
                     let value = self.public_value(&field_ty, value, true)?;
                     self.append(&mut elements, value)?;
                 } else {
@@ -1237,16 +1457,41 @@ fn s4_captured_callback_admission_restores_its_parent_on_every_exit() {
     let syntax = crate::parse_source(&arena, source).unwrap();
     let semantics = crate::analyze(&syntax).unwrap();
     let program = from_checked_source(&syntax, &semantics).unwrap();
-    let cell = program.cells.iter().find(|cell| cell.name == "make").unwrap();
-    let CellBinding::Function(unit) = cell.binding else { panic!("function owner"); };
-    for (work, memory, succeeds) in [(100_000, 100_000, true), (2, 100_000, false), (100_000, 37, false)] {
-        let mut ledger = BudgetLedger::new(ResourceLimits::default(), BudgetPlan {
-            baseline_work: work, optional_work: 0, baseline_retained_bytes: 0, retained_bytes: memory,
-        }).unwrap();
+    let cell = program
+        .cells
+        .iter()
+        .find(|cell| cell.name == "make")
+        .unwrap();
+    let CellBinding::Function(unit) = cell.binding else {
+        panic!("function owner");
+    };
+    for (work, memory, succeeds) in [
+        (100_000, 100_000, true),
+        (2, 100_000, false),
+        (100_000, 37, false),
+    ] {
+        let mut ledger = BudgetLedger::new(
+            ResourceLimits::default(),
+            BudgetPlan {
+                baseline_work: work,
+                optional_work: 0,
+                baseline_retained_bytes: 0,
+                retained_bytes: memory,
+            },
+        )
+        .unwrap();
         ledger.retain(WorkDomain::Baseline, 37).unwrap();
-        let result = call_only_parameter(&program, unit, 0,
-            &mut AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline))));
-        if succeeds { assert!(result.unwrap()); } else { assert!(result.is_err()); }
+        let result = call_only_parameter(
+            &program,
+            unit,
+            0,
+            &mut AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline))),
+        );
+        if succeeds {
+            assert!(result.unwrap());
+        } else {
+            assert!(result.is_err());
+        }
         assert_eq!(ledger.retained_bytes(), 37);
     }
 }

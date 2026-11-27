@@ -27,16 +27,31 @@ const POOLED_NAME: usize = 2;
 const SEPARATORS: [&str; 6] = [" ", ",", "|", ";", "~", "!"];
 
 impl Module {
-    pub(crate) fn pinned_string(&self, value: &StringValue, budget: &mut AllocationBudget<'_>) -> Result<bool, AllocationError> {
-        if self.authored_pool.is_empty() { return Ok(false); }
+    pub(crate) fn pinned_string(
+        &self,
+        value: &StringValue,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<bool, AllocationError> {
+        if self.authored_pool.is_empty() {
+            return Ok(false);
+        }
         let levels = u64::from(usize::BITS - self.authored_pool.len().leading_zeros()) + 1;
-        budget.work(Analysis, levels.saturating_mul(value.storage_bytes() as u64 + 1))?;
+        budget.work(
+            Analysis,
+            levels.saturating_mul(value.storage_bytes() as u64 + 1),
+        )?;
         Ok(self.authored_pool.binary_search(value).is_ok())
     }
 
     /// Another representation cannot absorb the literals of a pinned pool.
-    pub(crate) fn contains_pooled_string(&self, root: ExprId, budget: &mut AllocationBudget<'_>) -> Result<bool, AllocationError> {
-        if self.authored_pool.is_empty() { return Ok(false); }
+    pub(crate) fn contains_pooled_string(
+        &self,
+        root: ExprId,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<bool, AllocationError> {
+        if self.authored_pool.is_empty() {
+            return Ok(false);
+        }
         let mut phase = budget.scope();
         let mut pending = phase.vector(AllocationClass::Scratch, 1)?;
         pending.push(root);
@@ -44,9 +59,13 @@ impl Module {
             phase.work(Analysis, 1)?;
             let expression = &self.expressions[id.index()];
             if let Expr::Literal(Literal::String(value)) = expression {
-                if self.pinned_string(value, &mut phase)? { return Ok(true); }
+                if self.pinned_string(value, &mut phase)? {
+                    return Ok(true);
+                }
             }
-            expression.visit_children(|child| phase.push(AllocationClass::Scratch, &mut pending, child))?;
+            expression.visit_children(|child| {
+                phase.push(AllocationClass::Scratch, &mut pending, child)
+            })?;
         }
         Ok(false)
     }
@@ -96,7 +115,9 @@ impl Module {
                 for element in elements {
                     match &module.expressions[element.index()] {
                         Expr::Literal(Literal::String(value)) if !module.observed(*element) => {
-                            if module.pinned_string(value, budget)? { break; }
+                            if module.pinned_string(value, budget)? {
+                                break;
+                            }
                             let Some(value) = value.as_unicode() else {
                                 break;
                             };
@@ -239,7 +260,9 @@ impl Module {
                 // One pooled initializer cannot satisfy opposite quote pins.
                 // Keep those representation classes separate; ordinary literals
                 // still share exactly as before.
-                let quote = module.expression_choices(id).get(ChoiceFamily::QuoteDelimiter);
+                let quote = module
+                    .expression_choices(id)
+                    .get(ChoiceFamily::QuoteDelimiter);
                 let key = (pooled.clone(), quote);
                 match index.get(&key) {
                     Some(&at) => uses[at].1.push(id),
@@ -255,12 +278,19 @@ impl Module {
             for index in 0..uses.len() {
                 let (value, sites) = &uses[index];
                 let pinned = match value {
-                    Pooled::String(value) => !module.authored_pool_formed && module.pinned_string(value, budget)?,
+                    Pooled::String(value) => {
+                        !module.authored_pool_formed && module.pinned_string(value, budget)?
+                    }
                     Pooled::Number(_) => false,
                 };
                 let (count, length) = (sites.len(), value.printed());
-                if pinned || automatic && count.saturating_mul(length)
-                    > count.saturating_mul(POOLED_NAME).saturating_add(POOLED_NAME + length + 2) {
+                if pinned
+                    || automatic
+                        && count.saturating_mul(length)
+                            > count
+                                .saturating_mul(POOLED_NAME)
+                                .saturating_add(POOLED_NAME + length + 2)
+                {
                     uses.swap(kept, index);
                     kept += 1;
                 }
@@ -276,7 +306,9 @@ impl Module {
             // Most saved first, then by first use, so the order is stable.
             uses.sort_by(|(a, left), (b, right)| {
                 let saved = |value: &Pooled, sites: &Vec<ExprId>| {
-                    sites.len().saturating_mul(value.printed().saturating_sub(POOLED_NAME))
+                    sites
+                        .len()
+                        .saturating_mul(value.printed().saturating_sub(POOLED_NAME))
                 };
                 saved(b, right)
                     .cmp(&saved(a, left))

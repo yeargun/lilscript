@@ -134,16 +134,12 @@ fn strict_target_inliners_preserve_known_execution_modes_and_effect_order() {
             assert_eq!(observe(&module, global), oracle);
             let mut budget = AllocationBudget::new(None);
             let changed = match kind {
-                Kind::Expression => {
-                    module
-                        .inline_expression_functions(64, true, global, &mut budget)
-                        .unwrap()
-                }
-                Kind::Statements => {
-                    module
-                        .inline_statement_functions(true, global, &mut budget)
-                        .unwrap()
-                }
+                Kind::Expression => module
+                    .inline_expression_functions(64, true, global, &mut budget)
+                    .unwrap(),
+                Kind::Statements => module
+                    .inline_statement_functions(true, global, &mut budget)
+                    .unwrap(),
                 Kind::Block => module
                     .inline_single_calls(true, global, &mut budget)
                     .unwrap(),

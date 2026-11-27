@@ -461,7 +461,10 @@ fn guard_free_boolean_trees_skip_only_empty_narrowing_queries() {
             budget.release(AllocationClass::Scratch, shared).unwrap();
             drop(budget);
             assert_eq!(ledger.retained_bytes(), SENTINEL);
-            assert_eq!(ledger.work_by_kind(WorkKind::Analysis), 4 * operators + 2 + 3 + 2 * operators * 36);
+            assert_eq!(
+                ledger.work_by_kind(WorkKind::Analysis),
+                4 * operators + 2 + 3 + 2 * operators * 36
+            );
         }
     }
 }

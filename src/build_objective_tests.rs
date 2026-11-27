@@ -11,19 +11,33 @@ fn captured_callback_effects_survive_every_objective_and_development_mode() {
     for codec in CODECS {
         for development in [false, true] {
             let mut config: ProjectConfig = toml::from_str(&format!(
-                "policy.version=3\neffort.level=15\nobjective.codecs='{}'\n", codec.name()
-            )).unwrap();
+                "policy.version=3\neffort.level=15\nobjective.codecs='{}'\n",
+                codec.name()
+            ))
+            .unwrap();
             if development {
                 config.javascript.candidate_search = CandidateSearch::Off;
             }
             let built = compile_source(source, &config, ServiceOptions::default()).unwrap();
             let javascript = built.javascript(codec).unwrap().javascript();
             let output = std::process::Command::new("node")
-                .args(["--input-type=module", "-e", javascript]).output().unwrap();
-            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-            assert_eq!(String::from_utf8(output.stdout).unwrap(), expected,
-                "{codec:?}, development={development}\n{javascript}");
-            assert_eq!(built.report()["resources"]["retained_bytes_after_handoff"], 0);
+                .args(["--input-type=module", "-e", javascript])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                expected,
+                "{codec:?}, development={development}\n{javascript}"
+            );
+            assert_eq!(
+                built.report()["resources"]["retained_bytes_after_handoff"],
+                0
+            );
         }
     }
 }
@@ -35,18 +49,47 @@ fn completed_effort_winners_survive_optional_work_exhaustion() {
         // All codecs must first have enough work for their mandatory baselines.
         for work in [2_000_000, 5_000_000, 10_000_000] {
             let config: ProjectConfig = toml::from_str(&format!(
-                "effort.level=15\nobjective.codecs='{}'\n", codec.name())).unwrap();
-            let built = compile_source(source, &config, ServiceOptions { logical_work: work, ..ServiceOptions::default() }).unwrap();
+                "effort.level=15\nobjective.codecs='{}'\n",
+                codec.name()
+            ))
+            .unwrap();
+            let built = compile_source(
+                source,
+                &config,
+                ServiceOptions {
+                    logical_work: work,
+                    ..ServiceOptions::default()
+                },
+            )
+            .unwrap();
             let report = built.report();
             let winner = built.javascript(codec).unwrap();
             let size = winner.sizes().get(codec).unwrap() as u64;
-            assert_eq!(size as usize, crate::compression::measure(winner.javascript().as_bytes(), codec).unwrap());
-            for checkpoint in report["search"]["terminal"]["effort_checkpoints"].as_array().unwrap() {
+            assert_eq!(
+                size as usize,
+                crate::compression::measure(winner.javascript().as_bytes(), codec).unwrap()
+            );
+            for checkpoint in report["search"]["terminal"]["effort_checkpoints"]
+                .as_array()
+                .unwrap()
+            {
                 let previous = checkpoint["objectives"][0][1].as_u64().unwrap();
-                assert!(size <= previous, "{codec:?}/{work}: completed {}-byte effort {} winner was lost to {size}", previous, checkpoint["level"]);
+                assert!(
+                    size <= previous,
+                    "{codec:?}/{work}: completed {}-byte effort {} winner was lost to {size}",
+                    previous,
+                    checkpoint["level"]
+                );
             }
-            assert!(report["search"]["stop"].as_str().is_some(), "exercise an exhausted or limited search");
-            assert!(report["resources"]["baseline_work"].as_u64().unwrap() + report["resources"]["optional_work"].as_u64().unwrap() <= work);
+            assert!(
+                report["search"]["stop"].as_str().is_some(),
+                "exercise an exhausted or limited search"
+            );
+            assert!(
+                report["resources"]["baseline_work"].as_u64().unwrap()
+                    + report["resources"]["optional_work"].as_u64().unwrap()
+                    <= work
+            );
             assert_eq!(report["resources"]["retained_bytes_after_handoff"], 0);
         }
     }
@@ -55,21 +98,44 @@ fn completed_effort_winners_survive_optional_work_exhaustion() {
 #[test]
 fn completed_effort_winners_survive_shared_output_budget_exhaustion() {
     let config: ProjectConfig = toml::from_str("effort.level=15\nobjective.codecs=['raw','gzip','brotli']\n[[delivery.also]]\nname='cjs'\nformat='cjs'\n").unwrap();
-    let built = compile_source(include_str!("../tests/cases/objective_judged_spellings.lil"),
-        &config, ServiceOptions { logical_work: 5_000_000, ..ServiceOptions::default() }).unwrap();
+    let built = compile_source(
+        include_str!("../tests/cases/objective_judged_spellings.lil"),
+        &config,
+        ServiceOptions {
+            logical_work: 5_000_000,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
     for lane in built.report()["search"]["outputs"].as_array().unwrap() {
         let name = lane["output"].as_str().unwrap();
         let codec = match lane["policy"]["objective"]["codec"].as_str().unwrap() {
-            "Raw" => Objective::Raw, "Gzip" => Objective::Gzip, "Brotli" => Objective::Brotli,
+            "Raw" => Objective::Raw,
+            "Gzip" => Objective::Gzip,
+            "Brotli" => Objective::Brotli,
             unexpected => panic!("unexpected codec {unexpected}"),
         };
-        let size = built.javascript_output(name, codec).unwrap().sizes().get(codec).unwrap() as u64;
+        let size = built
+            .javascript_output(name, codec)
+            .unwrap()
+            .sizes()
+            .get(codec)
+            .unwrap() as u64;
         for checkpoint in lane["terminal"]["effort_checkpoints"].as_array().unwrap() {
-            assert!(size <= checkpoint["objectives"][0][1].as_u64().unwrap(), "{name}/{codec:?}: {lane}");
+            assert!(
+                size <= checkpoint["objectives"][0][1].as_u64().unwrap(),
+                "{name}/{codec:?}: {lane}"
+            );
         }
-        assert!(lane["optional_work_used"].as_u64().unwrap() <= lane["optional_work_allowance"].as_u64().unwrap());
+        assert!(
+            lane["optional_work_used"].as_u64().unwrap()
+                <= lane["optional_work_allowance"].as_u64().unwrap()
+        );
     }
-    assert_eq!(built.report()["resources"]["retained_bytes_after_handoff"], 0);
+    assert_eq!(
+        built.report()["resources"]["retained_bytes_after_handoff"],
+        0
+    );
 }
 
 // The shared artifact arena has a different live capacity for one versus
@@ -288,12 +354,17 @@ fn independent_objectives_match_separate_policies_searches_and_execution() {
                     "terminal",
                 ] {
                     if field == "terminal" {
-                        assert_eq!(terminal_decisions(&lane[field]),
+                        assert_eq!(
+                            terminal_decisions(&lane[field]),
                             terminal_decisions(&one.report()["search"][field]),
-                            "{field}, {codec:?}, level {level}");
+                            "{field}, {codec:?}, level {level}"
+                        );
                     } else {
-                        assert_eq!(lane[field], one.report()["search"][field],
-                            "{field}, {codec:?}, level {level}");
+                        assert_eq!(
+                            lane[field],
+                            one.report()["search"][field],
+                            "{field}, {codec:?}, level {level}"
+                        );
                     }
                 }
                 assert_eq!(
@@ -346,8 +417,10 @@ fn objective_override_resolves_the_requested_codec_and_encoder_settings() {
             let lane = &together.report()["search"]["objectives"][index];
             assert_eq!(one.report()["javascript_policy"], policy.receipt());
             assert_eq!(lane["policy"], policy.receipt());
-            assert_eq!(terminal_decisions(&lane["terminal"]),
-                terminal_decisions(&one.report()["search"]["terminal"]));
+            assert_eq!(
+                terminal_decisions(&lane["terminal"]),
+                terminal_decisions(&one.report()["search"]["terminal"])
+            );
             assert_eq!(
                 together.javascript(requested).unwrap().javascript(),
                 one.javascript(requested).unwrap().javascript()
@@ -515,11 +588,20 @@ fn independent_objective_callback_unwind_restores_allowance_and_releases_handoff
 #[test]
 fn q3_level_zero_selection_uses_no_codec_or_checkpoint_work() {
     let config = configuration(0, "");
-    let result = compile_source("export int square(int x){return x*x;}", &config,
-        ServiceOptions { objectives: Some(Objectives::All), ..ServiceOptions::default() }).unwrap();
+    let result = compile_source(
+        "export int square(int x){return x*x;}",
+        &config,
+        ServiceOptions {
+            objectives: Some(Objectives::All),
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
     assert_eq!(result.report()["resources"]["codec_work"], 0);
     assert_eq!(result.report()["resources"]["optional_work"], 0);
-    for codec in CODECS { assert!(result.javascript(codec).is_some()); }
+    for codec in CODECS {
+        assert!(result.javascript(codec).is_some());
+    }
     for lane in result.report()["search"]["objectives"].as_array().unwrap() {
         assert!(lane["terminal"]["effort_checkpoints"].is_null());
     }

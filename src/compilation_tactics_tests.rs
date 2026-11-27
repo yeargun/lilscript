@@ -22,10 +22,15 @@ fn s3_call_families_honor_independent_vetoes_and_parameterized_runtime_permissio
             assert_eq!(output.check_policy(&policy).is_ok(), permission == "on");
         }
         for tactic in ["inlining", "call-specialization"] {
-            let policy = js(&format!("objective.codecs='{codec}'\n[policy.tactics]\n{tactic}='off'"));
+            let policy = js(&format!(
+                "objective.codecs='{codec}'\n[policy.tactics]\n{tactic}='off'"
+            ));
             let mut output = OutputTactics::from_policy(&policy);
-            if tactic == "inlining" { output.families.expression_inlining = true; }
-            else { output.families.call_specialization = true; }
+            if tactic == "inlining" {
+                output.families.expression_inlining = true;
+            } else {
+                output.families.call_specialization = true;
+            }
             assert!(output.check_policy(&policy).is_err());
         }
     }
@@ -35,16 +40,28 @@ fn s3_call_families_honor_independent_vetoes_and_parameterized_runtime_permissio
 fn q1_explicit_sites_keep_permissions_risk_and_alternative_validation() {
     use crate::program::publication::OutputTactics;
     use crate::representation::{AltId, ChoiceFamily as F, ChoiceKey, SiteId};
-    for family in [F::ExpressionInlining, F::ConstantArguments, F::HelperSharing,
-        F::ParameterizedHelpers, F::DataEncoding] {
+    for family in [
+        F::ExpressionInlining,
+        F::ConstantArguments,
+        F::HelperSharing,
+        F::ParameterizedHelpers,
+        F::DataEncoding,
+    ] {
         let tactic = family.spec().tactic.spec().name;
         for codec in ["raw", "gzip", "brotli"] {
-            let allowed = js(&format!("objective.codecs='{codec}'\npolicy.tactics.{tactic}='on'"));
+            let allowed = js(&format!(
+                "objective.codecs='{codec}'\npolicy.tactics.{tactic}='on'"
+            ));
             let mut output = OutputTactics::from_policy(&allowed);
-            let key = ChoiceKey { family, site: SiteId::Symbol(1) };
+            let key = ChoiceKey {
+                family,
+                site: SiteId::Symbol(1),
+            };
             output.choices = output.choices.with(key, AltId(1));
             assert!(output.check_policy(&allowed).is_ok(), "{family:?}");
-            let denied = js(&format!("objective.codecs='{codec}'\npolicy.tactics.{tactic}='off'"));
+            let denied = js(&format!(
+                "objective.codecs='{codec}'\npolicy.tactics.{tactic}='off'"
+            ));
             assert!(output.check_policy(&denied).is_err());
             output.choices = output.choices.with(key, AltId(255));
             assert!(output.check_policy(&allowed).is_err());
@@ -53,21 +70,38 @@ fn q1_explicit_sites_keep_permissions_risk_and_alternative_validation() {
     let allowed = js("policy.tactics.helper-sharing='on'");
     let mut output = OutputTactics::from_policy(&allowed);
     output.families.parameterized_helpers = false;
-    output.choices = output.choices.with(ChoiceKey { family: F::ParameterizedHelpers,
-        site: SiteId::Formed(1) }, AltId(1));
+    output.choices = output.choices.with(
+        ChoiceKey {
+            family: F::ParameterizedHelpers,
+            site: SiteId::Formed(1),
+        },
+        AltId(1),
+    );
     assert!(output.check_policy(&js("effort.level=16")).is_err());
-    output.choices = crate::representation::ChoiceMap::SEEDS.with(ChoiceKey {
-        family: F::ProductLayout, site: SiteId::Cell(0) }, AltId(0));
-    assert!(output.check_policy(&allowed).is_err(), "source proofs cannot be target flags");
+    output.choices = crate::representation::ChoiceMap::SEEDS.with(
+        ChoiceKey {
+            family: F::ProductLayout,
+            site: SiteId::Cell(0),
+        },
+        AltId(0),
+    );
+    assert!(
+        output.check_policy(&allowed).is_err(),
+        "source proofs cannot be target flags"
+    );
 }
 
 #[test]
 fn q1_extra_joints_default_at_14_with_explicit_early_override() {
     for level in [0, 13, 14, 15, 16] {
         for permission in ["auto", "off", "on"] {
-            let policy = js(&format!("effort.level={level}\npolicy.tactics.representation-joints='{permission}'"));
-            assert_eq!(policy.tactic(TacticId::RepresentationJoints).enabled,
-                permission == "on" || (permission == "auto" && level >= 14));
+            let policy = js(&format!(
+                "effort.level={level}\npolicy.tactics.representation-joints='{permission}'"
+            ));
+            assert_eq!(
+                policy.tactic(TacticId::RepresentationJoints).enabled,
+                permission == "on" || (permission == "auto" && level >= 14)
+            );
         }
     }
 }
@@ -154,7 +188,10 @@ fn origins_explain_equivalent_permissions_without_splitting_cache_identity() {
         "prerequisite-disabled"
     );
     let blocked = js("policy.tactics.recurring-reconstruction='on'");
-    assert_eq!(row(&blocked, "recurring-reconstruction")["status"], "prerequisite-disabled");
+    assert_eq!(
+        row(&blocked, "recurring-reconstruction")["status"],
+        "prerequisite-disabled"
+    );
     let modern = js("policy.version=3\neffort.level=16");
     assert_eq!(
         row(&modern, "startup-reconstruction")["status"],
@@ -201,8 +238,12 @@ fn producer_dependencies_do_not_disable_independent_implementations() {
 #[test]
 fn registry_risk_classes_are_an_admission_boundary_even_for_explicit_on() {
     for tactic in TacticId::ALL {
-        let prerequisites = tactic.spec().prerequisites.iter()
-            .map(|id| format!("policy.tactics.{}='on'\n", id.spec().name)).collect::<String>();
+        let prerequisites = tactic
+            .spec()
+            .prerequisites
+            .iter()
+            .map(|id| format!("policy.tactics.{}='on'\n", id.spec().name))
+            .collect::<String>();
         let policy = js(&format!(
             "policy.version=3\n{prerequisites}policy.tactics.{}='on'",
             tactic.spec().name

@@ -59,7 +59,11 @@ pub(crate) fn native(
                     return Err(AdmittedCheckError::new(symbol.span,
                         "native extern globals require a function provider; declare getter/setter functions"));
                 };
-                if signature.params.iter().any(|p| p.optional || p.receiver || p.passing != crate::primitive::ParameterPassing::Value) {
+                if signature.params.iter().any(|p| {
+                    p.optional
+                        || p.receiver
+                        || p.passing != crate::primitive::ParameterPassing::Value
+                }) {
                     return Err(AdmittedCheckError::new(symbol.span,
                         "native provider ABI v3 requires value parameters without defaults or an implicit receiver"));
                 }
@@ -103,7 +107,7 @@ pub(crate) fn native(
     }
     // Public native interfaces consume the same checked identities/types.
     // The physical ABI planner validates each exported representation.
-    budget.work(WorkKind::Analysis,exports.len() as u64)?;
+    budget.work(WorkKind::Analysis, exports.len() as u64)?;
     Ok(())
 }
 
@@ -116,8 +120,12 @@ pub(crate) fn language(
     contract: crate::config::LanguageConfig,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<(), AdmittedCheckError> {
-    if contract.unified_absence() { super::absence::check(view, module, budget)?; }
-    if contract.enum_abi == crate::config::EnumAbiContract::Explicit { super::enums::check(view, module, budget)?; }
+    if contract.unified_absence() {
+        super::absence::check(view, module, budget)?;
+    }
+    if contract.enum_abi == crate::config::EnumAbiContract::Explicit {
+        super::enums::check(view, module, budget)?;
+    }
     if contract.field_initialization == crate::config::FieldInitialization::Legacy {
         return Ok(());
     }
@@ -156,26 +164,41 @@ pub(crate) fn javascript_bindings<'a>(
     config: &'a crate::config::HostConfig,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<JavaScriptHostBindings<'a>, AdmittedCheckError> {
-    let mut bindings = JavaScriptHostBindings { cells: Vec::new(), classes: Vec::new() };
+    let mut bindings = JavaScriptHostBindings {
+        cells: Vec::new(),
+        classes: Vec::new(),
+    };
     for (name, path) in &config.javascript {
         let mut found = false;
         for symbol in view.symbols() {
             budget.work(WorkKind::Analysis, 1)?;
             if symbol.is_foreign() && symbol.name == name {
-                budget.push(AllocationClass::Scratch, &mut bindings.cells, (symbol.id, path.as_str()))?;
+                budget.push(
+                    AllocationClass::Scratch,
+                    &mut bindings.cells,
+                    (symbol.id, path.as_str()),
+                )?;
                 found = true;
             }
         }
         for definition in view.classes() {
             budget.work(WorkKind::Analysis, 1)?;
             if definition.external && definition.declaration.name == name {
-                budget.push(AllocationClass::Scratch, &mut bindings.classes, (definition.declaration.identity, path.as_str()))?;
+                budget.push(
+                    AllocationClass::Scratch,
+                    &mut bindings.classes,
+                    (definition.declaration.identity, path.as_str()),
+                )?;
                 found = true;
             }
         }
         if !found {
-            return Err(AdmittedCheckError::new(Span::default(), format!(
-                "host.javascript.{name} does not name an extern declaration in this program")));
+            return Err(AdmittedCheckError::new(
+                Span::default(),
+                format!(
+                    "host.javascript.{name} does not name an extern declaration in this program"
+                ),
+            ));
         }
     }
     Ok(bindings)

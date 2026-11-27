@@ -43,9 +43,11 @@ pub(super) fn lookup(
         // Source generic equality permits alpha-renaming. Physical bindings
         // belong to a specific binder, so different declarations cannot reuse
         // a signature before their concrete storage has been established.
-        if let (Type::GenericFunction(left),Type::GenericFunction(right))=(signature.ty,ty) {
-            work(budget,left.type_params.len()+right.type_params.len())?;
-            if left.type_params!=right.type_params {continue;}
+        if let (Type::GenericFunction(left), Type::GenericFunction(right)) = (signature.ty, ty) {
+            work(budget, left.type_params.len() + right.type_params.len())?;
+            if left.type_params != right.type_params {
+                continue;
+            }
         }
         let mut query = budget.scope();
         if type_equal_with(signature.ty, ty, &mut TypeQueryAdmission::new(&mut query))? {
@@ -84,10 +86,24 @@ pub(super) fn register<'program, 'src>(
         if frame.values.len() > source.params.len() {
             let mut frame = stack.pop().unwrap();
             let result = frame.values.pop().unwrap();
-            let task_result=if let Type::Task(inner)=source.return_type.as_ref() {
-                Some(if matches!(inner.as_ref(),Type::Function(_)|Type::GenericFunction(_)) {NativeType::Callable(register(program,tables,inner,budget)?)}
-                    else {native_type(program,inner,tables,budget)?.ok_or_else(||NativeError::unsupported(None,None,Default::default(),"native task payload type"))?})
-            } else {None};
+            let task_result = if let Type::Task(inner) = source.return_type.as_ref() {
+                Some(
+                    if matches!(inner.as_ref(), Type::Function(_) | Type::GenericFunction(_)) {
+                        NativeType::Callable(register(program, tables, inner, budget)?)
+                    } else {
+                        native_type(program, inner, tables, budget)?.ok_or_else(|| {
+                            NativeError::unsupported(
+                                None,
+                                None,
+                                Default::default(),
+                                "native task payload type",
+                            )
+                        })?
+                    },
+                )
+            } else {
+                None
+            };
             let index = tables.signatures.len();
             budget.push(
                 Scratch,
@@ -95,7 +111,8 @@ pub(super) fn register<'program, 'src>(
                 NativeSignature {
                     source,
                     parameters: frame.values,
-                    result, task_result,
+                    result,
+                    task_result,
                     needed: false,
                     ty: frame.ty,
                 },

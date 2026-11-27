@@ -14,10 +14,10 @@ use crate::output_budget::{
     AllocationClass::{Retained, Scratch},
     AllocationError,
 };
-#[path = "from_source_shapes.rs"]
-mod shapes;
 #[path = "from_source_hosts.rs"]
 mod hosts;
+#[path = "from_source_shapes.rs"]
+mod shapes;
 
 /// The frontend owns its tables exclusively until the checked Program is
 /// returned. Sharing during construction is an owner bug, not a reason to
@@ -146,14 +146,20 @@ fn check_contracts(
         // Trusted extern declarations have no body contract to check. Most
         // modules need no summary here; normalization/demand owns its own view.
         budget.work(WorkKind::Analysis, program.cells.len() as u64)?;
-        if !program.cells.iter().any(|cell| {
-            cell.declared_pure && matches!(cell.binding, CellBinding::Function(_))
-        }) {
+        if !program
+            .cells
+            .iter()
+            .any(|cell| cell.declared_pure && matches!(cell.binding, CellBinding::Function(_)))
+        {
             return Ok(None);
         }
         let mut phase = budget.scope();
         let effects = super::effects::ProgramEffects::build_reusing_in(
-            program, super::call_graph::Seal::Module, None, false, &mut phase,
+            program,
+            super::call_graph::Seal::Module,
+            None,
+            false,
+            &mut phase,
         )?;
         // Diagnostic text belongs to the caller's diagnostic owner. No view
         // or summary allocation escapes this temporary analysis scope.
@@ -200,8 +206,17 @@ pub(crate) fn from_checked_source_admitted<'ast, 'src>(
     semantics: &CheckedModule<'ast, 'src>,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<publication::PreparedProgram<'src>, ConversionError> {
-    from_checked_source_with_rules(source, semantics, None, false, &Default::default(), &Default::default(), None, budget)
-        .map(|(program, _)| program)
+    from_checked_source_with_rules(
+        source,
+        semantics,
+        None,
+        false,
+        &Default::default(),
+        &Default::default(),
+        None,
+        budget,
+    )
+    .map(|(program, _)| program)
 }
 
 /// Conversion, then the program rules a build permits (`rules/`), before the
@@ -218,7 +233,8 @@ pub(crate) fn from_checked_source_with_rules<'ast, 'src>(
 ) -> Result<(publication::PreparedProgram<'src>, RuleReceipt), ConversionError> {
     let mut scope = budget.scope();
     let mut program = convert_source(source, semantics, rules, defines, &mut scope)?;
-    hosts::apply(&mut program, semantics.view(), host_config, &mut scope).map_err(|(_, error)| error)?;
+    hosts::apply(&mut program, semantics.view(), host_config, &mut scope)
+        .map_err(|(_, error)| error)?;
     program.trap_index_reads = trap_index_reads;
     verify_conversion(&program, source.span, &mut scope)?;
     check_contracts(&program, &mut scope).map_err(|(_, error)| error)?;
@@ -234,8 +250,17 @@ pub(crate) fn from_checked_modules_admitted<'ast, 'src>(
     semantics: &CheckedModules<'ast, 'src>,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<publication::PreparedProgram<'src>, ModuleConversionError> {
-    from_checked_modules_with_rules(sources, semantics, None, false, &Default::default(), &Default::default(), None, budget)
-        .map(|(program, _)| program)
+    from_checked_modules_with_rules(
+        sources,
+        semantics,
+        None,
+        false,
+        &Default::default(),
+        &Default::default(),
+        None,
+        budget,
+    )
+    .map(|(program, _)| program)
 }
 
 /// `from_checked_source_with_rules` for a module graph.
@@ -251,8 +276,16 @@ pub(crate) fn from_checked_modules_with_rules<'ast, 'src>(
 ) -> Result<(publication::PreparedProgram<'src>, RuleReceipt), ModuleConversionError> {
     let mut scope = budget.scope();
     let mut program = convert_modules(sources, semantics, rules, defines, &mut scope)?;
-    hosts::apply(&mut program, semantics.view(semantics.root()).expect("checked root"), host_config, &mut scope)
-        .map_err(|(module, error)| ModuleConversionError { module: module.index(), error })?;
+    hosts::apply(
+        &mut program,
+        semantics.view(semantics.root()).expect("checked root"),
+        host_config,
+        &mut scope,
+    )
+    .map_err(|(module, error)| ModuleConversionError {
+        module: module.index(),
+        error,
+    })?;
     program.trap_index_reads = trap_index_reads;
     verify_module_conversion(
         &program,
@@ -264,7 +297,12 @@ pub(crate) fn from_checked_modules_with_rules<'ast, 'src>(
         module: module.index(),
         error,
     })?;
-    check_javascript_interfaces(&program, javascript, &mut scope).map_err(|(module, error)| ModuleConversionError { module: module.index(), error })?;
+    check_javascript_interfaces(&program, javascript, &mut scope).map_err(|(module, error)| {
+        ModuleConversionError {
+            module: module.index(),
+            error,
+        }
+    })?;
     let root_span = sources[semantics.root()].span;
     let (program, receipt) =
         with_rules(program, rules, root_span, &mut scope).map_err(|error| {
@@ -282,10 +320,14 @@ pub(crate) fn from_checked_modules_with_rules<'ast, 'src>(
     Ok((prepared, receipt))
 }
 
-fn check_javascript_interfaces(program: &Program<'_>,
+fn check_javascript_interfaces(
+    program: &Program<'_>,
     contract: Option<&crate::compilation_contract::JavaScriptCompilationContract>,
-    budget: &mut AllocationBudget<'_>) -> Result<(), (ModuleId, ConversionError)> {
-    let Some(contract) = contract else { return Ok(()); };
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), (ModuleId, ConversionError)> {
+    let Some(contract) = contract else {
+        return Ok(());
+    };
     super::javascript::check_interfaces(program, contract, budget).map_err(|(module, error)| {
         use super::javascript::FormationError;
         let error = match error {
@@ -311,15 +353,17 @@ fn with_rules<'src>(
     let Some(request) = rules.filter(|request| request.any()) else {
         return Ok((program, RuleReceipt::default()));
     };
-    let (program, receipt) = super::rules::optimize_admitted(program, request, budget).map_err(|error| {
-        match error {
+    let (program, receipt) =
+        super::rules::optimize_admitted(program, request, budget).map_err(|error| match error {
             super::rules::RuleError::Allocation(error) => ConversionError::Resources(error),
             super::rules::RuleError::Invalid(message) => {
                 eprintln!("lilscript: {message}");
-                ConversionError::Unsupported(Unsupported { span, feature: "program rules" })
+                ConversionError::Unsupported(Unsupported {
+                    span,
+                    feature: "program rules",
+                })
             }
-        }
-    })?;
+        })?;
     Ok((program, receipt))
 }
 
@@ -463,7 +507,8 @@ fn convert_source<'ast, 'src>(
     )?;
     lower.unroll = rules.is_none_or(|r| r.unroll);
     lower.pool_allowed = rules.is_none_or(|r| r.pool);
-    lower.choices_allowed = rules.map_or(crate::representation::RegionalChoices::ALL, |r| r.choices);
+    lower.choices_allowed =
+        rules.map_or(crate::representation::RegionalChoices::ALL, |r| r.choices);
     lower.add_cells(|_| Some(0))?;
     lower.register_source(source)?;
     lower.emit_source(root, source)?;
@@ -488,9 +533,11 @@ pub fn from_checked_modules<'ast, 'src>(
             sources[semantics.root()].span,
             &mut budget,
         )?;
-        check_contracts(&program, &mut budget).map_err(|(module, error)| ModuleConversionError {
-            module: module.index(),
-            error,
+        check_contracts(&program, &mut budget).map_err(|(module, error)| {
+            ModuleConversionError {
+                module: module.index(),
+                error,
+            }
         })?;
         Ok(program)
     })();
@@ -563,7 +610,8 @@ fn convert_modules<'ast, 'src>(
         })?;
     lower.unroll = rules.is_none_or(|r| r.unroll);
     lower.pool_allowed = rules.is_none_or(|r| r.pool);
-    lower.choices_allowed = rules.map_or(crate::representation::RegionalChoices::ALL, |r| r.choices);
+    lower.choices_allowed =
+        rules.map_or(crate::representation::RegionalChoices::ALL, |r| r.choices);
     for module in 1..sources.len() {
         let view = semantics.view(module).unwrap();
         lower
@@ -642,7 +690,10 @@ fn convert_modules<'ast, 'src>(
                         .push(Retained, &mut dynamic, target)
                         .map_err(|error| make_error(error.into()))?;
                 }
-                let mut dependency_spans = lower.budget.vector(Retained, sources[module].imports.len()).map_err(|error| make_error(error.into()))?;
+                let mut dependency_spans = lower
+                    .budget
+                    .vector(Retained, sources[module].imports.len())
+                    .map_err(|error| make_error(error.into()))?;
                 dependency_spans.extend(sources[module].imports.iter().map(|import| import.span));
                 let data = &mut building_table(&mut lower.program.modules)[module];
                 data.dependency_spans = dependency_spans;
@@ -810,17 +861,24 @@ fn convert_modules<'ast, 'src>(
             error,
         })?;
     let program = lower.finish().map_err(|error| ModuleConversionError {
-        module: semantics.root(), error,
+        module: semantics.root(),
+        error,
     })?;
-    super::rules::const_data::prepare(program, defines, budget).map_err(|error| ModuleConversionError {
-        module: error.module.index(), error: const_error(error),
+    super::rules::const_data::prepare(program, defines, budget).map_err(|error| {
+        ModuleConversionError {
+            module: error.module.index(),
+            error: const_error(error),
+        }
     })
 }
 
 fn const_error(error: super::rules::const_data::Error) -> ConversionError {
     match error.allocation {
         Some(error) => ConversionError::Resources(error),
-        None => ConversionError::Contract(ContractViolation { span: error.span, message: error.message }),
+        None => ConversionError::Contract(ContractViolation {
+            span: error.span,
+            message: error.message,
+        }),
     }
 }
 
@@ -833,10 +891,10 @@ fn interface_target(target: crate::check::InterfaceTarget) -> Option<InterfaceTa
     })
 }
 
-#[path = "from_source_variants.rs"]
-mod variants;
 #[path = "from_source_authors.rs"]
 mod authors;
+#[path = "from_source_variants.rs"]
+mod variants;
 
 struct Lower<'budget, 'ledger, 'sem, 'ast, 'src> {
     statement_origin: Option<(ModuleId, SourceNodeId)>,
@@ -943,7 +1001,9 @@ impl<'budget, 'ledger, 'sem, 'ast, 'src> Lower<'budget, 'ledger, 'sem, 'ast, 'sr
                 },
             )?;
             budget.push(Retained, &mut initialization, initializer)?;
-            source_offset = source_offset.checked_add(source.source_identity().len() as u32).ok_or(AllocationError::Capacity)?;
+            source_offset = source_offset
+                .checked_add(source.source_identity().len() as u32)
+                .ok_or(AllocationError::Capacity)?;
         }
         let mut views = budget.vector(Scratch, sources.len())?;
         budget.push(Scratch, &mut views, semantics)?;
@@ -959,7 +1019,7 @@ impl<'budget, 'ledger, 'sem, 'ast, 'src> Lower<'budget, 'ledger, 'sem, 'ast, 'sr
                 source_contract: semantics.source_contract(),
                 authored_unrolling: false,
                 authored_pooling: false,
-            authored_choices: crate::representation::RegionalChoices::NONE,
+                authored_choices: crate::representation::RegionalChoices::NONE,
                 absence_abi: semantics.absence_abi(),
                 units: Vec::new(),
                 cells: table(Vec::new(), budget)?,
@@ -1147,7 +1207,8 @@ impl<'budget, 'ledger, 'sem, 'ast, 'src> Lower<'budget, 'ledger, 'sem, 'ast, 'sr
                     let mut variants = self.budget.vector(Retained, checked.variants.len())?;
                     for (name, ordinal) in &checked.variants {
                         let name = self.budget.string(Retained, name)?;
-                        let value = self.enum_literal(checked.values[*ordinal as usize], declaration.span)?;
+                        let value =
+                            self.enum_literal(checked.values[*ordinal as usize], declaration.span)?;
                         self.budget
                             .push(Retained, &mut variants, EnumVariant { name, value })?;
                     }
@@ -1199,7 +1260,8 @@ impl<'budget, 'ledger, 'sem, 'ast, 'src> Lower<'budget, 'ledger, 'sem, 'ast, 'sr
                 } else {
                     Suspension::None
                 };
-                let outer_choices = self.enter_choices(unit, function.region.choices, function.span)?;
+                let outer_choices =
+                    self.enter_choices(unit, function.region.choices, function.span)?;
                 let outer_pool = self.enter_pool(function.region.pool_strings, function.span)?;
                 self.parameters(unit, function.params)?;
                 self.statements(unit, region, function.body)?;
@@ -1622,9 +1684,14 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 feature: "missing checked binding identity",
             })?;
         let source = CellId::from_index(symbol.0 as usize).ok_or(Unsupported {
-            span: name.span, feature: "semantic cell capacity",
+            span: name.span,
+            feature: "semantic cell capacity",
         })?;
-        Ok(self.cell_aliases.get(source.index()).copied().unwrap_or(source))
+        Ok(self
+            .cell_aliases
+            .get(source.index())
+            .copied()
+            .unwrap_or(source))
     }
 
     fn reference(&mut self, unit: UnitId, cell: CellId) -> Result<bool, ConversionError> {
@@ -2133,7 +2200,10 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             feature: "missing checked module view",
         })?;
         let outer = std::mem::replace(&mut self.semantics, view);
-        let origin_module = std::mem::replace(&mut self.origin_module, ModuleId::from_index(module).ok_or(AllocationError::Capacity)?);
+        let origin_module = std::mem::replace(
+            &mut self.origin_module,
+            ModuleId::from_index(module).ok_or(AllocationError::Capacity)?,
+        );
         let value = self.expression(unit, region, initializer);
         self.semantics = outer;
         self.origin_module = origin_module;
@@ -2315,8 +2385,16 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             self.work(1)?;
             if import.specifiers.is_empty() {
                 let source = self.budget.string(Retained, specifier)?;
-                self.budget.push(Retained, &mut building_table(&mut self.program.modules)[module].foreign_imports,
-                    ForeignImport { span: import.span, cell: None, source, imported: String::new() })?;
+                self.budget.push(
+                    Retained,
+                    &mut building_table(&mut self.program.modules)[module].foreign_imports,
+                    ForeignImport {
+                        span: import.span,
+                        cell: None,
+                        source,
+                        imported: String::new(),
+                    },
+                )?;
             }
             for binding in import.specifiers {
                 self.work(source.items.len())?;
@@ -2374,7 +2452,11 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         for field in info.fields.values() {
             self.budget.push(Scratch, &mut ordered, field)?;
         }
-        self.work(ordered.len().saturating_mul(usize::BITS as usize - ordered.len().leading_zeros() as usize))?;
+        self.work(
+            ordered
+                .len()
+                .saturating_mul(usize::BITS as usize - ordered.len().leading_zeros() as usize),
+        )?;
         ordered.sort_by_key(|field| field.index);
         for field in ordered.iter() {
             self.work(1)?;
@@ -2385,7 +2467,8 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         drop_vector(ordered, Scratch, self.budget)?;
         let mut type_params = self.budget.vector(Retained, info.type_params.len())?;
         for parameter in &info.type_params {
-            self.budget.push(Retained, &mut type_params, parameter.identity)?;
+            self.budget
+                .push(Retained, &mut type_params, parameter.identity)?;
         }
         let mut base_arguments = Vec::new();
         if let Some(Type::ClassInstance { args, .. }) = &info.base {
@@ -2400,8 +2483,16 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             Some(signature) => Some(self.ty(&Type::Function(signature.clone()))?),
             None => None,
         };
-        let mut accessors = if info.shape { self.budget.vector(Retained, info.fields.len())? } else { Vec::new() };
-        if info.shape { for field in info.fields.values() { accessors.push(field.accessor); } }
+        let mut accessors = if info.shape {
+            self.budget.vector(Retained, info.fields.len())?
+        } else {
+            Vec::new()
+        };
+        if info.shape {
+            for field in info.fields.values() {
+                accessors.push(field.accessor);
+            }
+        }
         self.budget.push(
             Retained,
             building_table(&mut self.program.classes),
@@ -2492,14 +2583,27 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         // A JavaScript caller reaches the methods of a published class, and
         // of every class it extends, on the prototype.
         let prototype = kept && self.published_chain(identity)?;
-        let mut accessors = if info.shape { self.budget.vector(Retained, info.fields.len())? } else { Vec::new() };
-        if info.shape { for field in info.fields.values() { accessors.push(field.accessor); } }
+        let mut accessors = if info.shape {
+            self.budget.vector(Retained, info.fields.len())?
+        } else {
+            Vec::new()
+        };
+        if info.shape {
+            for field in info.fields.values() {
+                accessors.push(field.accessor);
+            }
+        }
         let discriminant = match info.discriminant {
-            Some((slot, tag)) => Some((u32::try_from(slot).map_err(|_| AllocationError::Capacity)?, match tag {
-                crate::check::ShapeTag::Int(value) => Constant::Integer(value),
-                crate::check::ShapeTag::Bool(value) => Constant::Boolean(value),
-                crate::check::ShapeTag::String(value) => Constant::String(self.decoded_string(value, span, "invalid shape tag")?),
-            })),
+            Some((slot, tag)) => Some((
+                u32::try_from(slot).map_err(|_| AllocationError::Capacity)?,
+                match tag {
+                    crate::check::ShapeTag::Int(value) => Constant::Integer(value),
+                    crate::check::ShapeTag::Bool(value) => Constant::Boolean(value),
+                    crate::check::ShapeTag::String(value) => {
+                        Constant::String(self.decoded_string(value, span, "invalid shape tag")?)
+                    }
+                },
+            )),
             None => None,
         };
         self.budget.push(
@@ -2707,11 +2811,13 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             if !candidate.published {
                 continue;
             }
-            let mut descendant=Some(class);
-            while let Some(identity)=descendant {
+            let mut descendant = Some(class);
+            while let Some(identity) = descendant {
                 self.work(1)?;
-                if identity==candidate.declaration.identity {return Ok(true);}
-                descendant=semantics.base_class(identity);
+                if identity == candidate.declaration.identity {
+                    return Ok(true);
+                }
+                descendant = semantics.base_class(identity);
             }
             let mut current = Some(candidate.declaration.identity);
             while let Some(identity) = current {
@@ -2767,7 +2873,13 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         let class = self.declared_class(declaration.name)?;
         for member in declaration.members {
             self.work(1)?;
-            let suspension=match member {ast::ClassMember::Method(function) if function.is_generator=>Suspension::Generator,ast::ClassMember::Method(function) if function.is_async=>Suspension::Async,_=>Suspension::None};
+            let suspension = match member {
+                ast::ClassMember::Method(function) if function.is_generator => {
+                    Suspension::Generator
+                }
+                ast::ClassMember::Method(function) if function.is_async => Suspension::Async,
+                _ => Suspension::None,
+            };
             let (name, this, params, body, span, pool, choices) = match member {
                 ast::ClassMember::Field(_) => continue,
                 ast::ClassMember::Method(function) => (
@@ -2806,7 +2918,7 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 span,
                 feature: "unregistered class body",
             })?;
-            self.units[method.unit.index()].suspension=suspension;
+            self.units[method.unit.index()].suspension = suspension;
             let outer_choices = self.enter_choices(method.unit, choices, span)?;
             let outer_pool = self.enter_pool(pool, span)?;
             let this_cell = self.cell(this)?;
@@ -2908,19 +3020,38 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             span,
         )
     }
-    fn enum_literal(&mut self, value: crate::check::ShapeTag<'src>, span: Span) -> Result<Constant, ConversionError> {
+    fn enum_literal(
+        &mut self,
+        value: crate::check::ShapeTag<'src>,
+        span: Span,
+    ) -> Result<Constant, ConversionError> {
         Ok(match value {
             crate::check::ShapeTag::Int(value) => Constant::Integer(value),
-            crate::check::ShapeTag::String(value) => Constant::String(self.decoded_string(value, span, "invalid enum ABI string")?),
+            crate::check::ShapeTag::String(value) => {
+                Constant::String(self.decoded_string(value, span, "invalid enum ABI string")?)
+            }
             crate::check::ShapeTag::Bool(_) => return self.unsupported(span, "boolean enum ABI"),
         })
     }
 
-    fn enum_constant(&mut self, ty: TypeId, ordinal: i64, span: Span) -> Result<Constant, ConversionError> {
-        let Type::Enum(declaration) = self.program.types[ty.index()] else { return self.unsupported(span, "enum literal without its checked domain"); };
-        let value = self.semantics.nominal_enum(declaration.identity)
-            .and_then(|info| info.values.get(ordinal as usize)).copied()
-            .ok_or(Unsupported { span, feature: "enum ordinal outside its checked domain" })?;
+    fn enum_constant(
+        &mut self,
+        ty: TypeId,
+        ordinal: i64,
+        span: Span,
+    ) -> Result<Constant, ConversionError> {
+        let Type::Enum(declaration) = self.program.types[ty.index()] else {
+            return self.unsupported(span, "enum literal without its checked domain");
+        };
+        let value = self
+            .semantics
+            .nominal_enum(declaration.identity)
+            .and_then(|info| info.values.get(ordinal as usize))
+            .copied()
+            .ok_or(Unsupported {
+                span,
+                feature: "enum ordinal outside its checked domain",
+            })?;
         self.enum_literal(value, span)
     }
 
@@ -3485,7 +3616,15 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 .filter(|(module, _)| *module == self.origin_module)
                 .map(|(_, id)| id)
         });
-        let origin = origin.map(|node| SourceOriginId::from_index(self.program.modules[self.origin_module.index()].source_offset as usize + node.index()).ok_or(AllocationError::Capacity)).transpose()?;
+        let origin = origin
+            .map(|node| {
+                SourceOriginId::from_index(
+                    self.program.modules[self.origin_module.index()].source_offset as usize
+                        + node.index(),
+                )
+                .ok_or(AllocationError::Capacity)
+            })
+            .transpose()?;
         let range = OperandRange {
             start: u32::try_from(data.operands.len()).map_err(|_| AllocationError::Capacity)?,
             len: u32::try_from(operands.len()).map_err(|_| AllocationError::Capacity)?,
@@ -3633,14 +3772,18 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
     ) -> Result<(), ConversionError> {
         // Declaration defaults are evaluated by the selected callee, in its
         // defining environment. Mutable aliases cannot cache another body's default.
-        let root=RegionId::from_index(0).unwrap();
-        let entry=if self.units[unit.index()].suspension==Suspension::Generator && parameters.iter().any(|p|p.default.is_some()) {
-            let span=parameters.first().map_or(Span::default(),|p|p.span);
-            let region=self.region(unit,root,span)?;
-            self.units[unit.index()].parameter_region=Some(region);
-            self.effect(unit,root,OperationKind::Block(region),&[],span)?;
+        let root = RegionId::from_index(0).unwrap();
+        let entry = if self.units[unit.index()].suspension == Suspension::Generator
+            && parameters.iter().any(|p| p.default.is_some())
+        {
+            let span = parameters.first().map_or(Span::default(), |p| p.span);
+            let region = self.region(unit, root, span)?;
+            self.units[unit.index()].parameter_region = Some(region);
+            self.effect(unit, root, OperationKind::Block(region), &[], span)?;
             region
-        } else {root};
+        } else {
+            root
+        };
         for (index, parameter) in parameters.iter().enumerate() {
             self.work(1)?;
             let position = index + offset;
@@ -3653,7 +3796,8 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                     .get_or_insert(position as u32);
                 if !self.program.source_contract.unified_absence()
                     && (self.semantics.builtin_call(default.id) == Some(BuiltinCall::JsUndefined)
-                    || self.semantics.dynamic_operation(default.id) == Some(BuiltinCall::JsUndefined))
+                        || self.semantics.dynamic_operation(default.id)
+                            == Some(BuiltinCall::JsUndefined))
                 {
                     continue;
                 }
@@ -3980,8 +4124,23 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         property: ast::Ident<'src>,
         ty: TypeId,
     ) -> Result<ValueId, ConversionError> {
-        if let ExpressionResolution::Enum { declaration, operation } = self.semantics.expression_resolution(expr.id) {
-            return self.value(unit, region, OperationKind::Enum { declaration, operation }, &[receiver], ty, Some(expr.id), expr.span());
+        if let ExpressionResolution::Enum {
+            declaration,
+            operation,
+        } = self.semantics.expression_resolution(expr.id)
+        {
+            return self.value(
+                unit,
+                region,
+                OperationKind::Enum {
+                    declaration,
+                    operation,
+                },
+                &[receiver],
+                ty,
+                Some(expr.id),
+                expr.span(),
+            );
         }
         let span = expr.span();
         if let ExpressionResolution::Primitive(operation @ ResolvedIntrinsic::Property(_)) =
@@ -4072,7 +4231,8 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         let constant = match pattern {
             ast::MatchPattern::Payload { variant, .. } => {
                 let checked = self.semantics.binding_type(variant.id).ok_or(Unsupported {
-                    span, feature: "payload pattern lost its checked type",
+                    span,
+                    feature: "payload pattern lost its checked type",
                 })?;
                 let target = self.ty(checked)?;
                 return self.identity_test_value(unit, region, scrutinee, target, span);
@@ -4176,9 +4336,17 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                         // optional rules; no executed constructor/call remains behind.
                         let initialization = if declaration.declared_const {
                             let child = self.region(unit, region, declaration.span)?;
-                            self.effect(unit, region, OperationKind::Block(child), &[], declaration.span)?;
+                            self.effect(
+                                unit,
+                                region,
+                                OperationKind::Block(child),
+                                &[],
+                                declaration.span,
+                            )?;
                             child
-                        } else { region };
+                        } else {
+                            region
+                        };
                         let region = initialization;
                         let value = self.expression(unit, region, initializer)?;
                         self.infer_creation_name(unit, initializer, value, declaration.name.name)?;
@@ -4304,7 +4472,14 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 )?;
                 self.effect(unit, region, OperationKind::Block(scope), &[], *span)?;
             }
-            Stmt::ForOf { element, iterable, body, inline: true, span, .. } => {
+            Stmt::ForOf {
+                element,
+                iterable,
+                body,
+                inline: true,
+                span,
+                ..
+            } => {
                 self.inline_for(unit, region, *element, iterable, body, *span)?;
             }
             Stmt::ForOf {
@@ -4773,9 +4948,19 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                         OperationKind::Constant(self.enum_constant(ty, value, span)?),
                         vec![],
                     )
-                } else if let ExpressionResolution::Enum { declaration, operation } = self.semantics.expression_resolution(expr.id) {
+                } else if let ExpressionResolution::Enum {
+                    declaration,
+                    operation,
+                } = self.semantics.expression_resolution(expr.id)
+                {
                     let receiver = self.expression(unit, region, object)?;
-                    (OperationKind::Enum { declaration, operation }, self.budget.copy_slice(Scratch, &[receiver])?)
+                    (
+                        OperationKind::Enum {
+                            declaration,
+                            operation,
+                        },
+                        self.budget.copy_slice(Scratch, &[receiver])?,
+                    )
                 } else if let ExpressionResolution::Primitive(
                     operation @ ResolvedIntrinsic::Property(_),
                 ) = self.semantics.expression_resolution(expr.id)
@@ -5084,20 +5269,61 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             }
             ExprKind::Call { callee, args, .. } => {
                 let resolution = self.semantics.expression_resolution(expr.id);
-                if let ExpressionResolution::Enum { declaration, operation } = resolution {
+                if let ExpressionResolution::Enum {
+                    declaration,
+                    operation,
+                } = resolution
+                {
                     let argument = self.expression(unit, region, &args[0].expression)?;
-                    return self.value(unit, region, OperationKind::Enum { declaration, operation }, &[argument], ty, origin, span);
+                    return self.value(
+                        unit,
+                        region,
+                        OperationKind::Enum {
+                            declaration,
+                            operation,
+                        },
+                        &[argument],
+                        ty,
+                        origin,
+                        span,
+                    );
                 }
-                if let ExpressionResolution::Enum { declaration, operation } = self.semantics.expression_resolution(callee.id) {
-                    let ExprKind::Member { object, .. } = &callee.kind else { return self.unsupported(span, "detached enum operation"); };
+                if let ExpressionResolution::Enum {
+                    declaration,
+                    operation,
+                } = self.semantics.expression_resolution(callee.id)
+                {
+                    let ExprKind::Member { object, .. } = &callee.kind else {
+                        return self.unsupported(span, "detached enum operation");
+                    };
                     let receiver = self.expression(unit, region, object)?;
                     let argument = self.expression(unit, region, &args[0].expression)?;
-                    return self.value(unit, region, OperationKind::Enum { declaration, operation }, &[receiver, argument], ty, origin, span);
+                    return self.value(
+                        unit,
+                        region,
+                        OperationKind::Enum {
+                            declaration,
+                            operation,
+                        },
+                        &[receiver, argument],
+                        ty,
+                        origin,
+                        span,
+                    );
                 }
                 if resolution == ExpressionResolution::Builtin(BuiltinCall::JsUndefined)
                     && self.program.source_contract.unified_absence()
-                    && matches!(self.program.types[ty.index()], Type::Null) {
-                    return self.value(unit, region, OperationKind::Constant(Constant::Null), &[], ty, origin, span);
+                    && matches!(self.program.types[ty.index()], Type::Null)
+                {
+                    return self.value(
+                        unit,
+                        region,
+                        OperationKind::Constant(Constant::Null),
+                        &[],
+                        ty,
+                        origin,
+                        span,
+                    );
                 }
                 if let ExpressionResolution::Builtin(
                     builtin @ (BuiltinCall::JsAnd | BuiltinCall::JsOr),
@@ -5155,7 +5381,16 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                                 .call_instantiation(expr.id)
                                 .map_or(&[][..], |call| &call.type_arguments);
                             if method.dispatch != ast::MethodDispatch::Static {
-                                return self.virtual_call(unit, region, receiver, name, found, args, method_arguments, span);
+                                return self.virtual_call(
+                                    unit,
+                                    region,
+                                    receiver,
+                                    name,
+                                    found,
+                                    args,
+                                    method_arguments,
+                                    span,
+                                );
                             }
                             return self.call_class_function(
                                 unit,
@@ -6247,8 +6482,18 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             }
             (ExprKind::Ident(_), BuiltinCall::JsUndefined) => {
                 let ty = self.expression_type(expr)?;
-                if self.program.source_contract.unified_absence() && matches!(self.program.types[ty.index()], Type::Null) {
-                    return self.value(unit, region, OperationKind::Constant(Constant::Null), &[], ty, origin, span);
+                if self.program.source_contract.unified_absence()
+                    && matches!(self.program.types[ty.index()], Type::Null)
+                {
+                    return self.value(
+                        unit,
+                        region,
+                        OperationKind::Constant(Constant::Null),
+                        &[],
+                        ty,
+                        origin,
+                        span,
+                    );
                 }
             }
             // `(this JsValue self, …) => …`: its closure is the adapter's one

@@ -26,7 +26,7 @@ pub(super) fn lint(
     view: &CheckedView<'_, '_, '_>,
     pending: &mut Vec<PendingDiagnostic>,
 ) {
-    use crate::check::absence::{Fix, observation};
+    use crate::check::absence::{observation, Fix};
     let mut budget = crate::output_budget::AllocationBudget::new(None);
     crate::ast_walk::each_expression(syntax, &mut |expression| {
         let Some(problem) =

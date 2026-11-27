@@ -20,7 +20,9 @@ pub(super) fn with_entry_graph<R, E: From<AllocationError>>(
     inspect: impl FnOnce(&EntryGraph, &mut AllocationBudget<'_>) -> Result<R, E>,
 ) -> Result<R, E> {
     budget.with_temporary(
-        |budget| entry_graph(program, hosts, integrated_hosts, paths, selected, budget).map_err(E::from),
+        |budget| {
+            entry_graph(program, hosts, integrated_hosts, paths, selected, budget).map_err(E::from)
+        },
         |graph, budget| inspect(graph, budget),
     )
 }
@@ -36,13 +38,21 @@ fn entry_graph(
     let mut phase = budget.scope();
     let modules = program.modules();
     let integrated = hosts.filter(|_| integrated_hosts);
-    let language_and_hosts = modules.len().checked_add(integrated.map_or(0, |hosts| hosts.modules.len())).ok_or(AllocationError::Capacity)?;
+    let language_and_hosts = modules
+        .len()
+        .checked_add(integrated.map_or(0, |hosts| hosts.modules.len()))
+        .ok_or(AllocationError::Capacity)?;
     let mut foreign: Vec<(String, u32)> = Vec::new();
     for module in modules {
         for import in &module.foreign_imports {
             phase.work(Analysis, foreign.len() as u64 + 1)?;
-            if integrated.is_some_and(|hosts| hosts.position(&import.source).is_some()) || foreign.iter().any(|(source, _)| source == &import.source) { continue; }
-            let owner = u32::try_from(language_and_hosts + foreign.len()).map_err(|_| AllocationError::Capacity)?;
+            if integrated.is_some_and(|hosts| hosts.position(&import.source).is_some())
+                || foreign.iter().any(|(source, _)| source == &import.source)
+            {
+                continue;
+            }
+            let owner = u32::try_from(language_and_hosts + foreign.len())
+                .map_err(|_| AllocationError::Capacity)?;
             let source = phase.string(Retained, &import.source)?;
             phase.push(Retained, &mut foreign, (source, owner))?;
         }
@@ -51,14 +61,21 @@ fn entry_graph(
     // dependencies have one identity across every entry and lazy import.
     if let Some(hosts) = hosts.filter(|_| !integrated_hosts) {
         for host in &hosts.modules {
-            if foreign.iter().any(|(source, _)| source == &host.specifier) { continue; }
-            let owner = u32::try_from(language_and_hosts + foreign.len()).map_err(|_| AllocationError::Capacity)?;
+            if foreign.iter().any(|(source, _)| source == &host.specifier) {
+                continue;
+            }
+            let owner = u32::try_from(language_and_hosts + foreign.len())
+                .map_err(|_| AllocationError::Capacity)?;
             let source = phase.string(Retained, &host.specifier)?;
             phase.push(Retained, &mut foreign, (source, owner))?;
         }
     }
-    let count = language_and_hosts.checked_add(foreign.len()).ok_or(AllocationError::Capacity)?;
-    if count > u32::MAX as usize / 2 { return Err(AllocationError::Capacity); }
+    let count = language_and_hosts
+        .checked_add(foreign.len())
+        .ok_or(AllocationError::Capacity)?;
+    if count > u32::MAX as usize / 2 {
+        return Err(AllocationError::Capacity);
+    }
     let mut imports = phase.vector(Retained, count)?;
     let mut graph = phase.vector(Scratch, count)?;
     let mut dynamic_graph = phase.vector(Scratch, count)?;
@@ -69,19 +86,36 @@ fn entry_graph(
         )?;
         let mut targets = phase.vector(Retained, module.dependencies.len())?;
         let mut edges = phase.vector(Scratch, module.dependencies.len())?;
-        let mut ordered = phase.vector(Scratch, module.dependencies.len() + module.foreign_imports.len())?;
-        ordered.extend(module.dependencies.iter().zip(&module.dependency_spans).map(|(id, span)| (span.start, id.index())));
+        let mut ordered = phase.vector(
+            Scratch,
+            module.dependencies.len() + module.foreign_imports.len(),
+        )?;
+        ordered.extend(
+            module
+                .dependencies
+                .iter()
+                .zip(&module.dependency_spans)
+                .map(|(id, span)| (span.start, id.index())),
+        );
         if let Some(hosts) = integrated {
             for import in &module.foreign_imports {
                 phase.work(Analysis, hosts.modules.len() as u64)?;
-                if let Some(index) = hosts.position(&import.source) { ordered.push((import.span.start, modules.len() + index)); }
+                if let Some(index) = hosts.position(&import.source) {
+                    ordered.push((import.span.start, modules.len() + index));
+                }
             }
         }
         for import in &module.foreign_imports {
-            if let Some((_, owner)) = foreign.iter().find(|(source, _)| source == &import.source) { ordered.push((import.span.start, *owner as usize)); }
+            if let Some((_, owner)) = foreign.iter().find(|(source, _)| source == &import.source) {
+                ordered.push((import.span.start, *owner as usize));
+            }
         }
-        phase.work(Analysis, (ordered.len() as u64).saturating_mul(usize::BITS as u64))?;
-        ordered.sort_unstable(); ordered.dedup();
+        phase.work(
+            Analysis,
+            (ordered.len() as u64).saturating_mul(usize::BITS as u64),
+        )?;
+        ordered.sort_unstable();
+        ordered.dedup();
         for &(_, id) in &ordered {
             phase.push(Retained, &mut targets, id as u32)?;
             phase.push(Scratch, &mut edges, id)?;
@@ -101,7 +135,9 @@ fn entry_graph(
                 edges.push(modules.len() + dependency);
                 targets.push((modules.len() + dependency) as u32);
             }
-            graph.push(edges); imports.push(targets); dynamic_graph.push(Vec::new());
+            graph.push(edges);
+            imports.push(targets);
+            dynamic_graph.push(Vec::new());
         }
     }
     for (source, _) in &foreign {
@@ -110,13 +146,19 @@ fn entry_graph(
         if let Some(hosts) = hosts.filter(|_| !integrated_hosts) {
             if let Some(index) = hosts.position(source) {
                 for &(dependency, _) in hosts.modules[index].imports() {
-                    let owner = foreign.iter().find(|(name, _)| name == &hosts.modules[dependency].specifier).expect("host dependency node").1;
+                    let owner = foreign
+                        .iter()
+                        .find(|(name, _)| name == &hosts.modules[dependency].specifier)
+                        .expect("host dependency node")
+                        .1;
                     phase.push(Scratch, &mut edges, owner as usize)?;
                     phase.push(Retained, &mut targets, owner)?;
                 }
             }
         }
-        graph.push(edges); imports.push(targets); dynamic_graph.push(Vec::new());
+        graph.push(edges);
+        imports.push(targets);
+        dynamic_graph.push(Vec::new());
     }
     let mut position = phase.filled(Retained, count, u32::MAX)?;
     phase.work(Analysis, program.initialization().len() as u64)?;
@@ -129,7 +171,9 @@ fn entry_graph(
     let mut roots = phase.vector(Scratch, program.entries().len())?;
     for entry in program.entries() {
         phase.work(Analysis, selected.len() as u64 + 1)?;
-        if !selected.is_empty() && !selected.contains(&entry.name) { continue; }
+        if !selected.is_empty() && !selected.contains(&entry.name) {
+            continue;
+        }
         entries.push((
             phase.string(Retained, &entry.name)?,
             entry.module.index() as u32,
@@ -139,11 +183,17 @@ fn entry_graph(
     let mut orders = crate::module::fresh_orders_admitted(&roots, &graph, &mut phase)?;
     let mut reachable = phase.filled(Scratch, count, false)?;
     let mut pending = phase.vector(Scratch, count)?;
-    for &root in &roots { if !std::mem::replace(&mut reachable[root], true) { pending.push(root); } }
+    for &root in &roots {
+        if !std::mem::replace(&mut reachable[root], true) {
+            pending.push(root);
+        }
+    }
     while let Some(module) = pending.pop() {
         for &target in graph[module].iter().chain(&dynamic_graph[module]) {
             phase.work(Analysis, 1)?;
-            if !std::mem::replace(&mut reachable[target], true) { pending.push(target); }
+            if !std::mem::replace(&mut reachable[target], true) {
+                pending.push(target);
+            }
         }
     }
     // Every dynamic request owns a cached namespace, including a module an
@@ -151,7 +201,10 @@ fn entry_graph(
     // repeated-import identity even when no new effects need to execute.
     let mut lazy = phase.filled(Scratch, count, false)?;
     for targets in &dynamic_graph {
-        for &target in targets { phase.work(Analysis, 1)?; lazy[target] = true; }
+        for &target in targets {
+            phase.work(Analysis, 1)?;
+            lazy[target] = true;
+        }
     }
     let mut by_position = phase.vector(Scratch, count)?;
     by_position.extend(0..count);
@@ -163,7 +216,9 @@ fn entry_graph(
     let mut dynamic = phase.vector(Retained, count)?;
     let mut dynamic_roots = phase.vector(Scratch, count)?;
     for &module in &by_position {
-        if !reachable[module] { continue; }
+        if !reachable[module] {
+            continue;
+        }
         for &target in &dynamic_graph[module] {
             phase.work(Analysis, 1)?;
             if std::mem::replace(&mut lazy[target], false) {
@@ -192,7 +247,10 @@ fn entry_graph(
         let mut next = 0u32;
         for order in &orders {
             for &module in order {
-                if position[module] == u32::MAX { position[module] = next; next += 1; }
+                if position[module] == u32::MAX {
+                    position[module] = next;
+                    next += 1;
+                }
             }
         }
     }
@@ -200,7 +258,11 @@ fn entry_graph(
     for (index, module) in modules.iter().enumerate() {
         let mut carried_here = false;
         for import in &module.foreign_imports {
-            for name in hosts.into_iter().flat_map(|hosts| hosts.modules.iter().map(|host| host.specifier.as_str())).filter(|_| !integrated_hosts) {
+            for name in hosts
+                .into_iter()
+                .flat_map(|hosts| hosts.modules.iter().map(|host| host.specifier.as_str()))
+                .filter(|_| !integrated_hosts)
+            {
                 phase.work(Analysis, name.len().min(import.source.len()) as u64 + 1)?;
                 if name == import.source {
                     carried_here = true;
@@ -223,10 +285,17 @@ fn entry_graph(
             Some(path) => phase.string(Retained, path)?,
             None if module >= language_and_hosts => {
                 let mut path = String::new();
-                phase.write_fmt(Retained, &mut path, format_args!("extern{}", module - language_and_hosts))?;
+                phase.write_fmt(
+                    Retained,
+                    &mut path,
+                    format_args!("extern{}", module - language_and_hosts),
+                )?;
                 path
-            },
-            None if module >= modules.len() => phase.string(Retained, &integrated.unwrap().modules[module - modules.len()].stem)?,
+            }
+            None if module >= modules.len() => phase.string(
+                Retained,
+                &integrated.unwrap().modules[module - modules.len()].stem,
+            )?,
             None => {
                 // A usize needs at most 20 decimal digits. Admit before format.
                 let mut path = phase.vector(Retained, 21)?;

@@ -570,7 +570,9 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
     }
 
     fn evaluate(&mut self, expression: &Expr<'ast, 'src>) -> Result<Value, InterpretError> {
-        if let Some(value) = self.evaluate_enum(expression)? { return Ok(value); }
+        if let Some(value) = self.evaluate_enum(expression)? {
+            return Ok(value);
+        }
         self.step(expression.span())?;
         match expression {
             Expr {
@@ -854,8 +856,13 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 ..
             } => {
                 if let Some(value) = self.semantics.enum_variant_value(property.id) {
-                    let Some(Type::Enum(declaration)) = self.semantics.expression_type(expression.id) else {
-                        return Err(InterpretError::new(*span, "enum literal has no checked domain"));
+                    let Some(Type::Enum(declaration)) =
+                        self.semantics.expression_type(expression.id)
+                    else {
+                        return Err(InterpretError::new(
+                            *span,
+                            "enum literal has no checked domain",
+                        ));
                     };
                     return self.enum_value(declaration.identity, value as usize, *span);
                 }
@@ -947,13 +954,24 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
                 for arm in *arms {
                     let selected = match arm.pattern {
                         MatchPattern::Wildcard(_) => true,
-                        MatchPattern::Payload { variant, .. } => self.payload_matches(&scrutinee, variant.name)?,
+                        MatchPattern::Payload { variant, .. } => {
+                            self.payload_matches(&scrutinee, variant.name)?
+                        }
                         MatchPattern::EnumVariant { variant, .. } => {
-                            let Some(Type::Enum(declaration)) = self.semantics.expression_type(value.id) else {
-                                return Err(InterpretError::new(*span, "enum match lost its domain"));
+                            let Some(Type::Enum(declaration)) =
+                                self.semantics.expression_type(value.id)
+                            else {
+                                return Err(InterpretError::new(
+                                    *span,
+                                    "enum match lost its domain",
+                                ));
                             };
-                            let ordinal = self.semantics.enum_variant_value(variant.id).unwrap() as usize;
-                            values_equal(&scrutinee, &self.enum_value(declaration.identity, ordinal, *span)?)
+                            let ordinal =
+                                self.semantics.enum_variant_value(variant.id).unwrap() as usize;
+                            values_equal(
+                                &scrutinee,
+                                &self.enum_value(declaration.identity, ordinal, *span)?,
+                            )
                         }
                         MatchPattern::Int(value, _) => {
                             matches!(&scrutinee, Value::Int(actual) if i64::from(*actual) == value)
@@ -2546,9 +2564,13 @@ fn value_matches_type(value: &Value, target: TypeKind<'_, '_>) -> Option<bool> {
         TypeKind::Nullable(_) if matches!(value, Value::Null) => Some(true),
         TypeKind::Nullable(inner) => value_matches_type(value, inner.kind),
         TypeKind::Intersection(members) => {
-            for member in members { if !value_matches_type(value, member.kind)? { return Some(false); } }
+            for member in members {
+                if !value_matches_type(value, member.kind)? {
+                    return Some(false);
+                }
+            }
             Some(true)
-        },
+        }
         TypeKind::Union(members) => {
             let mut matches = false;
             for member in members {
@@ -2556,7 +2578,11 @@ fn value_matches_type(value: &Value, target: TypeKind<'_, '_>) -> Option<bool> {
             }
             Some(matches)
         }
-        TypeKind::Void | TypeKind::Auto | TypeKind::Named { .. } | TypeKind::Null | TypeKind::Undefined => None,
+        TypeKind::Void
+        | TypeKind::Auto
+        | TypeKind::Named { .. }
+        | TypeKind::Null
+        | TypeKind::Undefined => None,
     }
 }
 

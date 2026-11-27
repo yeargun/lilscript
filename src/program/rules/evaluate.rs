@@ -482,10 +482,12 @@ pub(super) fn call(
             refusal,
             opaque_results: false,
         };
-        let value = evaluator.call(unit, call, values, 0).and_then(|value| match value {
-            Knowledge::Exact(value) => Some(value),
-            Knowledge::Unknown(_) => None,
-        });
+        let value = evaluator
+            .call(unit, call, values, 0)
+            .and_then(|value| match value {
+                Knowledge::Exact(value) => Some(value),
+                Knowledge::Unknown(_) => None,
+            });
         refusal = if evaluator.work.truncated() {
             Refusal::Limit
         } else {
@@ -526,9 +528,13 @@ pub(in crate::program) fn discardable_call(
         let mut args = work.admit(|budget| budget.vector(Scratch, arguments.len()))?;
         for argument in arguments {
             work.charge(1).then_some(())?;
-            let CallArgument::Value(value) = argument else { return None; };
+            let CallArgument::Value(value) = argument else {
+                return None;
+            };
             let operation = &data.operations[data.values[value.index()].definition.index()];
-            let OperationKind::Constant(constant) = operation.kind else { return None; };
+            let OperationKind::Constant(constant) = operation.kind else {
+                return None;
+            };
             args.push(match constant {
                 Constant::Integer(value) => Exact::Integer(value),
                 Constant::Number(value) => Exact::Number(value),
@@ -539,13 +545,19 @@ pub(in crate::program) fn discardable_call(
             });
         }
         let mut evaluator = Evaluator {
-            program, effects, pristine, work, steps: MAX_STEPS,
-            refusal: Refusal::Unsupported, opaque_results: true,
+            program,
+            effects,
+            pristine,
+            work,
+            steps: MAX_STEPS,
+            refusal: Refusal::Unsupported,
+            opaque_results: true,
         };
         let completed = evaluator.unit(callee, &args, 1).map(|_| ());
         evaluator.work.release(Scratch, args)?;
         completed
-    }).is_some()
+    })
+    .is_some()
 }
 
 struct Evaluator<'a, 'src, 'ledger> {
@@ -570,7 +582,10 @@ impl Evaluator<'_, '_, '_> {
         match values.get(value.index())? {
             value @ Knowledge::Exact(_) => Some(value.clone()),
             value @ Knowledge::Unknown(facts::UnknownReason::MutableOrHostValue)
-                if self.opaque_results => Some(value.clone()),
+                if self.opaque_results =>
+            {
+                Some(value.clone())
+            }
             _ => None,
         }
     }
@@ -644,7 +659,9 @@ impl Evaluator<'_, '_, '_> {
                 let [left, right] = args.as_slice() else {
                     return None;
                 };
-                Some(Knowledge::Exact(Exact::Integer(integer(left)?.wrapping_mul(integer(right)?))))
+                Some(Knowledge::Exact(Exact::Integer(
+                    integer(left)?.wrapping_mul(integer(right)?),
+                )))
             }
             Callee::Builtin(operation) if builtin_primitive(operation) => {
                 builtin(self.program, operation, &args, self.work).map(Knowledge::Exact)
@@ -776,7 +793,8 @@ impl Evaluator<'_, '_, '_> {
                             return None;
                         }
                         if self.opaque_results {
-                            result = Some(Knowledge::Unknown(facts::UnknownReason::MutableOrHostValue));
+                            result =
+                                Some(Knowledge::Unknown(facts::UnknownReason::MutableOrHostValue));
                         }
                     }
                 }
@@ -886,9 +904,13 @@ impl Evaluator<'_, '_, '_> {
                 }
                 OperationKind::Closure(_)
                 | OperationKind::Allocate {
-                    kind: AllocationKind::Array | AllocationKind::Record(_)
-                        | AllocationKind::Object(_) | AllocationKind::Instance { .. }
-                        | AllocationKind::Struct(_), ..
+                    kind:
+                        AllocationKind::Array
+                        | AllocationKind::Record(_)
+                        | AllocationKind::Object(_)
+                        | AllocationKind::Instance { .. }
+                        | AllocationKind::Struct(_),
+                    ..
                 } if self.opaque_results => {
                     result = Some(Knowledge::Unknown(facts::UnknownReason::MutableOrHostValue));
                 }
@@ -949,15 +971,42 @@ mod tests {
         program.verify().unwrap();
         let effects = program.effects(super::super::super::call_graph::Seal::Module);
         let unit = program.initialization[0];
-        let calls = program.unit(unit).unwrap().operations.iter().filter_map(|operation| {
-            if let OperationKind::Call(call) = operation.kind { Some(call) } else { None }
-        }).collect::<Vec<_>>();
-        let answers = calls.iter().map(|&call| {
-            discardable_call(&program, &effects, unit, call, false, &mut Work::bounded(16_384, 1<<20))
-        }).collect::<Vec<_>>();
+        let calls = program
+            .unit(unit)
+            .unwrap()
+            .operations
+            .iter()
+            .filter_map(|operation| {
+                if let OperationKind::Call(call) = operation.kind {
+                    Some(call)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let answers = calls
+            .iter()
+            .map(|&call| {
+                discardable_call(
+                    &program,
+                    &effects,
+                    unit,
+                    call,
+                    false,
+                    &mut Work::bounded(16_384, 1 << 20),
+                )
+            })
+            .collect::<Vec<_>>();
         assert_eq!(answers, [true, false, false, false, false, false]);
-        for (work, bytes) in [(0, 1<<20), (16_384, 0)] {
-            assert!(!discardable_call(&program, &effects, unit, calls[0], false, &mut Work::bounded(work, bytes)));
+        for (work, bytes) in [(0, 1 << 20), (16_384, 0)] {
+            assert!(!discardable_call(
+                &program,
+                &effects,
+                unit,
+                calls[0],
+                false,
+                &mut Work::bounded(work, bytes)
+            ));
         }
     }
 

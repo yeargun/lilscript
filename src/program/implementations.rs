@@ -13,9 +13,7 @@ use super::record_family::RecordFamily;
 use super::string_family::{StringChoice, StringFamily};
 use super::uses::UseIndex;
 use super::Program;
-use crate::compilation_policy::{
-    BudgetError, BudgetLedger, TacticUse, WorkDomain, WorkKind,
-};
+use crate::compilation_policy::{BudgetError, BudgetLedger, TacticUse, WorkDomain, WorkKind};
 use crate::output_budget::{
     AllocationBudget,
     AllocationClass::{Retained, Scratch},

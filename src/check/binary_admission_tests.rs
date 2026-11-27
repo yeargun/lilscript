@@ -33,7 +33,8 @@ fn frame_bytes() -> u64 {
 
 fn primitive_pool_bytes() -> u64 {
     let mut pool = type_pool::TypePool::default();
-    pool.intern(&Type::Int, &mut AllocationBudget::new(None)).unwrap();
+    pool.intern(&Type::Int, &mut AllocationBudget::new(None))
+        .unwrap();
     pool.storage_bytes()
 }
 
@@ -62,7 +63,10 @@ fn both_binary_tree_directions_charge_exact_growth_and_release_between_expressio
             let arena = bumpalo::Bump::new();
             let program = crate::parse_source(&arena, &source).unwrap();
             let expected = analyze(&program).unwrap();
-            let mut ledger = ledger(WORK, SENTINEL + scope_bytes() + primitive_pool_bytes() + peak_frames * frame_bytes());
+            let mut ledger = ledger(
+                WORK,
+                SENTINEL + scope_bytes() + primitive_pool_bytes() + peak_frames * frame_bytes(),
+            );
             let mut budget = AllocationBudget::new(Some((&mut ledger, WorkDomain::Baseline)));
             let mut facts = ModuleFacts::new(program.source_identity());
             let mut declarations = DeclarationTables::default();
@@ -277,7 +281,10 @@ fn nested_binary_calls_admit_simultaneously_live_worklists_and_release_for_reuse
         assert_eq!(ledger.retained_bytes(), SENTINEL);
         assert_eq!(
             ledger.peak_retained_bytes(),
-            SENTINEL + scope_bytes() + primitive_pool_bytes() + if enough { 8 } else { 4 } * frame_bytes()
+            SENTINEL
+                + scope_bytes()
+                + primitive_pool_bytes()
+                + if enough { 8 } else { 4 } * frame_bytes()
         );
         if enough {
             assert_eq!(ledger.work_by_kind(WorkKind::Analysis), 18 + 3 + 8 * 36);

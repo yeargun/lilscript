@@ -35,10 +35,13 @@ pub(super) struct FieldRecipe {
 /// One interface proof shared by frontend checking and target admission.
 /// Keep the original cell's owning module and declaration span on refusal.
 pub(super) fn validate_interfaces(
-    program: &Program<'_>, contract: &JavaScriptCompilationContract,
+    program: &Program<'_>,
+    contract: &JavaScriptCompilationContract,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<(), (ModuleId, FormationError)> {
-    if program.structs.is_empty() && !program.absence_abi { return Ok(()); }
+    if program.structs.is_empty() && !program.absence_abi {
+        return Ok(());
+    }
     if contract.abi.preserve_root_exports {
         for (_, cell) in program.value_exports() {
             let declaration = &program.cells[cell.index()];
@@ -46,17 +49,21 @@ pub(super) fn validate_interfaces(
             let check = (|| {
                 budget.work(WorkKind::Analysis, 1)?;
                 let ty = &program.types[declaration.ty.index()];
-                if declaration.declared_const && ty.callable_signature().is_none()
+                if declaration.declared_const
+                    && ty.callable_signature().is_none()
                     && super::public_structs::carries_product(ty, budget)?
-                    && !super::const_graph::adaptable(program, ty, 0, budget)? {
+                    && !super::const_graph::adaptable(program, ty, 0, budget)?
+                {
                     return Err(Unsupported {
                         span: declaration.declaration,
                         feature: "public const value-struct graph adaptation",
-                    }.into());
+                    }
+                    .into());
                 }
                 if ty.callable_signature().is_some()
                     && (super::public_structs::carries_product(ty, budget)?
-                        || super::public_structs::carries_absence(program, ty, budget)?) {
+                        || super::public_structs::carries_absence(program, ty, budget)?)
+                {
                     require_adapter(program, cell, "public value-struct ABI adaptation", budget)?;
                 }
                 Ok(())
@@ -64,14 +71,28 @@ pub(super) fn validate_interfaces(
             check.map_err(|error| (module, error))?;
         }
     }
-    for class in program.classes.iter().filter(|class| class.observed && !class.external) {
-        let Some(cell) = class.value else { continue; };
+    for class in program
+        .classes
+        .iter()
+        .filter(|class| class.observed && !class.external)
+    {
+        let Some(cell) = class.value else {
+            continue;
+        };
         let declaration = &program.cells[cell.index()];
         let module = program.units[declaration.owner.index()].data().module;
         let check = (|| {
             budget.work(WorkKind::Analysis, 1)?;
-            if super::public_structs::carries_product(&program.types[declaration.ty.index()], budget)? {
-                require_adapter(program, cell, "constructor value-struct ABI adaptation", budget)?;
+            if super::public_structs::carries_product(
+                &program.types[declaration.ty.index()],
+                budget,
+            )? {
+                require_adapter(
+                    program,
+                    cell,
+                    "constructor value-struct ABI adaptation",
+                    budget,
+                )?;
             }
             Ok(())
         })();
@@ -80,10 +101,18 @@ pub(super) fn validate_interfaces(
     Ok(())
 }
 
-fn require_adapter(program: &Program<'_>, cell: CellId, feature: &'static str,
-    budget: &mut AllocationBudget<'_>) -> Result<(), FormationError> {
+fn require_adapter(
+    program: &Program<'_>,
+    cell: CellId,
+    feature: &'static str,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), FormationError> {
     if !super::public_structs::adaptable_export(program, cell, budget)? {
-        return Err(Unsupported { span: program.cells[cell.index()].declaration, feature }.into());
+        return Err(Unsupported {
+            span: program.cells[cell.index()].declaration,
+            feature,
+        }
+        .into());
     }
     Ok(())
 }
@@ -95,10 +124,19 @@ pub(super) fn plan<'src>(
     budget: &mut AllocationBudget<'_>,
 ) -> Result<Plan<'src>, FormationError> {
     if program.structs.is_empty() && !program.absence_abi {
-        return Ok(Plan { boundary_types: Vec::new(), abi_types: Vec::new(),
-            public_units: Vec::new(), public_exports: Vec::new(), public_codecs: Vec::new(),
-            public_encodes: Vec::new(), public_callables: Vec::new(), fields: Vec::new(),
-            const_exports: Vec::new(), const_codecs: Vec::new(), const_memo: None });
+        return Ok(Plan {
+            boundary_types: Vec::new(),
+            abi_types: Vec::new(),
+            public_units: Vec::new(),
+            public_exports: Vec::new(),
+            public_codecs: Vec::new(),
+            public_encodes: Vec::new(),
+            public_callables: Vec::new(),
+            fields: Vec::new(),
+            const_exports: Vec::new(),
+            const_codecs: Vec::new(),
+            const_memo: None,
+        });
     }
     let mut boundary_types = budget.vector(AllocationClass::Scratch, program.types.len())?;
     let mut abi_types = budget.vector(AllocationClass::Scratch, program.types.len())?;
@@ -128,7 +166,10 @@ pub(super) fn plan<'src>(
         for (_, cell) in demand.value_exports() {
             budget.work(WorkKind::Render, 1)?;
             if !abi_types[program.cells[cell.index()].ty.index()]
-                || program.types[program.cells[cell.index()].ty.index()].callable_signature().is_none() {
+                || program.types[program.cells[cell.index()].ty.index()]
+                    .callable_signature()
+                    .is_none()
+            {
                 continue;
             }
             require_adapter(program, cell, "public value-struct ABI adaptation", budget)?;
@@ -162,7 +203,12 @@ pub(super) fn plan<'src>(
         budget.work(WorkKind::Render, 1)?;
         if let Some(cell) = class.value {
             if boundary_types[program.cells[cell.index()].ty.index()] {
-                require_adapter(program, cell, "constructor value-struct ABI adaptation", budget)?;
+                require_adapter(
+                    program,
+                    cell,
+                    "constructor value-struct ABI adaptation",
+                    budget,
+                )?;
             }
         }
     }

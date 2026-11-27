@@ -581,11 +581,15 @@ pub fn translate_bundle_table(table: &mut toml::Table) -> Result<Vec<String>, St
         }
     }
     if let Some(key) = bundle.keys().next() {
-        let mut path=format!("bundle.{key}");
-        let mut value=&bundle[key];
-        while let toml::Value::Table(table)=value {
-            let Some((key,child))=table.iter().next() else {break;};
-            path.push('.');path.push_str(key);value=child;
+        let mut path = format!("bundle.{key}");
+        let mut value = &bundle[key];
+        while let toml::Value::Table(table) = value {
+            let Some((key, child)) = table.iter().next() else {
+                break;
+            };
+            path.push('.');
+            path.push_str(key);
+            value = child;
         }
         return Err(format!("invalid config: unknown key `{path}`"));
     }
@@ -669,7 +673,13 @@ pub struct ConstEvaluation {
     pub bytes: u64,
 }
 impl Default for ConstEvaluation {
-    fn default() -> Self { Self { steps: 65_536, depth: 32, bytes: 8 * 1024 * 1024 } }
+    fn default() -> Self {
+        Self {
+            steps: 65_536,
+            depth: 32,
+            bytes: 8 * 1024 * 1024,
+        }
+    }
 }
 impl ConstEvaluation {
     fn validated(self) -> Result<Self, String> {
@@ -705,7 +715,9 @@ pub enum EnumAbiContract {
 }
 
 impl LanguageConfig {
-    pub(crate) fn unified_absence(self) -> bool { self.absence == AbsenceContract::Unified }
+    pub(crate) fn unified_absence(self) -> bool {
+        self.absence == AbsenceContract::Unified
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
@@ -719,7 +731,12 @@ pub enum FieldInitialization {
 /// Scalar TOML values for checked `define T NAME=default` declarations.
 /// Number bits preserve negative zero and give receipts/cache keys exact identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DefineValue { Boolean(bool), Integer(i64), Number(u64), String(String) }
+pub enum DefineValue {
+    Boolean(bool),
+    Integer(i64),
+    Number(u64),
+    String(String),
+}
 impl<'de> Deserialize<'de> for DefineValue {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(match toml::Value::deserialize(deserializer)? {
@@ -727,7 +744,11 @@ impl<'de> Deserialize<'de> for DefineValue {
             toml::Value::Integer(value) => Self::Integer(value),
             toml::Value::Float(value) => Self::Number(value.to_bits()),
             toml::Value::String(value) => Self::String(value),
-            _ => return Err(serde::de::Error::custom("a define value must be bool, integer, float or string")),
+            _ => {
+                return Err(serde::de::Error::custom(
+                    "a define value must be bool, integer, float or string",
+                ))
+            }
         })
     }
 }
@@ -787,10 +808,16 @@ pub struct ExecutionConfig {
     /// 1 through 4, default 1. Only independent delivered files score together.
     pub jobs: usize,
 }
-impl Default for ExecutionConfig { fn default() -> Self { Self { jobs: 1 } } }
+impl Default for ExecutionConfig {
+    fn default() -> Self {
+        Self { jobs: 1 }
+    }
+}
 impl ExecutionConfig {
     fn validated(self) -> Result<Self, String> {
-        if !(1..=4).contains(&self.jobs) { return Err("`execution.jobs` must be between 1 and 4".into()); }
+        if !(1..=4).contains(&self.jobs) {
+            return Err("`execution.jobs` must be between 1 and 4".into());
+        }
         Ok(self)
     }
 }
@@ -858,7 +885,9 @@ impl CacheConfig {
     fn resolved(&self, base: Option<&Path>) -> Result<Self, String> {
         let mut result = self.clone();
         if let Some(directory) = &self.directory {
-            if directory.as_os_str().is_empty() { return Err("`cache.directory` must not be empty".into()); }
+            if directory.as_os_str().is_empty() {
+                return Err("`cache.directory` must not be empty".into());
+            }
             result.directory = Some(base.unwrap_or_else(|| Path::new(".")).join(directory));
         }
         Ok(result)
@@ -965,7 +994,8 @@ impl ProjectConfig {
                     TacticPermission::Off => false,
                     TacticPermission::On => true,
                     TacticPermission::Auto => {
-                        default && (!javascript || effort >= spec.minimum_effort)
+                        default
+                            && (!javascript || effort >= spec.minimum_effort)
                             && !(policy.version >= 3 && spec.startup_at_level_16)
                     }
                 };
@@ -1050,7 +1080,9 @@ impl ProjectConfig {
                         pristine_builtins: self.javascript.assume_pristine_builtins,
                         pure_property_reads: self.javascript.assume_pure_property_reads,
                         unconstructed_callbacks: self.javascript.assume_unconstructed_callbacks,
-                        private_underscore_properties: self.javascript.assume_private_underscore_properties,
+                        private_underscore_properties: self
+                            .javascript
+                            .assume_private_underscore_properties,
                         no_document_all: self.javascript.assume_no_document_all,
                         no_proto_keys: self.javascript.assume_no_proto_keys,
                         numeric_lengths: self
@@ -1073,10 +1105,7 @@ impl ProjectConfig {
                 let walk = if self.javascript.candidate_search == CandidateSearch::Off {
                     crate::compilation_policy::WalkSchedule::OFF
                 } else {
-                    crate::compilation_policy::WalkSchedule::at(
-                        self.effort.level,
-                        codec,
-                    )
+                    crate::compilation_policy::WalkSchedule::at(self.effort.level, codec)
                 };
                 let structural =
                     crate::compilation_policy::StructuralSchedule::at(self.effort.level);
@@ -1140,11 +1169,33 @@ impl ProjectConfig {
             policy.resources.restricted_by(ceilings),
             policy.constraints,
             diagnostics,
-        ).with_native_interface(self.target.native.artifact,self.target.native.symbol_prefix.clone()).with_native_static_data(self.target.native.static_data).with_native_stack_storage(self.target.native.stack_storage).with_native_generic_specialization(self.target.native.generic_specialization).with_native_cycle_threshold(self.target.native.cycle_collection_threshold).with_native_regex_limits(self.target.native.regex_stack_limit, self.target.native.regex_poll_limit).with_defines(self.defines.clone()).with_hosts(self.host.clone()).with_cache(self.cache.resolved(self.config_dir.as_deref())?)
-            .with_execution({ self.language.const_evaluation.validated()?; self.execution.validated()? })
-            .with_effort_overrides([self.javascript.candidate_proposal_limit,
-                self.javascript.terminal_codec_probe_limit, self.javascript.candidate_limit,
-                self.javascript.candidate_byte_budget, self.javascript.candidate_beam_width]))
+        )
+        .with_native_interface(
+            self.target.native.artifact,
+            self.target.native.symbol_prefix.clone(),
+        )
+        .with_native_static_data(self.target.native.static_data)
+        .with_native_stack_storage(self.target.native.stack_storage)
+        .with_native_generic_specialization(self.target.native.generic_specialization)
+        .with_native_cycle_threshold(self.target.native.cycle_collection_threshold)
+        .with_native_regex_limits(
+            self.target.native.regex_stack_limit,
+            self.target.native.regex_poll_limit,
+        )
+        .with_defines(self.defines.clone())
+        .with_hosts(self.host.clone())
+        .with_cache(self.cache.resolved(self.config_dir.as_deref())?)
+        .with_execution({
+            self.language.const_evaluation.validated()?;
+            self.execution.validated()?
+        })
+        .with_effort_overrides([
+            self.javascript.candidate_proposal_limit,
+            self.javascript.terminal_codec_probe_limit,
+            self.javascript.candidate_limit,
+            self.javascript.candidate_byte_budget,
+            self.javascript.candidate_beam_width,
+        ]))
     }
 
     /// The delivery part of the contract (plan M3.3). `library` is the
@@ -1163,38 +1214,71 @@ impl ProjectConfig {
         };
         use JavaScriptFormat as F;
         if delivery.annotations != ConsumerAnnotations::Off && (format != F::Esm || !library) {
-            return Err("`delivery.annotations` requires an ESM library intended for a consuming bundler".into());
+            return Err(
+                "`delivery.annotations` requires an ESM library intended for a consuming bundler"
+                    .into(),
+            );
         }
         if delivery.export_placement == ExportPlacement::Facade
-            && (!library || format != F::Esm || delivery.mode == DeliveryMode::Single) {
+            && (!library || format != F::Esm || delivery.mode == DeliveryMode::Single)
+        {
             return Err("`delivery.export_placement = \"facade\"` requires a split or preserved ESM library".into());
         }
         if library && format == F::Bare {
-            return Err("`bare` is an application script; use iife with delivery.global for a library".into());
+            return Err(
+                "`bare` is an application script; use iife with delivery.global for a library"
+                    .into(),
+            );
         }
         if matches!(format, F::Iife | F::Umd) && library && delivery.global.is_none() {
             return Err("library IIFE/UMD requires `delivery.global`".into());
         }
         if let Some(template) = &delivery.global {
-            let expanded=template.replace("[name]","entry").replace("[index]","0");
-            let global=expanded.as_str();
-            if !crate::js::identifier(global) || matches!(global, "eval" | "arguments")
-                || (delivery.global_binding==GlobalBinding::Var && matches!(global, "module" | "exports" | "require" | "define" | "Object" | "globalThis" | "self")) {
+            let expanded = template.replace("[name]", "entry").replace("[index]", "0");
+            let global = expanded.as_str();
+            if !crate::js::identifier(global)
+                || matches!(global, "eval" | "arguments")
+                || (delivery.global_binding == GlobalBinding::Var
+                    && matches!(
+                        global,
+                        "module"
+                            | "exports"
+                            | "require"
+                            | "define"
+                            | "Object"
+                            | "globalThis"
+                            | "self"
+                    ))
+            {
                 return Err("`delivery.global` must be a JavaScript binding identifier, optionally containing [name] or [index]".into());
             }
         }
         for path in delivery.globals.values() {
-            if path.is_empty() || path.split('.').any(|part| !crate::js::identifier_name(part)) {
-                return Err("`delivery.globals` values must be dotted JavaScript global paths".into());
+            if path.is_empty()
+                || path
+                    .split('.')
+                    .any(|part| !crate::js::identifier_name(part))
+            {
+                return Err(
+                    "`delivery.globals` values must be dotted JavaScript global paths".into(),
+                );
             }
         }
-        if delivery.external_specifiers.iter().any(|(source, target)| source.is_empty() || target.is_empty() || source.contains('\0') || target.contains('\0')) {
-            return Err("`delivery.external_specifiers` requires nonempty module specifiers without NUL".into());
+        if delivery.external_specifiers.iter().any(|(source, target)| {
+            source.is_empty() || target.is_empty() || source.contains('\0') || target.contains('\0')
+        }) {
+            return Err(
+                "`delivery.external_specifiers` requires nonempty module specifiers without NUL"
+                    .into(),
+            );
         }
         if !matches!(format, F::Esm | F::Cjs) && delivery.mode != DeliveryMode::Single {
             return Err("IIFE, UMD and bare delivery require `delivery.mode = 'single'`".into());
         }
-        if format != F::Esm && delivery.mode != DeliveryMode::Single && delivery.preload != PreloadPolicy::None {
+        if format != F::Esm
+            && delivery.mode != DeliveryMode::Single
+            && delivery.preload != PreloadPolicy::None
+        {
             return Err("module preloading requires ESM delivery; set `delivery.preload = 'none'` for CommonJS".into());
         }
         if format == F::Umd && !library {
@@ -1210,7 +1294,11 @@ impl ProjectConfig {
             ));
         }
         Ok(crate::compilation_policy::DeliveryContract {
-            select: { let mut selected = delivery.select.clone(); selected.sort(); selected },
+            select: {
+                let mut selected = delivery.select.clone();
+                selected.sort();
+                selected
+            },
             mode: delivery.mode,
             export_placement: delivery.export_placement,
             format,
@@ -1228,8 +1316,16 @@ impl ProjectConfig {
             host_modules: delivery.host_modules,
             container: crate::compilation_policy::ContainerContract {
                 global: delivery.global.clone(),
-                globals: delivery.globals.iter().map(|(key,value)| (key.clone(),value.clone())).collect(),
-                external_specifiers: delivery.external_specifiers.iter().map(|(key,value)| (key.clone(),value.clone())).collect(),
+                globals: delivery
+                    .globals
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+                external_specifiers: delivery
+                    .external_specifiers
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
                 global_binding: delivery.global_binding,
                 es_module_marker: delivery.es_module_marker,
                 exports: delivery.exports,
@@ -1353,9 +1449,15 @@ impl ProjectConfig {
                 )
             }
             T::StringArrayPacking => compression(CompressionDecision::StringArrayPacking),
-            T::LoopUnrolling | T::StartupReconstruction | T::RecurringReconstruction | T::NamingAlphabet | T::NamingCompaction | T::RepresentationJoints | T::StatementSpellings | T::DeclarationOrder | T::ReceiverAliases => {
-                (None, None)
-            }
+            T::LoopUnrolling
+            | T::StartupReconstruction
+            | T::RecurringReconstruction
+            | T::NamingAlphabet
+            | T::NamingCompaction
+            | T::RepresentationJoints
+            | T::StatementSpellings
+            | T::DeclarationOrder
+            | T::ReceiverAliases => (None, None),
             T::NamingSearch => {
                 let explicit = self
                     .javascript
@@ -1369,8 +1471,14 @@ impl ProjectConfig {
 
     pub fn validate(&self) -> Result<(), String> {
         self.target.native.validate()?;
-        if self.delivery.directory.as_ref().is_some_and(|path| path.components().any(|part|
-            !matches!(part,std::path::Component::Normal(_) | std::path::Component::CurDir))) {
+        if self.delivery.directory.as_ref().is_some_and(|path| {
+            path.components().any(|part| {
+                !matches!(
+                    part,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            })
+        }) {
             return Err("`delivery.directory` must stay within the output directory".into());
         }
         if self.delivery.also.len() >= MAX_DELIVERY_OUTPUTS {
@@ -1378,10 +1486,18 @@ impl ProjectConfig {
         }
         let mut names = HashSet::new();
         for output in &self.delivery.also {
-            if !valid_entry_name(&output.name) || output.name == "primary" || !names.insert(&output.name) {
-                return Err("`delivery.also.name` must be a unique entry name other than `primary`".into());
+            if !valid_entry_name(&output.name)
+                || output.name == "primary"
+                || !names.insert(&output.name)
+            {
+                return Err(
+                    "`delivery.also.name` must be a unique entry name other than `primary`".into(),
+                );
             }
-            output.configuration(self).validate().map_err(|error| format!("delivery output `{}`: {error}", output.name))?;
+            output
+                .configuration(self)
+                .validate()
+                .map_err(|error| format!("delivery output `{}`: {error}", output.name))?;
         }
         let mut selected = HashSet::new();
         for entry in &self.delivery.select {
@@ -1487,7 +1603,10 @@ impl ProjectConfig {
         }
         for (index, codec) in self.objective.codecs.iter().enumerate() {
             if self.objective.codecs[..index].contains(codec) {
-                return Err(format!("`objective.codecs` contains duplicate `{}`", codec.name()));
+                return Err(format!(
+                    "`objective.codecs` contains duplicate `{}`",
+                    codec.name()
+                ));
             }
         }
         self.objective.settings().validate()?;
@@ -2132,19 +2251,36 @@ impl JavaScriptFormat {
 /// Browser namespace publication; property works when the script is embedded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum GlobalBinding { #[default] Var, Property }
+pub enum GlobalBinding {
+    #[default]
+    Var,
+    Property,
+}
 /// CommonJS interoperability marker; never changes a source export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum EsModuleMarker { #[default] IfDefault, Always, Never }
+pub enum EsModuleMarker {
+    #[default]
+    IfDefault,
+    Always,
+    Never,
+}
 /// Default-only is an explicit snapshot export; named exports remain live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum CjsExports { #[default] Named, Default }
+pub enum CjsExports {
+    #[default]
+    Named,
+    Default,
+}
 /// A foreign provider's default-import calling convention.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum DefaultInterop { #[default] Node, EsModule }
+pub enum DefaultInterop {
+    #[default]
+    Node,
+    EsModule,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -2189,21 +2325,40 @@ impl HostModules {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ConsumerAnnotations { #[default] Off, Calls, Functions, All }
+pub enum ConsumerAnnotations {
+    #[default]
+    Off,
+    Calls,
+    Functions,
+    All,
+}
 impl ConsumerAnnotations {
-    pub(crate) fn calls(self) -> bool { matches!(self, Self::Calls | Self::All) }
-    pub(crate) fn functions(self) -> bool { matches!(self, Self::Functions | Self::All) }
+    pub(crate) fn calls(self) -> bool {
+        matches!(self, Self::Calls | Self::All)
+    }
+    pub(crate) fn functions(self) -> bool {
+        matches!(self, Self::Functions | Self::All)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum SourceMaps { #[default] Off, Inline, External }
+pub enum SourceMaps {
+    #[default]
+    Off,
+    Inline,
+    External,
+}
 
 /// Retain an entry's public export facade for consumers that want a stable
 /// surface distinct from implementation chunks. Auto permits proved folding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ExportPlacement { #[default] Auto, Facade }
+pub enum ExportPlacement {
+    #[default]
+    Auto,
+    Facade,
+}
 
 /// `[delivery]` (architecture §14): how the one program is placed in files
 /// and named. Entries are the program's roots; every other key is contract.
@@ -2343,16 +2498,41 @@ impl AdditionalOutput {
         let mut config = shared.clone();
         config.delivery.also.clear();
         config.delivery.select = self.entries.clone();
-        if let Some(format) = self.format { config.target.javascript.format = format; }
-        if !self.codecs.is_empty() { config.objective.codecs = self.codecs.clone(); }
+        if let Some(format) = self.format {
+            config.target.javascript.format = format;
+        }
+        if !self.codecs.is_empty() {
+            config.objective.codecs = self.codecs.clone();
+        }
         macro_rules! inherit {
             ($($field:ident),*) => { $(if let Some(value) = &self.$field { config.delivery.$field = value.clone(); })* };
         }
         macro_rules! inherit_optional {
             ($($field:ident),*) => { $(if let Some(value) = &self.$field { config.delivery.$field = Some(value.clone()); })* };
         }
-        inherit!(mode, global_binding, globals, external_specifiers, es_module_marker, exports, default_interop, annotations, lazy_functions, export_placement, source_maps, sources_content, preload);
-        inherit_optional!(entry_names, chunk_names, module_names, global, source_root, directory);
+        inherit!(
+            mode,
+            global_binding,
+            globals,
+            external_specifiers,
+            es_module_marker,
+            exports,
+            default_interop,
+            annotations,
+            lazy_functions,
+            export_placement,
+            source_maps,
+            sources_content,
+            preload
+        );
+        inherit_optional!(
+            entry_names,
+            chunk_names,
+            module_names,
+            global,
+            source_root,
+            directory
+        );
         config
     }
 }
@@ -2722,8 +2902,11 @@ mod tests {
             "{:?}",
             both.warnings
         );
-        assert!(parse_project_config("[javascript]\nstrip_console=true\nstrip_debug=false\n")
-            .unwrap_err().contains("contradicts"));
+        assert!(
+            parse_project_config("[javascript]\nstrip_console=true\nstrip_debug=false\n")
+                .unwrap_err()
+                .contains("contradicts")
+        );
     }
 
     #[test]
@@ -2919,11 +3102,18 @@ mod tests {
             "javascript.cost_model='raw'\nobjective.codecs=['gzip']",
             "javascript.cost_model='raw'\nobjective.codecs=['raw','gzip']",
         ] {
-            assert!(parse_project_config(source).unwrap_err().contains("contradicts"));
+            assert!(parse_project_config(source)
+                .unwrap_err()
+                .contains("contradicts"));
         }
         for canonical in ["'raw'", "['raw']"] {
-            let same = parse(&format!("javascript.cost_model='raw'\nobjective.codecs={canonical}"));
-            assert_eq!(same.config.objective.codecs, vec![CompressionCostModel::Raw]);
+            let same = parse(&format!(
+                "javascript.cost_model='raw'\nobjective.codecs={canonical}"
+            ));
+            assert_eq!(
+                same.config.objective.codecs,
+                vec![CompressionCostModel::Raw]
+            );
             assert!(same.warnings[0].contains("same value"));
         }
         // Encoder/effort ranges and a nonempty, duplicate-free objective set.
@@ -2932,10 +3122,7 @@ mod tests {
             ("[objective.brotli]\nwindow = 9\n", "window"),
             ("[objective.gzip]\nlevel = 0\n", "level"),
             ("[objective.gzip]\nwindow = 16\n", "window"),
-            (
-                "[objective]\ncodecs = [\"raw\", \"raw\"]\n",
-                "duplicate",
-            ),
+            ("[objective]\ncodecs = [\"raw\", \"raw\"]\n", "duplicate"),
             ("[objective]\ncodecs = []\n", "no codec"),
             ("[effort]\nlevel = 17\n", "between 0 and 16"),
         ] {
@@ -2985,7 +3172,6 @@ mod tests {
         }
     }
 }
-
 
 #[cfg(test)]
 #[path = "config_cache_tests.rs"]

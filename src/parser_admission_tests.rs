@@ -737,8 +737,12 @@ fn recursive_type_lookahead_preserves_results_at_every_probe_cutoff() {
             let parser = ParserCore::new(arena.bump(), source, Some(&arena)).unwrap();
             let before = arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis));
             assert_eq!(parser.scan_type_end(0).unwrap(), expected);
-            let work = arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis) - before);
-            assert!(work > 0 && work <= 16 * parser.tokens.len().max(1) as u64, "bounded lookahead: {source}");
+            let work =
+                arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis) - before);
+            assert!(
+                work > 0 && work <= 16 * parser.tokens.len().max(1) as u64,
+                "bounded lookahead: {source}"
+            );
             work
         };
         for available in 0..=probes {
@@ -831,8 +835,12 @@ fn arrow_binding_and_reference_decisions_admit_their_final_probe() {
             let parser = ParserCore::new(arena.bump(), source, Some(&arena)).unwrap();
             let before = arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis));
             assert_eq!(inspect(&parser).unwrap(), expected);
-            let work = arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis) - before);
-            assert!(work > 0 && work <= 16 * parser.tokens.len() as u64, "bounded lookahead: {source}");
+            let work =
+                arena.with_ledger(|ledger, _| ledger.work_by_kind(WorkKind::Analysis) - before);
+            assert!(
+                work > 0 && work <= 16 * parser.tokens.len() as u64,
+                "bounded lookahead: {source}"
+            );
             work
         };
         for available in [probes - 1, probes] {

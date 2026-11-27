@@ -401,10 +401,9 @@ pub(super) fn plan_with_closures(
             }
             // Each use reads a rematerialized load again; its definition is
             // not an evaluation event.
-            if op
-                .result
-                .is_some_and(|value| matches!(storage[value.index()], ValueStorage::Rematerialized(_)))
-            {
+            if op.result.is_some_and(|value| {
+                matches!(storage[value.index()], ValueStorage::Rematerialized(_))
+            }) {
                 continue;
             }
             work(&mut phase, demand.product_lookup_work())?;

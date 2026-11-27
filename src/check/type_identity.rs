@@ -13,9 +13,15 @@ pub(super) fn bound_signature_equal(
     b: &FunctionSignature<'_>,
     b_binders: &[TypeParameter<'_>],
 ) -> bool {
-    if a_binders.len() != b_binders.len() { return false; }
-    let rename = |id| b_binders.iter().position(|p| p.identity == id)
-        .map_or(id, |index| a_binders[index].identity);
+    if a_binders.len() != b_binders.len() {
+        return false;
+    }
+    let rename = |id| {
+        b_binders
+            .iter()
+            .position(|p| p.identity == id)
+            .map_or(id, |index| a_binders[index].identity)
+    };
     signature(a, b, &rename, true)
 }
 /// Storage identity keeps declared binders: a body's free references must
@@ -72,9 +78,13 @@ fn ty(a: &Type<'_>, b: &Type<'_>, rename: Rename<'_>, alpha: bool) -> bool {
         | (Type::Set(a), Type::Set(b))
         | (Type::Task(a), Type::Task(b))
         | (Type::Generator(a), Type::Generator(b)) => ty(a, b, rename, alpha),
-        (Type::Nullable(a), Type::Nullable(b)) => a.boundary == b.boundary && ty(a, b, rename, alpha),
+        (Type::Nullable(a), Type::Nullable(b)) => {
+            a.boundary == b.boundary && ty(a, b, rename, alpha)
+        }
         (Type::Map(a, b), Type::Map(c, d)) => ty(a, c, rename, alpha) && ty(b, d, rename, alpha),
-        (Type::Union(a), Type::Union(b)) | (Type::Intersection(a), Type::Intersection(b)) => list(a, b, rename, alpha),
+        (Type::Union(a), Type::Union(b)) | (Type::Intersection(a), Type::Intersection(b)) => {
+            list(a, b, rename, alpha)
+        }
         (
             Type::ClassInstance {
                 declaration: a,
@@ -215,7 +225,11 @@ mod tests {
                         | crate::program::OperationKind::Return
                 )
             })
-            .filter_map(|op| op.origin.and_then(|origin| program.source_origin(origin)).map(|(_, node)| node))
+            .filter_map(|op| {
+                op.origin
+                    .and_then(|origin| program.source_origin(origin))
+                    .map(|(_, node)| node)
+            })
             .collect::<Vec<_>>();
         for id in [ids[0], ids[2], ids[3]] {
             assert!(origins.contains(&id), "missing {id:?}: {origins:?}");

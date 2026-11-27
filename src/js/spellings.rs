@@ -38,16 +38,22 @@ pub(crate) struct PrintForms {
     pub spread: Vec<bool>,
 }
 impl PrintForms {
-    pub(super) fn clone_in(&self, budget: &mut AllocationBudget<'_>) -> Result<Self, AllocationError> {
+    pub(super) fn clone_in(
+        &self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<Self, AllocationError> {
         Ok(Self {
             loops: budget.copy_slice(Retained, &self.loops)?,
             logical: budget.copy_slice(Retained, &self.logical)?,
             compound: budget.copy_slice(Retained, &self.compound)?,
             increment: budget.copy_slice(Retained, &self.increment)?,
             quotes: budget.copy_slice(Retained, &self.quotes)?,
-            defaults: super::cloning::map(&self.defaults, budget, |defaults, budget| Ok(Defaults {
-                values: budget.copy_slice(Retained, &defaults.values)?, absorbed: defaults.absorbed,
-            }))?,
+            defaults: super::cloning::map(&self.defaults, budget, |defaults, budget| {
+                Ok(Defaults {
+                    values: budget.copy_slice(Retained, &defaults.values)?,
+                    absorbed: defaults.absorbed,
+                })
+            })?,
             optional: budget.copy_slice(Retained, &self.optional)?,
             logical_assignments: budget.copy_slice(Retained, &self.logical_assignments)?,
             spread: budget.copy_slice(Retained, &self.spread)?,
@@ -290,8 +296,14 @@ fn compound(module: &Module, target: ExprId, value: ExprId) -> Option<(Binary, E
     let place = |id: ExprId| {
         let (object, key) = match &module.expressions[id.index()] {
             Expr::Binding(binding) => return Some((Some(*binding), None)),
-            Expr::Member { object, property: Property::Named(name) } => (*object, Key::Name(name.as_str())),
-            Expr::Member { object, property: Property::Computed(key) } => {
+            Expr::Member {
+                object,
+                property: Property::Named(name),
+            } => (*object, Key::Name(name.as_str())),
+            Expr::Member {
+                object,
+                property: Property::Computed(key),
+            } => {
                 let key = match module.expressions[key.index()] {
                     Expr::Binding(binding)
                         if matches!(
@@ -322,11 +334,19 @@ impl Module {
     /// after the cold builder's print-proof scratch peak.
     pub(crate) fn print_site_overlap(&self) -> Result<u64, AllocationError> {
         self.choice_sites.iter().try_fold(0u64, |bytes, site| {
-            if !site.key.family.print_only() { return Ok(bytes); }
-            bytes.checked_add(std::mem::size_of::<ChoiceSite>() as u64)
+            if !site.key.family.print_only() {
+                return Ok(bytes);
+            }
+            bytes
+                .checked_add(std::mem::size_of::<ChoiceSite>() as u64)
                 .and_then(|bytes| bytes.checked_add(site.name.capacity() as u64))
-                .and_then(|bytes| bytes.checked_add((site.alternatives.capacity()
-                    * std::mem::size_of::<crate::representation::ChoiceAlternative>()) as u64))
+                .and_then(|bytes| {
+                    bytes.checked_add(
+                        (site.alternatives.capacity()
+                            * std::mem::size_of::<crate::representation::ChoiceAlternative>())
+                            as u64,
+                    )
+                })
                 .ok_or(AllocationError::Capacity)
         })
     }
@@ -402,7 +422,9 @@ impl Module {
         let key = ChoiceKey { family, site };
         let seed = AltId(u8::from(seed));
         let pin = self.authored_site(site).get(family);
-        let applied = pin.or_else(|| choices.get(key).filter(|alt| alt.0 < 2)).unwrap_or(seed);
+        let applied = pin
+            .or_else(|| choices.get(key).filter(|alt| alt.0 < 2))
+            .unwrap_or(seed);
         budget.work(Analysis, self.choice_sites.len() as u64 + 1)?;
         if !self.choice_sites.iter().any(|s| s.key == key) {
             let name = budget.string(Retained, name)?;
@@ -514,8 +536,12 @@ impl Module {
                 {
                     forms.compound[index] = None;
                 }
-                if self.authored_site(site.unwrap_or(SiteId::Formed(u32::MAX))).get(ChoiceFamily::QuoteDelimiter) == Some(AltId(1))
-                    && matches!(self.expressions[index], Expr::Literal(Literal::String(_))) {
+                if self
+                    .authored_site(site.unwrap_or(SiteId::Formed(u32::MAX)))
+                    .get(ChoiceFamily::QuoteDelimiter)
+                    == Some(AltId(1))
+                    && matches!(self.expressions[index], Expr::Literal(Literal::String(_)))
+                {
                     forms.quotes[index] = true;
                 }
                 if forms.quotes[index]
@@ -983,7 +1009,9 @@ impl Module {
                 .and_then(|id| u32::try_from(id).ok())
                 .ok_or(AllocationError::Capacity)?;
             self.spelling_nodes[value.index()] = Some(ordinal);
-            if !self.authored_expressions.is_empty() { self.authored_expressions[value.index()] = self.region_choices(region); }
+            if !self.authored_expressions.is_empty() {
+                self.authored_expressions[value.index()] = self.region_choices(region);
+            }
         }
         Ok(())
     }
@@ -1038,8 +1066,11 @@ impl Module {
             Binary::And => {
                 // `x !== null && x !== void 0`: the exact pair's negation.
                 let part = |id: ExprId| {
-                    let Expr::Binary { op: Binary::StrictNotEqual, left, right } =
-                        self.expressions[id.index()]
+                    let Expr::Binary {
+                        op: Binary::StrictNotEqual,
+                        left,
+                        right,
+                    } = self.expressions[id.index()]
                     else {
                         return None;
                     };
@@ -1061,9 +1092,10 @@ impl Module {
             _ => return None,
         };
         for (value, nothing) in [(left, right), (right, left)] {
-            if let (Expr::Binding(binding), Expr::Literal(Literal::Null | Literal::Undefined)) =
-                (&self.expressions[value.index()], &self.expressions[nothing.index()])
-            {
+            if let (Expr::Binding(binding), Expr::Literal(Literal::Null | Literal::Undefined)) = (
+                &self.expressions[value.index()],
+                &self.expressions[nothing.index()],
+            ) {
                 return Some((*binding, absent));
             }
         }
@@ -1084,9 +1116,10 @@ impl Module {
             _ => return None,
         };
         for (value, nothing) in [(left, right), (right, left)] {
-            if let (Expr::Host(host), Expr::Literal(Literal::Null | Literal::Undefined)) =
-                (&self.expressions[value.index()], &self.expressions[nothing.index()])
-            {
+            if let (Expr::Host(host), Expr::Literal(Literal::Null | Literal::Undefined)) = (
+                &self.expressions[value.index()],
+                &self.expressions[nothing.index()],
+            ) {
                 return Some((host.name.as_str(), absent));
             }
         }
@@ -1107,8 +1140,10 @@ impl Module {
             _ => return None,
         };
         for (value, nothing) in [(left, right), (right, left)] {
-            if matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Null | Literal::Undefined))
-                && matches!(self.expressions[value.index()], Expr::Member { .. })
+            if matches!(
+                self.expressions[nothing.index()],
+                Expr::Literal(Literal::Null | Literal::Undefined)
+            ) && matches!(self.expressions[value.index()], Expr::Member { .. })
                 && self.pure_chain(value)
             {
                 return Some((value, absent));
@@ -1138,7 +1173,16 @@ impl Module {
             (Expr::This, Expr::This) => true,
             (Expr::Host(x), Expr::Host(y)) => x.name == y.name,
             (Expr::Literal(x), Expr::Literal(y)) => x == y,
-            (Expr::Member { object: oa, property: pa }, Expr::Member { object: ob, property: pb }) => {
+            (
+                Expr::Member {
+                    object: oa,
+                    property: pa,
+                },
+                Expr::Member {
+                    object: ob,
+                    property: pb,
+                },
+            ) => {
                 self.same_chain(*oa, *ob)
                     && match (pa, pb) {
                         (Property::Named(x), Property::Named(y)) => x == y,
@@ -1160,9 +1204,11 @@ impl Module {
                     }
                     id = *object;
                 }
-                Expr::Call { callee, invocation: Invocation::Reference, .. }
-                    if matches!(self.expressions[callee.index()], Expr::Member { .. }) =>
-                {
+                Expr::Call {
+                    callee,
+                    invocation: Invocation::Reference,
+                    ..
+                } if matches!(self.expressions[callee.index()], Expr::Member { .. }) => {
                     id = *callee
                 }
                 _ => return None,
@@ -1175,14 +1221,17 @@ impl Module {
         loop {
             match &self.expressions[id.index()] {
                 Expr::Member { object, .. } => {
-                    if matches!(&self.expressions[object.index()], Expr::Host(host) if host.name == name) {
+                    if matches!(&self.expressions[object.index()], Expr::Host(host) if host.name == name)
+                    {
                         return Some(id);
                     }
                     id = *object;
                 }
-                Expr::Call { callee, invocation: Invocation::Reference, .. }
-                    if matches!(self.expressions[callee.index()], Expr::Member { .. }) =>
-                {
+                Expr::Call {
+                    callee,
+                    invocation: Invocation::Reference,
+                    ..
+                } if matches!(self.expressions[callee.index()], Expr::Member { .. }) => {
                     id = *callee
                 }
                 _ => return None,
@@ -1198,14 +1247,17 @@ impl Module {
         loop {
             match &self.expressions[id.index()] {
                 Expr::Member { object, .. } => {
-                    if matches!(self.expressions[object.index()], Expr::Binding(found) if found == binding) {
+                    if matches!(self.expressions[object.index()], Expr::Binding(found) if found == binding)
+                    {
                         return Some(id);
                     }
                     id = *object;
                 }
-                Expr::Call { callee, invocation: Invocation::Reference, .. }
-                    if matches!(self.expressions[callee.index()], Expr::Member { .. }) =>
-                {
+                Expr::Call {
+                    callee,
+                    invocation: Invocation::Reference,
+                    ..
+                } if matches!(self.expressions[callee.index()], Expr::Member { .. }) => {
                     id = *callee
                 }
                 _ => return None,
@@ -1223,7 +1275,10 @@ impl Module {
         if year >= 2018 && self.no_proto_keys && self.pristine_builtins {
             for (index, expression) in self.expressions.iter().enumerate() {
                 budget.work(Analysis, 1)?;
-                if let Expr::Call { callee, arguments, .. } = expression {
+                if let Expr::Call {
+                    callee, arguments, ..
+                } = expression
+                {
                     forms.spread[index] = self.spread_assign(*callee, arguments).is_some();
                 }
             }
@@ -1238,19 +1293,28 @@ impl Module {
                 // undefined` are both `x?.a.b()`.
                 let link = if let Some((binding, absent)) = self.nullish_test(condition) {
                     let (nothing, chain) = if absent { (yes, no) } else { (no, yes) };
-                    if !matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Undefined)) {
+                    if !matches!(
+                        self.expressions[nothing.index()],
+                        Expr::Literal(Literal::Undefined)
+                    ) {
                         continue;
                     }
                     self.optional_link(chain, binding)
                 } else if let Some((tested, absent)) = self.nullish_chain_test(condition) {
                     let (nothing, chain) = if absent { (yes, no) } else { (no, yes) };
-                    if !matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Undefined)) {
+                    if !matches!(
+                        self.expressions[nothing.index()],
+                        Expr::Literal(Literal::Undefined)
+                    ) {
                         continue;
                     }
                     self.optional_chain_link(chain, tested)
                 } else if let Some((name, absent)) = self.nullish_host_test(condition) {
                     let (nothing, chain) = if absent { (yes, no) } else { (no, yes) };
-                    if !matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Undefined)) {
+                    if !matches!(
+                        self.expressions[nothing.index()],
+                        Expr::Literal(Literal::Undefined)
+                    ) {
                         continue;
                     }
                     self.optional_host_link(chain, name)
@@ -1291,7 +1355,10 @@ impl Module {
                         let expression = &self.expressions[id.index()];
                         match expression {
                             Expr::Conditional { condition, .. } => tests.push(*condition),
-                            Expr::Unary { op: Unary::Not, value } => tests.push(*value),
+                            Expr::Unary {
+                                op: Unary::Not,
+                                value,
+                            } => tests.push(*value),
                             _ => {}
                         }
                         for function in expression.created_functions() {
@@ -1305,7 +1372,10 @@ impl Module {
                         for statement in &self.regions[region.index()].statements {
                             match statement {
                                 Statement::If { condition, .. } => tests.push(*condition),
-                                Statement::Loop { condition: Some(condition), .. } => tests.push(*condition),
+                                Statement::Loop {
+                                    condition: Some(condition),
+                                    ..
+                                } => tests.push(*condition),
                                 // A discarded value needs less than its truthiness.
                                 Statement::Evaluate(value) => tests.push(*value),
                                 Statement::Function { function, .. } => {
@@ -1332,15 +1402,24 @@ impl Module {
                         continue;
                     }
                     let guarded = match (op, &self.expressions[left.index()]) {
-                        (Binary::And, Expr::Binary { op: Binary::NotEqual, left: a, right: b }) => {
-                            match (&self.expressions[a.index()], &self.expressions[b.index()]) {
-                                (Expr::Binding(binding), Expr::Literal(Literal::Null | Literal::Undefined))
-                                | (Expr::Literal(Literal::Null | Literal::Undefined), Expr::Binding(binding)) => {
-                                    self.optional_link(right, *binding)
-                                }
-                                _ => None,
-                            }
-                        }
+                        (
+                            Binary::And,
+                            Expr::Binary {
+                                op: Binary::NotEqual,
+                                left: a,
+                                right: b,
+                            },
+                        ) => match (&self.expressions[a.index()], &self.expressions[b.index()]) {
+                            (
+                                Expr::Binding(binding),
+                                Expr::Literal(Literal::Null | Literal::Undefined),
+                            )
+                            | (
+                                Expr::Literal(Literal::Null | Literal::Undefined),
+                                Expr::Binding(binding),
+                            ) => self.optional_link(right, *binding),
+                            _ => None,
+                        },
                         _ => None,
                     };
                     match guarded {

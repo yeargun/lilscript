@@ -467,14 +467,20 @@ fn serialize_literal_body(pattern: &str, unicode: bool) -> Option<String> {
             // Unicode mode that constructor throws: never repair it into a
             // valid literal before the pattern grammar gets to reject it.
             let line = match character {
-                '\n' => Some("n"), '\r' => Some("r"),
-                '\u{2028}' => Some("u2028"), '\u{2029}' => Some("u2029"),
+                '\n' => Some("n"),
+                '\r' => Some("r"),
+                '\u{2028}' => Some("u2028"),
+                '\u{2029}' => Some("u2029"),
                 _ => None,
             };
             if let Some(line) = line {
-                if unicode { return None; }
+                if unicode {
+                    return None;
+                }
                 body.push_str(line);
-            } else { body.push(character); }
+            } else {
+                body.push(character);
+            }
             escaped = false;
             continue;
         }
@@ -544,7 +550,12 @@ mod tests {
         assert_eq!(checked("a", "gg"), None);
         // An older output keeps the proven subset only.
         assert_eq!(literal_from_decoded_checked(r"(?<!a)b", "", false), None);
-        for (line, escaped) in [('\n', "n"), ('\r', "r"), ('\u{2028}', "u2028"), ('\u{2029}', "u2029")] {
+        for (line, escaped) in [
+            ('\n', "n"),
+            ('\r', "r"),
+            ('\u{2028}', "u2028"),
+            ('\u{2029}', "u2029"),
+        ] {
             let pattern = format!("\\{line}");
             assert_eq!(checked(&pattern, ""), Some(format!("/\\{escaped}/")));
             assert_eq!(checked(&pattern, "u"), None);

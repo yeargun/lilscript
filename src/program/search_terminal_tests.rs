@@ -19,10 +19,10 @@
 //!   ceilings still bound how far each checkpoint can explore; turning off
 //!   protection permits different frontiers to choose different results.
 use super::*;
-#[path = "search_proxy_tests.rs"]
-mod proxy_modes;
 #[path = "search_deferred_naming_tests.rs"]
 mod deferred_naming;
+#[path = "search_proxy_tests.rs"]
+mod proxy_modes;
 use crate::compilation_policy::{
     BaselineFirstPlan, BudgetLedger, CompilationRequest, ResolvedPolicy, ResourceLimits, WorkDomain,
 };
@@ -65,8 +65,10 @@ fn policy(codec: &str, level: u8) -> ResolvedPolicy {
 }
 
 fn policy_with_search(codec: &str, level: u8, search: &str) -> ResolvedPolicy {
-    let config: crate::config::ProjectConfig =
-        toml::from_str(&format!("objective.codecs='{codec}'\neffort.level={level}\n[policy.search]\n{search}")).unwrap();
+    let config: crate::config::ProjectConfig = toml::from_str(&format!(
+        "objective.codecs='{codec}'\neffort.level={level}\n[policy.search]\n{search}"
+    ))
+    .unwrap();
     config
         .resolve_policy(CompilationRequest::JavaScript {
             preserve_root_exports: true,
@@ -176,8 +178,13 @@ fn search_source(
             })
         });
         let checkpoint_best = [Objective::Raw, Objective::Gzip, Objective::Brotli].map(|codec| {
-            search.effort_checkpoints.iter().flat_map(|checkpoint| &checkpoint.objectives)
-                .filter(|(name, _, _)| *name == codec.name()).map(|(_, size, _)| *size).min()
+            search
+                .effort_checkpoints
+                .iter()
+                .flat_map(|checkpoint| &checkpoint.objectives)
+                .filter(|(name, _, _)| *name == codec.name())
+                .map(|(_, size, _)| *size)
+                .min()
         });
         (winners, report, checkpoint_best)
     };
@@ -224,7 +231,8 @@ fn q2_normalization_reuse_preserves_logical_search_and_objective_bytes() {
     for codec in ["raw", "gzip", "brotli"] {
         let enabled = policy(codec, 13);
         let disabled = enabled.clone().with_cache(crate::config::CacheConfig {
-            normalization_reuse: false, ..Default::default()
+            normalization_reuse: false,
+            ..Default::default()
         });
         let objective = Objectives::One(enabled.objective().unwrap().codec);
         let on = search(&enabled, objective, true);
@@ -243,18 +251,23 @@ fn q2_formation_reuse_preserves_each_objectives_admission_and_bytes() {
         let config: crate::config::ProjectConfig = toml::from_str(&format!(
             "objective.codecs='{codec}'\neffort.level=13\n[policy.tactics]\ntarget-compaction='on'\nstatement-spellings='on'"
         )).unwrap();
-        let enabled = config.resolve_policy(CompilationRequest::JavaScript {
-            preserve_root_exports: true,
-        }).unwrap();
+        let enabled = config
+            .resolve_policy(CompilationRequest::JavaScript {
+                preserve_root_exports: true,
+            })
+            .unwrap();
         let disabled = enabled.clone().with_cache(crate::config::CacheConfig {
-            formation_reuse: false, ..Default::default()
+            formation_reuse: false,
+            ..Default::default()
         });
         let objective = Objectives::One(enabled.objective().unwrap().codec);
         let before = crate::program::search_target_reuse_tests::formed_for_test();
         let reprints = crate::program::search_target_reuse_tests::reprints_for_test();
         let on = search_source(text, &enabled, objective, true);
-        assert!(crate::program::search_target_reuse_tests::reprints_for_test() > reprints,
-            "fixture must incrementally form print variants: {codec}");
+        assert!(
+            crate::program::search_target_reuse_tests::reprints_for_test() > reprints,
+            "fixture must incrementally form print variants: {codec}"
+        );
         let middle = crate::program::search_target_reuse_tests::formed_for_test();
         let off = search_source(text, &disabled, objective, true);
         let after = crate::program::search_target_reuse_tests::formed_for_test();
@@ -262,22 +275,29 @@ fn q2_formation_reuse_preserves_each_objectives_admission_and_bytes() {
         assert_eq!(on.scored, off.scored, "{codec}");
         assert_eq!(on.winners, off.winners, "{codec}");
         assert_eq!(on.report, off.report, "{codec}");
-        assert!(middle - before < after - middle, "fixture must reuse a formed tail: {codec}");
+        assert!(
+            middle - before < after - middle,
+            "fixture must reuse a formed tail: {codec}"
+        );
     }
 }
 
 #[test]
 fn q2_configured_codec_cache_preserves_each_objectives_search_and_bytes() {
-    let directory = std::env::temp_dir().join(format!("lilscript-q2-cache-search-{}", std::process::id()));
+    let directory =
+        std::env::temp_dir().join(format!("lilscript-q2-cache-search-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     for codec in ["raw", "gzip", "brotli"] {
         let policy = policy(codec, 13);
         let objective = Objectives::One(policy.objective().unwrap().codec);
         let enabled = policy.clone().with_cache(crate::config::CacheConfig {
-            directory: Some(directory.clone()), ..Default::default()
+            directory: Some(directory.clone()),
+            ..Default::default()
         });
         let disabled = policy.with_cache(crate::config::CacheConfig {
-            codec_reuse: false, directory: Some(directory.clone()), ..Default::default()
+            codec_reuse: false,
+            directory: Some(directory.clone()),
+            ..Default::default()
         });
         let cold = search(&enabled, objective, true);
         let warm = search(&enabled, objective, true);
@@ -291,8 +311,11 @@ fn q2_configured_codec_cache_preserves_each_objectives_search_and_bytes() {
         assert_eq!(cold.report, warm.report, "{codec}");
         assert_eq!(cold.report, off.report, "{codec}");
         assert_eq!(off.cache_hits, 0);
-        if codec == "raw" { assert!(!directory.exists()); }
-        else { assert!(warm.cache_hits > 0); }
+        if codec == "raw" {
+            assert!(!directory.exists());
+        } else {
+            assert!(warm.cache_hits > 0);
+        }
     }
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -306,27 +329,52 @@ fn local_read_order_polish_protects_the_completed_search_under_each_objective() 
         let resolved = policy_with_search(codec, 15, "deferred_naming_polish=false");
         let objective = Objectives::One(resolved.objective().unwrap().codec);
         for source in [PROGRAM, geometry] {
-            let original = without_local_polish(|| search_source(source, &resolved, objective, true));
+            let original =
+                without_local_polish(|| search_source(source, &resolved, objective, true));
             let polished = search_source(source, &resolved, objective, true);
-            assert!(polished.winners[index].as_ref().unwrap().0 <= original.winners[index].as_ref().unwrap().0,
-                "local naming must retain the completed {codec} winner");
+            assert!(
+                polished.winners[index].as_ref().unwrap().0
+                    <= original.winners[index].as_ref().unwrap().0,
+                "local naming must retain the completed {codec} winner"
+            );
             let stage = &polished.report.objectives[0];
             assert_eq!(replay(stage), stage.after);
-            let trials = stage.joint_trials.iter().filter(|trial| trial.name == "naming:local-read-order").collect::<Vec<_>>();
+            let trials = stage
+                .joint_trials
+                .iter()
+                .filter(|trial| trial.name == "naming:local-read-order")
+                .collect::<Vec<_>>();
             assert_eq!(trials.len(), 1);
             // Compare the completed prefix before later joint, deferred
             // and compact-allocation stages in the counterfactual run.
             let original_stage = &original.report.objectives[0];
-            let prefix_passes = original_stage.starts.iter()
-                .find(|start| start.name.starts_with("deferred-naming") || start.name == "compact-allocation" || start.name == "representation-joints" || start.name == "objective-prior")
+            let prefix_passes = original_stage
+                .starts
+                .iter()
+                .find(|start| {
+                    start.name.starts_with("deferred-naming")
+                        || start.name == "compact-allocation"
+                        || start.name == "representation-joints"
+                        || start.name == "objective-prior"
+                })
                 .map_or(original_stage.passes, |start| start.pass - 1);
             assert!(trials[0].pass > prefix_passes);
             if source == geometry {
                 let javascript = &polished.winners[index].as_ref().unwrap().1;
-                let output = std::process::Command::new("node").args(["-e", &format!(
+                let output = std::process::Command::new("node")
+                    .args([
+                        "-e",
+                        &format!(
                     "globalThis.algorithmCount=()=>4;globalThis.algorithmInt=i=>i+1;{javascript}"
-                )]).output().unwrap();
-                assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                ),
+                    ])
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
                 assert_eq!(String::from_utf8(output.stdout).unwrap(), "3\n");
             }
         }
@@ -340,26 +388,53 @@ fn private_properties_are_judged_within_the_smallest_search_budget() {
         let config: crate::config::ProjectConfig = toml::from_str(&format!(
             "objective.codecs='{codec}'\neffort.level=1\n[policy.tactics]\nscalar-replacement='off'\ninlining='off'"
         )).unwrap();
-        let resolved = config.resolve_policy(CompilationRequest::JavaScript { preserve_root_exports: true }).unwrap();
-        let result = search_source(source, &resolved,
-            Objectives::One(resolved.objective().unwrap().codec), true);
+        let resolved = config
+            .resolve_policy(CompilationRequest::JavaScript {
+                preserve_root_exports: true,
+            })
+            .unwrap();
+        let result = search_source(
+            source,
+            &resolved,
+            Objectives::One(resolved.objective().unwrap().codec),
+            true,
+        );
         let stage = &result.report.objectives[0];
-        let trial = stage.trials.iter().find(|trial| trial.challenger == "private-properties")
+        let trial = stage
+            .trials
+            .iter()
+            .find(|trial| trial.challenger == "private-properties")
             .expect("private fields must be offered before local spelling enumeration");
-        assert!(matches!(trial.outcome, ChallengerOutcome::Kept | ChallengerOutcome::Rejected),
-            "{codec}: {trial:?}");
+        assert!(
+            matches!(
+                trial.outcome,
+                ChallengerOutcome::Kept | ChallengerOutcome::Rejected
+            ),
+            "{codec}: {trial:?}"
+        );
         if codec == "raw" {
             assert_eq!(trial.outcome, ChallengerOutcome::Kept);
-            assert!(!result.winners[0].as_ref().unwrap().1.contains("accumulatedValue"));
+            assert!(!result.winners[0]
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("accumulatedValue"));
         }
     }
     let config: crate::config::ProjectConfig = toml::from_str(
         "objective.codecs='raw'\neffort.level=1\n[policy.tactics]\nproperty-mangling='off'\nscalar-replacement='off'\ninlining='off'"
     ).unwrap();
-    let resolved = config.resolve_policy(CompilationRequest::JavaScript { preserve_root_exports: true }).unwrap();
+    let resolved = config
+        .resolve_policy(CompilationRequest::JavaScript {
+            preserve_root_exports: true,
+        })
+        .unwrap();
     let result = search_source(source, &resolved, Objectives::One(Objective::Raw), true);
-    assert!(result.report.objectives[0].trials.iter().any(|trial|
-        trial.challenger == "private-properties" && trial.outcome == ChallengerOutcome::Vetoed));
+    assert!(result.report.objectives[0]
+        .trials
+        .iter()
+        .any(|trial| trial.challenger == "private-properties"
+            && trial.outcome == ChallengerOutcome::Vetoed));
 }
 
 #[test]
@@ -370,12 +445,23 @@ fn private_properties_polish_protects_the_completed_search_and_replays() {
         // their own execution and TOML-isolation checks.
         let resolved = policy_with_search(codec, 15, "deferred_naming_polish=false");
         let objective = Objectives::One(resolved.objective().unwrap().codec);
-        let previous = without_property_polish(|| search_source(source, &resolved, objective, true));
+        let previous =
+            without_property_polish(|| search_source(source, &resolved, objective, true));
         let renamed = search_source(source, &resolved, objective, true);
-        assert!(renamed.winners[index].as_ref().unwrap().0 <= previous.winners[index].as_ref().unwrap().0);
+        assert!(
+            renamed.winners[index].as_ref().unwrap().0
+                <= previous.winners[index].as_ref().unwrap().0
+        );
         let stage = &renamed.report.objectives[0];
         assert_eq!(replay(stage), stage.after);
-        assert_eq!(stage.joint_trials.iter().filter(|trial| trial.name == "properties:private-fields").count(), 1);
+        assert_eq!(
+            stage
+                .joint_trials
+                .iter()
+                .filter(|trial| trial.name == "properties:private-fields")
+                .count(),
+            1
+        );
     }
 }
 
@@ -505,7 +591,11 @@ fn replay(stage: &TerminalObjective) -> usize {
             continue;
         };
         if start.outcome == ChallengerOutcome::Stopped && start.size.is_none() {
-            assert_eq!(firsts[index], firsts[index + 1], "a refused assignment walks no pass");
+            assert_eq!(
+                firsts[index],
+                firsts[index + 1],
+                "a refused assignment walks no pass"
+            );
             assert!(start.delta.is_none());
             continue;
         }
@@ -552,7 +642,11 @@ fn every_effort_level_starts_from_the_same_baseline_and_ends_at_most_there() {
 /// the winner's exact bytes, so a challenger differs only by its family.
 #[test]
 fn a_terminal_formation_of_the_winners_own_assignment_is_the_winner() {
-    for (codec, objective) in [("brotli", Objective::Brotli), ("raw", Objective::Raw), ("gzip", Objective::Gzip)] {
+    for (codec, objective) in [
+        ("brotli", Objective::Brotli),
+        ("raw", Objective::Raw),
+        ("gzip", Objective::Gzip),
+    ] {
         let policy = policy(codec, 15);
         let arena = bumpalo::Bump::new();
         let syntax = crate::parse_source(&arena, PROGRAM).unwrap();
@@ -607,15 +701,22 @@ fn a_terminal_formation_of_the_winners_own_assignment_is_the_winner() {
                         for _ in 0..3 {
                             let formed = formations.form(output.clone(), |target| {
                                 let staged = target.render_bounded_with_literals(
-                                    &plan, output.literals, usize::MAX,
+                                    &plan,
+                                    output.literals,
+                                    usize::MAX,
                                 )?;
                                 target.take_artifact(staged)
                             })??;
-                            if let Some(previous) = &result { assert_eq!(previous, &formed); }
+                            if let Some(previous) = &result {
+                                assert_eq!(previous, &formed);
+                            }
                             result = Some(formed);
                         }
-                        assert_eq!(crate::program::search_target_reuse_tests::formed_for_test() - before, 1,
-                            "three identical assignments must normalize once: {codec}");
+                        assert_eq!(
+                            crate::program::search_target_reuse_tests::formed_for_test() - before,
+                            1,
+                            "three identical assignments must normalize once: {codec}"
+                        );
                         Ok::<_, CandidateError>(result.unwrap())
                     },
                 )
@@ -626,20 +727,28 @@ fn a_terminal_formation_of_the_winners_own_assignment_is_the_winner() {
                 let retained = search.compilation.ledger().retained_bytes();
                 let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let _ = search.compilation.with_javascript_formations_in(
-                        candidate, &policy, output.dead_code_elimination,
-                        output.target_compaction, output.rules, output.families.head(),
+                        candidate,
+                        &policy,
+                        output.dead_code_elimination,
+                        output.target_compaction,
+                        output.rules,
+                        output.families.head(),
                         WorkDomain::Optional,
                         |formations| {
                             formations.form(output.clone(), |_| ()).unwrap();
-                            formations.form(output.clone(), |_| panic!("cached formation observer")).unwrap();
+                            formations
+                                .form(output.clone(), |_| panic!("cached formation observer"))
+                                .unwrap();
                         },
                     );
                 }));
                 assert!(panic.is_err());
-                assert_eq!(search.compilation.ledger().retained_bytes(), retained,
-                    "cached tail, trace, head and demand must release after unwind");
+                assert_eq!(
+                    search.compilation.ledger().retained_bytes(),
+                    retained,
+                    "cached tail, trace, head and demand must release after unwind"
+                );
             }
-
         }
         assert_eq!(compilation.finish().retained_bytes(), 0);
     }
@@ -651,7 +760,7 @@ fn the_choice_schedule_resets_every_site_at_once_then_orders_by_stake() {
     use crate::js::{AltId, ChoiceFamily, ChoiceKey, ChoiceSite, SiteId};
     let site = |site: u32, savings: &[(u8, i64)], applied: u8| ChoiceSite {
         estimate_codec: crate::config::CompressionCostModel::Raw,
-            pinned: false,
+        pinned: false,
         key: ChoiceKey {
             family: ChoiceFamily::DataEncoding,
             site: SiteId::Symbol(site),
@@ -689,7 +798,10 @@ fn the_choice_schedule_resets_every_site_at_once_then_orders_by_stake() {
         ]
     );
     // One encoded site needs no joint move: its literal is its own trial.
-    assert_eq!(crate::representation::schedule(&sites[..1], false)[0], [(0, AltId(2))]);
+    assert_eq!(
+        crate::representation::schedule(&sites[..1], false)[0],
+        [(0, AltId(2))]
+    );
 }
 
 /// Dominance (design §10, §14.2): a challenger that shrinks the sum of rows
@@ -709,7 +821,11 @@ fn dominance_refuses_a_smaller_sum_that_grows_one_row() {
 
 #[test]
 fn g1_compact_allocation_preserves_the_completed_search_and_delivers_its_score() {
-    for (name, codec) in [("raw", Objective::Raw), ("gzip", Objective::Gzip), ("brotli", Objective::Brotli)] {
+    for (name, codec) in [
+        ("raw", Objective::Raw),
+        ("gzip", Objective::Gzip),
+        ("brotli", Objective::Brotli),
+    ] {
         let policy = policy_with_search(name, 13, "[policy.tactics]\nnaming-compaction='on'");
         let old = without_compact_allocation(|| search(&policy, Objectives::One(codec), true));
         let new = search(&policy, Objectives::One(codec), true);
@@ -719,45 +835,78 @@ fn g1_compact_allocation_preserves_the_completed_search_and_delivers_its_score()
         let b = serde_json::to_value(after).unwrap();
         for field in ["starts", "trials", "choice_trials", "joint_trials", "stops"] {
             let prefix = a[field].as_array().unwrap();
-            assert_eq!(&b[field].as_array().unwrap()[..prefix.len()], prefix, "{name}/{field}");
+            assert_eq!(
+                &b[field].as_array().unwrap()[..prefix.len()],
+                prefix,
+                "{name}/{field}"
+            );
         }
         assert!(after.starts.iter().any(|s| s.name == "compact-allocation"));
         assert!(after.after <= before.after);
         assert_eq!(replay(after), after.after);
         let (size, javascript) = new.winners[index(codec)].as_ref().unwrap();
         assert_eq!(*size, after.after);
-        let model = match codec { Objective::Raw => crate::config::CompressionCostModel::Raw,
+        let model = match codec {
+            Objective::Raw => crate::config::CompressionCostModel::Raw,
             Objective::Gzip => crate::config::CompressionCostModel::Gzip,
-            Objective::Brotli => crate::config::CompressionCostModel::Brotli };
-        assert_eq!(crate::compression::measure(javascript.as_bytes(), model).unwrap(), *size);
+            Objective::Brotli => crate::config::CompressionCostModel::Brotli,
+        };
+        assert_eq!(
+            crate::compression::measure(javascript.as_bytes(), model).unwrap(),
+            *size
+        );
     }
 }
 
 #[test]
 fn q3_protected_effort_keeps_each_completed_lower_objective_winner() {
-    for (name, codec) in [("raw", Objective::Raw), ("gzip", Objective::Gzip), ("brotli", Objective::Brotli)] {
+    for (name, codec) in [
+        ("raw", Objective::Raw),
+        ("gzip", Objective::Gzip),
+        ("brotli", Objective::Brotli),
+    ] {
         let mut previous = None;
         let mut completed = Vec::new();
         for level in [12, 13, 14, 15] {
             let run = search(&policy(name, level), Objectives::One(codec), true);
             let (size, code) = run.winners[index(codec)].as_ref().unwrap();
-            assert_eq!(*size, crate::compression::measure(code.as_bytes(), codec).unwrap());
-            if let Some(before) = previous { assert!(*size <= before, "{name}/{level}: {before} -> {size}"); }
+            assert_eq!(
+                *size,
+                crate::compression::measure(code.as_bytes(), codec).unwrap()
+            );
+            if let Some(before) = previous {
+                assert!(*size <= before, "{name}/{level}: {before} -> {size}");
+            }
             previous = Some(*size);
-            assert_eq!(run.report.effort_checkpoints.len(), level.saturating_sub(12) as usize);
+            assert_eq!(
+                run.report.effort_checkpoints.len(),
+                level.saturating_sub(12) as usize
+            );
             if level > 12 {
-                let prefix = run.report.objectives[0].stops.iter().find(|stop| stop.level == 12).unwrap();
-                let (_, size, digest) = completed.iter().find(|(level, _, _)| *level == 12).unwrap();
+                let prefix = run.report.objectives[0]
+                    .stops
+                    .iter()
+                    .find(|stop| stop.level == 12)
+                    .unwrap();
+                let (_, size, digest) =
+                    completed.iter().find(|(level, _, _)| *level == 12).unwrap();
                 assert_eq!((&prefix.size, &prefix.sha256), (size, digest));
             }
             for checkpoint in &run.report.effort_checkpoints {
                 let (_, size, digest) = &checkpoint.objectives[0];
-                let (_, expected_size, expected_digest) = completed.iter().find(|(level, _, _)| *level == checkpoint.level).unwrap();
+                let (_, expected_size, expected_digest) = completed
+                    .iter()
+                    .find(|(level, _, _)| *level == checkpoint.level)
+                    .unwrap();
                 assert_eq!(size, expected_size);
                 assert_eq!(digest, expected_digest);
             }
             use sha2::{Digest, Sha256};
-            completed.push((level, *size, format!("{:x}", Sha256::digest(code.as_bytes()))));
+            completed.push((
+                level,
+                *size,
+                format!("{:x}", Sha256::digest(code.as_bytes())),
+            ));
         }
     }
 }

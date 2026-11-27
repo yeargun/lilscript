@@ -173,11 +173,23 @@ fn verify_places<'program, 'src>(
             }
             Place::ClassField { receiver, field } => {
                 if matches!(value_type(receiver)?, Type::Intersection(_)) {
-                    let ty = super::schema::class_field_type(program, value_type(receiver)?, field,
-                        &mut TypeQueryAdmission::new(budget))?
-                        .ok_or("shape intersection field has an incompatible owner")?;
-                    let writable = !program.class(field.nominal).is_some_and(|class| class.discriminant.is_some_and(|(slot,_)| slot == field.slot));
-                    places.push(VerifiedPlace { ty: Some(ty), root: own, writable });
+                    let ty = super::schema::class_field_type(
+                        program,
+                        value_type(receiver)?,
+                        field,
+                        &mut TypeQueryAdmission::new(budget),
+                    )?
+                    .ok_or("shape intersection field has an incompatible owner")?;
+                    let writable = !program.class(field.nominal).is_some_and(|class| {
+                        class
+                            .discriminant
+                            .is_some_and(|(slot, _)| slot == field.slot)
+                    });
+                    places.push(VerifiedPlace {
+                        ty: Some(ty),
+                        root: own,
+                        writable,
+                    });
                     continue;
                 }
                 let (Type::Class(declaration) | Type::ClassInstance { declaration, .. }) =
@@ -215,7 +227,13 @@ fn verify_places<'program, 'src>(
                     Type::Class(_) if !class.external => Some(&program.types[declared_ty.index()]),
                     _ => None,
                 };
-                (ty, own, !class.discriminant.is_some_and(|(slot,_)| slot == field.slot))
+                (
+                    ty,
+                    own,
+                    !class
+                        .discriminant
+                        .is_some_and(|(slot, _)| slot == field.slot),
+                )
             }
             Place::Index { receiver, key } => {
                 value_type(key)?;
@@ -313,7 +331,9 @@ fn verify_default_transport(
         )?;
         let mut phase = budget.scope();
         let graph = super::call_graph::CallGraph::build_in(
-            program, super::call_graph::Seal::Module, &mut phase,
+            program,
+            super::call_graph::Seal::Module,
+            &mut phase,
         )?;
         let proof = super::defaults::plan_in(program, &graph, &mut phase)?;
         if proof.calls.iter().any(|&(unit, call, _)| {
@@ -360,15 +380,24 @@ fn verify_tables(
         let mut name_work = 1;
         let mut value_work = 1;
         let mut flag_mask = 0u32;
-        if definition.variants.is_empty() { return fail("empty enum domain"); }
+        if definition.variants.is_empty() {
+            return fail("empty enum domain");
+        }
         work(&mut variants, definition.variants.len())?;
         for (ordinal, variant) in definition.variants.iter().enumerate() {
             match (definition.abi, variant.value) {
-                (crate::ast::EnumAbi::Ordinal, Constant::Integer(value)) if value as usize == ordinal => {},
-                (crate::ast::EnumAbi::Int, Constant::Integer(_)) => {},
-                (crate::ast::EnumAbi::Flags, Constant::Integer(value)) if (value as u32).is_power_of_two() => { flag_mask |= value as u32; },
+                (crate::ast::EnumAbi::Ordinal, Constant::Integer(value))
+                    if value as usize == ordinal => {}
+                (crate::ast::EnumAbi::Int, Constant::Integer(_)) => {}
+                (crate::ast::EnumAbi::Flags, Constant::Integer(value))
+                    if (value as u32).is_power_of_two() =>
+                {
+                    flag_mask |= value as u32;
+                }
                 (crate::ast::EnumAbi::String, Constant::String(value)) => {
-                    let Some(text) = program.strings.get(value.index()) else { return fail("enum ABI string is out of bounds"); };
+                    let Some(text) = program.strings.get(value.index()) else {
+                        return fail("enum ABI string is out of bounds");
+                    };
                     value_work = value_work.max(text.storage_bytes().saturating_add(1));
                 }
                 _ => return fail("enum literal disagrees with its ABI"),
@@ -378,24 +407,34 @@ fn verify_tables(
             name_work = name_work.max(variant.name.len().saturating_add(1));
         }
         if !scratch::unique(&mut names, &mut variants, name_work, Ord::cmp)?
-            || !scratch::unique(&mut values, &mut variants, value_work, |a, b| match (a, b) {
-                (Constant::Integer(a), Constant::Integer(b)) => a.cmp(b),
-                (Constant::String(a), Constant::String(b)) => program.strings[a.index()].code_units().cmp(program.strings[b.index()].code_units()),
-                _ => unreachable!("enum ABI values were checked"),
+            || !scratch::unique(&mut values, &mut variants, value_work, |a, b| {
+                match (a, b) {
+                    (Constant::Integer(a), Constant::Integer(b)) => a.cmp(b),
+                    (Constant::String(a), Constant::String(b)) => program.strings[a.index()]
+                        .code_units()
+                        .cmp(program.strings[b.index()].code_units()),
+                    _ => unreachable!("enum ABI values were checked"),
+                }
             })?
         {
             return fail("duplicate enum variant");
         }
-        if definition.flag_mask != flag_mask { return fail("enum flag mask disagrees with its declarations"); }
+        if definition.flag_mask != flag_mask {
+            return fail("enum flag mask disagrees with its declarations");
+        }
     }
     let mut previous_class = None;
     work(budget, program.classes.len())?;
     for definition in program.classes.iter() {
         if definition.shape {
             if definition.accessors.len() != definition.fields.len()
-                || definition.external || definition.observed || definition.published
-                || definition.value.is_some() || definition.constructor.is_some()
-                || definition.base.is_some() || !definition.base_arguments.is_empty()
+                || definition.external
+                || definition.observed
+                || definition.published
+                || definition.value.is_some()
+                || definition.constructor.is_some()
+                || definition.base.is_some()
+                || !definition.base_arguments.is_empty()
                 || !definition.prototype.is_empty()
             {
                 return fail("shape metadata disagrees with its plain storage contract");
@@ -404,10 +443,18 @@ fn verify_tables(
                 let Some(&(_, ty)) = definition.fields.get(slot as usize) else {
                     return fail("shape discriminant is outside its schema");
                 };
-                if definition.accessors[slot as usize] || !matches!((tag, program.types.get(ty.index())),
-                    (Constant::Integer(_), Some(Type::Int)) | (Constant::String(_), Some(Type::String)) | (Constant::Boolean(_), Some(Type::Bool)))
-                    || matches!(tag, Constant::String(id) if id.index() >= program.strings.len()) {
-                    return fail("shape discriminant is not a literal data field of its declared type");
+                if definition.accessors[slot as usize]
+                    || !matches!(
+                        (tag, program.types.get(ty.index())),
+                        (Constant::Integer(_), Some(Type::Int))
+                            | (Constant::String(_), Some(Type::String))
+                            | (Constant::Boolean(_), Some(Type::Bool))
+                    )
+                    || matches!(tag, Constant::String(id) if id.index() >= program.strings.len())
+                {
+                    return fail(
+                        "shape discriminant is not a literal data field of its declared type",
+                    );
                 }
             }
         } else if !definition.accessors.is_empty() {
@@ -428,7 +475,8 @@ fn verify_tables(
                 return fail("class extends an undeclared class");
             };
             // A base's fields lead the derived class's flattened layout.
-            if base.shape || base.fields.len() > definition.fields.len()
+            if base.shape
+                || base.fields.len() > definition.fields.len()
                 || base
                     .fields
                     .iter()
@@ -678,8 +726,13 @@ fn verify_units(
         {
             return fail("invalid unit entry region");
         }
-        if let Some(region)=unit.parameter_region {
-            if unit.suspension!=Suspension::Generator || unit.regions.get(region.index()).is_none_or(|r|r.parent!=Some(unit.entry)) {
+        if let Some(region) = unit.parameter_region {
+            if unit.suspension != Suspension::Generator
+                || unit
+                    .regions
+                    .get(region.index())
+                    .is_none_or(|r| r.parent != Some(unit.entry))
+            {
                 return fail("invalid generator parameter region");
             }
         }
@@ -852,7 +905,9 @@ fn verify_units(
                     // full verification, without another global-range lookup.
                     let origin_work = if named_functions.is_some() {
                         (usize::BITS - program.modules.len().leading_zeros()) as usize
-                    } else { 0 };
+                    } else {
+                        0
+                    };
                     work(budget, 8 + 3 * capture_lookup + origin_work)?;
                     let Some(op) = unit.operations.get(id.index()) else {
                         return fail("dangling operation");
@@ -862,7 +917,10 @@ fn verify_units(
                     }
                     op_seen[id.index()] = true;
                     if named_functions.is_some()
-                        && op.origin.is_some_and(|origin| program.source_origin(origin).is_none()) {
+                        && op
+                            .origin
+                            .is_some_and(|origin| program.source_origin(origin).is_none())
+                    {
                         return fail("operation origin is outside its source module");
                     }
                     let Some(operands) = unit.operands(op.operands) else {
@@ -1035,7 +1093,9 @@ fn verify_units(
                             (Some(if internal { 2 } else { 1 }), true)
                         }
                         OperationKind::ClosedClassTest(class) => {
-                            if !program.class(*class).is_some_and(|class| class.observed && !class.external && !class.shape) {
+                            if !program.class(*class).is_some_and(|class| {
+                                class.observed && !class.external && !class.shape
+                            }) {
                                 return fail("closed dispatch requires an internal class identity");
                             }
                             (Some(1), true)
@@ -1047,7 +1107,14 @@ fn verify_units(
                             (None, true)
                         }
                         OperationKind::IntBinary(_) | OperationKind::Binary(_) => (Some(2), true),
-                        OperationKind::Enum { operation, .. } => (Some(if *operation == crate::primitive::EnumOperation::Has { 2 } else { 1 }), true),
+                        OperationKind::Enum { operation, .. } => (
+                            Some(if *operation == crate::primitive::EnumOperation::Has {
+                                2
+                            } else {
+                                1
+                            }),
+                            true,
+                        ),
                         OperationKind::Intrinsic(_) => (None, true),
                         OperationKind::PrepareCall(call) => {
                             let Some(target) = unit.calls.get(call.index()) else {
@@ -1468,9 +1535,16 @@ fn verify_modules(
     work(budget, program.modules.len())?;
     let mut source_offset = 0usize;
     for (index, module) in program.modules.iter().enumerate() {
-        if module.source_offset as usize != source_offset { return Err("source origin ranges are not contiguous".into()); }
-        source_offset = source_offset.checked_add(module.source.len()).filter(|&end| end <= u32::MAX as usize).ok_or("source origin capacity")?;
-        if module.dependencies.len() != module.dependency_spans.len() { return Err("module dependency spans are not parallel".into()); }
+        if module.source_offset as usize != source_offset {
+            return Err("source origin ranges are not contiguous".into());
+        }
+        source_offset = source_offset
+            .checked_add(module.source.len())
+            .filter(|&end| end <= u32::MAX as usize)
+            .ok_or("source origin capacity")?;
+        if module.dependencies.len() != module.dependency_spans.len() {
+            return Err("module dependency spans are not parallel".into());
+        }
         let id = ModuleId::from_index(index).ok_or("semantic module identity capacity")?;
         let unit = program
             .unit(module.initializer)
@@ -1808,18 +1882,45 @@ fn verify_types(
         }
     };
     match &operation.kind {
-        OperationKind::Enum { declaration, operation } => {
+        OperationKind::Enum {
+            declaration,
+            operation,
+        } => {
             use crate::primitive::EnumOperation as E;
-            let Some(definition) = program.enum_definition(*declaration) else { return Err(error()); };
+            let Some(definition) = program.enum_definition(*declaration) else {
+                return Err(error());
+            };
             query.work(1)?;
             let is_enum = |ty: &Type<'_>| matches!(ty, Type::Enum(ty) if ty.identity == *declaration && ty.abi == definition.abi);
-            let primitive = |ty: &Type<'_>| if definition.abi == crate::ast::EnumAbi::String { matches!(ty, Type::String) } else { matches!(ty, Type::Int) };
+            let primitive = |ty: &Type<'_>| {
+                if definition.abi == crate::ast::EnumAbi::String {
+                    matches!(ty, Type::String)
+                } else {
+                    matches!(ty, Type::Int)
+                }
+            };
             expect(match operation {
-                E::Abi => definition.abi != crate::ast::EnumAbi::Ordinal && is_enum(operand(0)) && result.is_some_and(primitive),
-                E::Ordinal => definition.abi != crate::ast::EnumAbi::Flags && is_enum(operand(0)) && matches!(result, Some(Type::Int)),
-                E::Has => definition.abi == crate::ast::EnumAbi::Flags && is_enum(operand(0)) && is_enum(operand(1)) && matches!(result, Some(Type::Bool)),
-                E::From => definition.abi != crate::ast::EnumAbi::Ordinal && primitive(operand(0))
-                    && matches!(result, Some(Type::Nullable(inner)) if is_enum(inner)),
+                E::Abi => {
+                    definition.abi != crate::ast::EnumAbi::Ordinal
+                        && is_enum(operand(0))
+                        && result.is_some_and(primitive)
+                }
+                E::Ordinal => {
+                    definition.abi != crate::ast::EnumAbi::Flags
+                        && is_enum(operand(0))
+                        && matches!(result, Some(Type::Int))
+                }
+                E::Has => {
+                    definition.abi == crate::ast::EnumAbi::Flags
+                        && is_enum(operand(0))
+                        && is_enum(operand(1))
+                        && matches!(result, Some(Type::Bool))
+                }
+                E::From => {
+                    definition.abi != crate::ast::EnumAbi::Ordinal
+                        && primitive(operand(0))
+                        && matches!(result, Some(Type::Nullable(inner)) if is_enum(inner))
+                }
             })
         }
         OperationKind::Constant(constant) => {
@@ -1832,13 +1933,20 @@ fn verify_types(
                 _ => None,
             };
             let literal_type = match constant {
-                literal if enum_type.is_some() && !matches!(literal, Constant::Null | Constant::Undefined) => {
+                literal
+                    if enum_type.is_some()
+                        && !matches!(literal, Constant::Null | Constant::Undefined) =>
+                {
                     let declaration = enum_type.unwrap();
                     query.work(1)?;
                     if let Some(definition) = program.enum_definition(declaration.identity) {
-                        if declaration.abi != definition.abi { return Err(error()); }
+                        if declaration.abi != definition.abi {
+                            return Err(error());
+                        }
                         if definition.abi == crate::ast::EnumAbi::Flags {
-                            return expect(matches!(literal, Constant::Integer(value) if (*value as u32) & !definition.flag_mask == 0));
+                            return expect(
+                                matches!(literal, Constant::Integer(value) if (*value as u32) & !definition.flag_mask == 0),
+                            );
                         }
                         for variant in &definition.variants {
                             query.work(1)?;
@@ -1854,8 +1962,12 @@ fn verify_types(
                 Constant::String(_) => Type::String,
                 Constant::Boolean(_) => Type::Bool,
                 Constant::Null => Type::Null,
-                Constant::Undefined if program.source_contract.unified_absence()
-                    && matches!(result, Some(Type::Nullable(_) | Type::Null)) => Type::Null,
+                Constant::Undefined
+                    if program.source_contract.unified_absence()
+                        && matches!(result, Some(Type::Nullable(_) | Type::Null)) =>
+                {
+                    Type::Null
+                }
                 Constant::Undefined => Type::Dynamic,
             };
             expect(class_assignable(
@@ -1965,7 +2077,9 @@ fn verify_types(
                     || matches!(program.types[target.index()], Type::ClassInstance { declaration, .. }
                         if program.class(declaration.identity).is_some_and(|class| class.shape && class.discriminant.is_some()))),
         ),
-        OperationKind::ClosedClassTest(_) => expect(matches!(result, Some(Type::Bool)) && !operand(0).is_void()),
+        OperationKind::ClosedClassTest(_) => {
+            expect(matches!(result, Some(Type::Bool)) && !operand(0).is_void())
+        }
         OperationKind::Template => {
             if !matches!(result, Some(Type::String)) {
                 return Err(error());
@@ -2255,10 +2369,15 @@ fn verify_types(
                     expect(fields.len() == keys.len() && fields.len() == operands.len())?;
                     for (((field, ty), key), value) in fields.iter().zip(keys).zip(operands) {
                         if program.class_field(*field).map(|(key, _)| key) != Some(*key)
-                            || !class_assignable(program, ty, value_type(*value), &mut query)? { return Err(error()); }
+                            || !class_assignable(program, ty, value_type(*value), &mut query)?
+                        {
+                            return Err(error());
+                        }
                     }
                     Ok(())
-                } else { expect(matches!(result, Some(Type::Dynamic))) }
+                } else {
+                    expect(matches!(result, Some(Type::Dynamic)))
+                }
             }
             // An internal class instance of its result's class, holding
             // exactly its declared fields in order.
@@ -2600,10 +2719,14 @@ fn verify_types(
                         if expected.optional && program.source_contract.unified_absence() {
                             match actual {
                                 Type::Null => true,
-                                Type::Nullable(inner) => class_assignable(program, &expected.ty, inner, query)?,
+                                Type::Nullable(inner) => {
+                                    class_assignable(program, &expected.ty, inner, query)?
+                                }
                                 _ => class_assignable(program, &expected.ty, actual, query)?,
                             }
-                        } else { class_assignable(program, &expected.ty, actual, query)? }
+                        } else {
+                            class_assignable(program, &expected.ty, actual, query)?
+                        }
                     }
                     (
                         crate::primitive::ParameterPassing::MutableReference,
@@ -2781,11 +2904,15 @@ fn verify_types(
                 (Suspension::None, declared) => declared,
                 _ => return Err(error()),
             };
-            if unit.suspension==Suspension::Async {
-                let actual=crate::check::binary_types::TypeConstructionAdmission::clone_type(&mut query,actual)?;
-                let settled=crate::check::task_types::settled_with(actual,&mut query)?;
-                expect(class_assignable(program,expected,&settled,&mut query)?)
-            } else {expect(class_assignable(program, expected, actual, &mut query)?)}
+            if unit.suspension == Suspension::Async {
+                let actual = crate::check::binary_types::TypeConstructionAdmission::clone_type(
+                    &mut query, actual,
+                )?;
+                let settled = crate::check::task_types::settled_with(actual, &mut query)?;
+                expect(class_assignable(program, expected, &settled, &mut query)?)
+            } else {
+                expect(class_assignable(program, expected, actual, &mut query)?)
+            }
         }
         OperationKind::PrepareReference { .. }
         | OperationKind::CheckPlace(_)
@@ -2897,7 +3024,9 @@ fn constructor_arguments<'program, 'src>(
                 Type::Nullable(inner) => class_assignable(program, &parameter.ty, inner, query)?,
                 _ => class_assignable(program, &parameter.ty, actual, query)?,
             }
-        } else { class_assignable(program, &parameter.ty, actual, query)? };
+        } else {
+            class_assignable(program, &parameter.ty, actual, query)?
+        };
         if !matches {
             return Ok(false);
         }

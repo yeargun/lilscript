@@ -40,9 +40,8 @@ pub(super) fn apply(
         receipt.aggregate_eligibility[2] += u64::from(site.dynamic);
         receipt.aggregate_eligibility[3] += u64::from(site.identity_observed);
         receipt.aggregate_eligibility[4] += u64::from(site.escape == Escape::Typed);
-        receipt.aggregate_eligibility[5] += u64::from(
-            site.closed() && site.escape == Escape::Local && site.scalar_kind,
-        );
+        receipt.aggregate_eligibility[5] +=
+            u64::from(site.closed() && site.escape == Escape::Local && site.scalar_kind);
     }
     receipt.aggregate_analysis_work = receipt
         .aggregate_analysis_work
@@ -732,8 +731,8 @@ fn scalarize(
         }
         let cell = editor.add_cell_in(
             Cell {
-                    declared_define: false,
-                    declared_const: false,
+                declared_define: false,
+                declared_const: false,
                 source_symbol: None,
                 name: budget.format(Retained, format_args!("field{index}"))?,
                 ty: plan.types[index],

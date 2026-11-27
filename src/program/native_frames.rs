@@ -456,7 +456,11 @@ impl Emitter<'_, '_, '_, '_, '_> {
             if self.storage.stack_cell(item) {
                 self.write(format_args!("ls_sb{0}=(ls_box{0}){{.owner={{.references=SIZE_MAX-1}}}}; ls_c{0}=&ls_sb{0}; ls_box_initialize{0}(ls_c{0},{prefix}ls_next{1}{suffix});\n",item.index(),op.index()))?;
             } else {
-                self.write(format_args!("ls_c{0}=ls_box_new{0}({prefix}ls_next{1}{suffix});\n",item.index(),op.index()))?;
+                self.write(format_args!(
+                    "ls_c{0}=ls_box_new{0}({prefix}ls_next{1}{suffix});\n",
+                    item.index(),
+                    op.index()
+                ))?;
             }
         } else {
             self.assignment_start(unit, Destination::Cell(item), false)?;

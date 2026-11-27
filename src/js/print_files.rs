@@ -24,12 +24,25 @@ pub(crate) struct StructurePart {
     pub expected: crate::admission_parse::StructureDigest,
 }
 #[derive(Debug, Default)]
-pub(crate) struct PlannedStructure { pub parts: Vec<StructurePart> }
-impl PlannedStructure {
-    pub fn heap_bytes(&self) -> Result<u64, AllocationError> { crate::output_budget::vector_bytes(&self.parts) }
+pub(crate) struct PlannedStructure {
+    pub parts: Vec<StructurePart>,
 }
-pub(in crate::js) struct PlannedText { pub code:String, pub structure:PlannedStructure, pub map:Option<String> }
-impl std::ops::Deref for PlannedText {type Target=str;fn deref(&self)->&str{&self.code}}
+impl PlannedStructure {
+    pub fn heap_bytes(&self) -> Result<u64, AllocationError> {
+        crate::output_budget::vector_bytes(&self.parts)
+    }
+}
+pub(in crate::js) struct PlannedText {
+    pub code: String,
+    pub structure: PlannedStructure,
+    pub map: Option<String>,
+}
+impl std::ops::Deref for PlannedText {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.code
+    }
+}
 
 /// One planned file, in the plan's format.
 #[allow(clippy::too_many_arguments)]
@@ -61,9 +74,12 @@ pub(in crate::js) fn render_planned_file_admitted(
                 &mut phase,
             )
             .map_err(PrintError::Admission)?;
-            let path=if plan.format==JavaScriptFormat::Esm {
-                crate::js::names::url_specifier_in(path,AllocationClass::Scratch,&mut phase).map_err(PrintError::Admission)?
-            } else {path};
+            let path = if plan.format == JavaScriptFormat::Esm {
+                crate::js::names::url_specifier_in(path, AllocationClass::Scratch, &mut phase)
+                    .map_err(PrintError::Admission)?
+            } else {
+                path
+            };
             lazy.push((loaded, path));
         }
     }
@@ -79,46 +95,107 @@ pub(in crate::js) fn render_planned_file_admitted(
             .map_err(PrintError::Admission)?,
         ),
     };
-    phase.work(WorkKind::Render, (file.statements.len() as u64).saturating_mul(file.initializers.len() as u64 + 1)).map_err(PrintError::Admission)?;
+    phase
+        .work(
+            WorkKind::Render,
+            (file.statements.len() as u64).saturating_mul(file.initializers.len() as u64 + 1),
+        )
+        .map_err(PrintError::Admission)?;
     let activations = file.statements.iter().any(|&index| {
         let row = module.root_rows[index as usize];
-        row.origin != RowOrigin::Synthetic && row.anchor == Anchor::Anchored
-            && file.initializers.iter().any(|part| part.source == row.module && !part.eager)
+        row.origin != RowOrigin::Synthetic
+            && row.anchor == Anchor::Anchored
+            && file
+                .initializers
+                .iter()
+                .any(|part| part.source == row.module && !part.eager)
     });
     let mut inline_prefix = String::new();
     let mut inline_owners = Vec::new();
     if !file.initializers.is_empty() {
-        phase.push_str(AllocationClass::Scratch, &mut inline_prefix, "$l") .map_err(PrintError::Admission)?;
+        phase
+            .push_str(AllocationClass::Scratch, &mut inline_prefix, "$l")
+            .map_err(PrintError::Admission)?;
         loop {
-            phase.work(WorkKind::Render, (module.bindings.len() + module.expressions.len() + module.reserved.len()) as u64).map_err(PrintError::Admission)?;
+            phase
+                .work(
+                    WorkKind::Render,
+                    (module.bindings.len() + module.expressions.len() + module.reserved.len())
+                        as u64,
+                )
+                .map_err(PrintError::Admission)?;
             if !(0..module.bindings.len()).any(|index| names.get(BindingId::new(index)).starts_with(&inline_prefix))
                 && !module.expressions.iter().any(|expr| matches!(expr, Expr::Host(host) if host.name.starts_with(&inline_prefix)))
                 && !module.reserved.iter().any(|name| name.starts_with(&inline_prefix)) { break; }
-            phase.push_str(AllocationClass::Scratch, &mut inline_prefix, "$").map_err(PrintError::Admission)?;
+            phase
+                .push_str(AllocationClass::Scratch, &mut inline_prefix, "$")
+                .map_err(PrintError::Admission)?;
         }
         for &index in &file.statements {
             let row = module.root_rows[index as usize];
-            if !activations || row.origin == RowOrigin::Synthetic || !file.initializers.iter().any(|part| part.source == row.module && !part.eager) { continue; }
-            if let Statement::Let { binding, .. } | Statement::Function { binding, .. } = module.regions[module.root.index()].statements[index as usize] {
-                phase.push(AllocationClass::Scratch, &mut inline_owners, (binding, row.module)).map_err(PrintError::Admission)?;
+            if !activations
+                || row.origin == RowOrigin::Synthetic
+                || !file
+                    .initializers
+                    .iter()
+                    .any(|part| part.source == row.module && !part.eager)
+            {
+                continue;
+            }
+            if let Statement::Let { binding, .. } | Statement::Function { binding, .. } =
+                module.regions[module.root.index()].statements[index as usize]
+            {
+                phase
+                    .push(
+                        AllocationClass::Scratch,
+                        &mut inline_owners,
+                        (binding, row.module),
+                    )
+                    .map_err(PrintError::Admission)?;
             }
         }
         inline_owners.sort_unstable_by_key(|(binding, _)| *binding);
     }
-    let inline = inline::InlineView { prefix: &inline_prefix, owners: &inline_owners, modules: &file.initializers, activations };
-    let mut local_names = phase.vector(AllocationClass::Scratch, file.statements.len()).map_err(PrintError::Admission)?;
+    let inline = inline::InlineView {
+        prefix: &inline_prefix,
+        owners: &inline_owners,
+        modules: &file.initializers,
+        activations,
+    };
+    let mut local_names = phase
+        .vector(AllocationClass::Scratch, file.statements.len())
+        .map_err(PrintError::Admission)?;
     for &index in &file.statements {
         let index = index as usize;
         let statement = &module.regions[module.root.index()].statements[index];
         let function = match *statement {
-            Statement::Function { binding, function } if module.root_rows[index].hoisted => Some((binding, function)),
-            Statement::Let { binding, value: Some(value) } if inline.owners.binary_search_by_key(&binding, |(binding, _)| *binding).is_ok()
+            Statement::Function { binding, function } if module.root_rows[index].hoisted => {
+                Some((binding, function))
+            }
+            Statement::Let {
+                binding,
+                value: Some(value),
+            } if inline
+                .owners
+                .binary_search_by_key(&binding, |(binding, _)| *binding)
+                .is_ok()
                 && module.settled.get(binding.index()).copied().flatten() == Some(0) =>
-                match module.expressions[value.index()] { Expr::Function(function) => Some((binding, function)), _ => None },
+            {
+                match module.expressions[value.index()] {
+                    Expr::Function(function) => Some((binding, function)),
+                    _ => None,
+                }
+            }
             _ => None,
         };
         if let Some((binding, function)) = function {
-            if let Some(name) = module.functions[function.index()].name.exact().and_then(|name| name.as_unicode()) { local_names.push((binding, name)); }
+            if let Some(name) = module.functions[function.index()]
+                .name
+                .exact()
+                .and_then(|name| name.as_unicode())
+            {
+                local_names.push((binding, name));
+            }
         }
     }
     local_names.sort_unstable_by_key(|(binding, _)| *binding);
@@ -148,24 +225,36 @@ pub(in crate::js) fn render_planned_file_admitted(
         local_names: &local_names,
     };
     if let Some(index) = file.links.host {
-        let Some(hosts) = hosts else { return Err(PrintError::Container("missing carried host body")); };
+        let Some(hosts) = hosts else {
+            return Err(PrintError::Container("missing carried host body"));
+        };
         opaque_host(&mut printer, planned, hosts, index);
-    } else { match plan.format {
-        JavaScriptFormat::Esm | JavaScriptFormat::Bare => esm(&mut printer, plan, planned, hosts),
-        JavaScriptFormat::Iife if plan.container.global.is_none() => {
-            // Application frames have no publication namespace. Keep the same
-            // lexical this/strictness as the unplanned application printer;
-            // retained origins and statement proofs include the frame offset.
-            printer.text("(()=>{");
-            esm(&mut printer, plan, planned, hosts);
-            printer.text("})();");
+    } else {
+        match plan.format {
+            JavaScriptFormat::Esm | JavaScriptFormat::Bare => {
+                esm(&mut printer, plan, planned, hosts)
+            }
+            JavaScriptFormat::Iife if plan.container.global.is_none() => {
+                // Application frames have no publication namespace. Keep the same
+                // lexical this/strictness as the unplanned application printer;
+                // retained origins and statement proofs include the frame offset.
+                printer.text("(()=>{");
+                esm(&mut printer, plan, planned, hosts);
+                printer.text("})();");
+            }
+            JavaScriptFormat::Cjs | JavaScriptFormat::Iife | JavaScriptFormat::Umd => {
+                containers::render(&mut printer, planned, hosts)
+            }
+            _ => return Err(PrintError::Container("unresolved output container")),
         }
-        JavaScriptFormat::Cjs | JavaScriptFormat::Iife | JavaScriptFormat::Umd => containers::render(&mut printer, planned, hosts),
-        _ => return Err(PrintError::Container("unresolved output container")),
     }
-    }
-    let structure=printer.planned_structure;
-    let Buffer { mut text, error, points, .. } = printer.output;
+    let structure = printer.planned_structure;
+    let Buffer {
+        mut text,
+        error,
+        points,
+        ..
+    } = printer.output;
     if let Some(error) = error {
         drop(text);
         return Err(error);
@@ -173,30 +262,78 @@ pub(in crate::js) fn render_planned_file_admitted(
     let mut map = None;
     if let Some(sources) = sources {
         let file = own.rsplit('/').next().unwrap_or(own);
-        let json = crate::source_maps::render(&text, points.as_deref().unwrap_or(&[]), sources, file, &plan.container, &mut phase).map_err(PrintError::Admission)?;
+        let json = crate::source_maps::render(
+            &text,
+            points.as_deref().unwrap_or(&[]),
+            sources,
+            file,
+            &plan.container,
+            &mut phase,
+        )
+        .map_err(PrintError::Admission)?;
         match plan.container.source_maps {
             crate::config::SourceMaps::Inline => {
-                crate::source_maps::inline_base64(&json, &mut text, &mut phase).map_err(PrintError::Admission)?;
-                let bytes = json.capacity() as u64; drop(json);
-                phase.release(AllocationClass::Retained, bytes).map_err(PrintError::Admission)?;
+                crate::source_maps::inline_base64(&json, &mut text, &mut phase)
+                    .map_err(PrintError::Admission)?;
+                let bytes = json.capacity() as u64;
+                drop(json);
+                phase
+                    .release(AllocationClass::Retained, bytes)
+                    .map_err(PrintError::Admission)?;
             }
             crate::config::SourceMaps::External => {
-                let mut path = phase.string(AllocationClass::Scratch, file).map_err(PrintError::Admission)?;
-                phase.push_str(AllocationClass::Scratch, &mut path, ".map").map_err(PrintError::Admission)?;
-                let path = crate::js::names::url_specifier_in(path, AllocationClass::Scratch, &mut phase).map_err(PrintError::Admission)?;
-                phase.push_str(AllocationClass::Retained, &mut text, "\n//# sourceMappingURL=").map_err(PrintError::Admission)?;
-                phase.push_str(AllocationClass::Retained, &mut text, &path).map_err(PrintError::Admission)?;
-                let bytes = path.capacity() as u64; drop(path);
-                phase.release(AllocationClass::Scratch, bytes).map_err(PrintError::Admission)?;
+                let mut path = phase
+                    .string(AllocationClass::Scratch, file)
+                    .map_err(PrintError::Admission)?;
+                phase
+                    .push_str(AllocationClass::Scratch, &mut path, ".map")
+                    .map_err(PrintError::Admission)?;
+                let path =
+                    crate::js::names::url_specifier_in(path, AllocationClass::Scratch, &mut phase)
+                        .map_err(PrintError::Admission)?;
+                phase
+                    .push_str(
+                        AllocationClass::Retained,
+                        &mut text,
+                        "\n//# sourceMappingURL=",
+                    )
+                    .map_err(PrintError::Admission)?;
+                phase
+                    .push_str(AllocationClass::Retained, &mut text, &path)
+                    .map_err(PrintError::Admission)?;
+                let bytes = path.capacity() as u64;
+                drop(path);
+                phase
+                    .release(AllocationClass::Scratch, bytes)
+                    .map_err(PrintError::Admission)?;
                 map = Some(json);
             }
-            crate::config::SourceMaps::Off => unreachable!("source-map input installed only when requested"),
+            crate::config::SourceMaps::Off => {
+                unreachable!("source-map input installed only when requested")
+            }
         }
-        if text.len().checked_add(map.as_ref().map_or(0, String::len)).is_none_or(|size| size > limit) { return Err(PrintError::ByteLimit); }
+        if text
+            .len()
+            .checked_add(map.as_ref().map_or(0, String::len))
+            .is_none_or(|size| size > limit)
+        {
+            return Err(PrintError::ByteLimit);
+        }
     }
-    drop((forms, lazy, local_names, inline_owners, inline_prefix, points));
+    drop((
+        forms,
+        lazy,
+        local_names,
+        inline_owners,
+        inline_prefix,
+        points,
+    ));
     phase.finish_retained().map_err(PrintError::Admission)?;
-    Ok(PlannedText{code:text,structure,map})
+    Ok(PlannedText {
+        code: text,
+        structure,
+        map,
+    })
 }
 
 /// An exported or imported name: an identifier, or a string (ES2022).
@@ -211,60 +348,150 @@ fn export_name(printer: &mut Printer<'_, '_, '_>, name: &str) {
 /// An opaque body keeps a native dependency boundary even though its syntax
 /// cannot enter typed target optimization. No source text is rewritten here:
 /// the host parser's checked body/reads and the verified delivery links own it.
-fn opaque_host(printer: &mut Printer<'_, '_, '_>, planned: &PlannedPrint<'_>,
-    (hosts, strict): (&crate::host_modules::HostDelivery, bool), index: usize) {
+fn opaque_host(
+    printer: &mut Printer<'_, '_, '_>,
+    planned: &PlannedPrint<'_>,
+    (hosts, strict): (&crate::host_modules::HostDelivery, bool),
+    index: usize,
+) {
     use AllocationClass::{Retained, Scratch};
     let file = &planned.plan.files[planned.file];
     let commonjs = planned.plan.format == JavaScriptFormat::Cjs;
-    if !file.statements.is_empty() || !matches!(planned.plan.format, JavaScriptFormat::Esm | JavaScriptFormat::Cjs) {
-        printer.output.error = Some(PrintError::Container("opaque host placement is not a module file")); return;
+    if !file.statements.is_empty()
+        || !matches!(
+            planned.plan.format,
+            JavaScriptFormat::Esm | JavaScriptFormat::Cjs
+        )
+    {
+        printer.output.error = Some(PrintError::Container(
+            "opaque host placement is not a module file",
+        ));
+        return;
     }
     let Some(prefix) = printer.output.admit(|budget| {
         let mut prefix = budget.string(Scratch, "$host")?;
         loop {
-            budget.work(WorkKind::Render, (printer.module.bindings.len() + printer.module.reserved.len()) as u64)?;
-            if !(0..printer.module.bindings.len()).any(|i| printer.names.get(BindingId::new(i)).starts_with(&prefix))
-                && !printer.module.reserved.iter().any(|name| name.starts_with(&prefix)) { break; }
+            budget.work(
+                WorkKind::Render,
+                (printer.module.bindings.len() + printer.module.reserved.len()) as u64,
+            )?;
+            if !(0..printer.module.bindings.len())
+                .any(|i| printer.names.get(BindingId::new(i)).starts_with(&prefix))
+                && !printer
+                    .module
+                    .reserved
+                    .iter()
+                    .any(|name| name.starts_with(&prefix))
+            {
+                break;
+            }
             budget.push_char(Scratch, &mut prefix, '$')?;
         }
         Ok(prefix)
-    }) else { return; };
-    if strict { printer.text("\"use strict\";"); }
+    }) else {
+        return;
+    };
+    if strict {
+        printer.text("\"use strict\";");
+    }
     let mut arguments = Vec::new();
     for (source, _) in &file.links.imports {
         let Some(dependency) = planned.plan.files[*source as usize].links.host else {
-            printer.output.error = Some(PrintError::Container("opaque host dependency lost its module identity")); return;
+            printer.output.error = Some(PrintError::Container(
+                "opaque host dependency lost its module identity",
+            ));
+            return;
         };
-        let Some(path) = specifier(printer, planned, *source) else { return; };
-        let Some(local) = printer.output.admit(|budget| budget.format(Scratch, format_args!("{prefix}{dependency}"))) else { return; };
+        let Some(path) = specifier(printer, planned, *source) else {
+            return;
+        };
+        let Some(local) = printer
+            .output
+            .admit(|budget| budget.format(Scratch, format_args!("{prefix}{dependency}")))
+        else {
+            return;
+        };
         if commonjs {
-            printer.text("const "); printer.text(&local); printer.text("=require("); printer.unicode_string(&path); printer.text(").default;");
+            printer.text("const ");
+            printer.text(&local);
+            printer.text("=require(");
+            printer.unicode_string(&path);
+            printer.text(").default;");
         } else {
-            printer.text("import "); printer.text(&local); printer.text(" from "); printer.unicode_string(&path); printer.text(";");
+            printer.text("import ");
+            printer.text(&local);
+            printer.text(" from ");
+            printer.unicode_string(&path);
+            printer.text(";");
         }
         printer.output.drop_string(path, Scratch);
-        if printer.output.admit(|budget| budget.push(Scratch, &mut arguments, (dependency, local))).is_none() { return; }
+        if printer
+            .output
+            .admit(|budget| budget.push(Scratch, &mut arguments, (dependency, local)))
+            .is_none()
+        {
+            return;
+        }
     }
-    let Some(expression) = printer.output.admit(|budget| hosts.module_expression_in(index, strict, &arguments, budget)) else { return; };
-    printer.text("const "); printer.text(&prefix); printer.text("="); printer.text(&expression); printer.text(";");
+    let Some(expression) = printer
+        .output
+        .admit(|budget| hosts.module_expression_in(index, strict, &arguments, budget))
+    else {
+        return;
+    };
+    printer.text("const ");
+    printer.text(&prefix);
+    printer.text("=");
+    printer.text(&expression);
+    printer.text(";");
     printer.output.drop_string(expression, Retained);
     for binding in &file.links.exports {
-        let Some(import) = file.links.hosted.iter().map(|&i| &printer.module.imports[i]).find(|import| import.binding == *binding) else {
-            printer.output.error = Some(PrintError::Container("opaque host export has no foreign binding")); return;
+        let Some(import) = file
+            .links
+            .hosted
+            .iter()
+            .map(|&i| &printer.module.imports[i])
+            .find(|import| import.binding == *binding)
+        else {
+            printer.output.error = Some(PrintError::Container(
+                "opaque host export has no foreign binding",
+            ));
+            return;
         };
-        if import.imported.is_empty() { continue; }
+        if import.imported.is_empty() {
+            continue;
+        }
         let local = printer.names.get(*binding);
         if commonjs {
-            printer.text("Object.defineProperty(exports,"); printer.unicode_string(local);
-            printer.text(",{enumerable:true,value:"); printer.text(&prefix); printer.text("["); printer.unicode_string(&import.imported); printer.text("]});");
+            printer.text("Object.defineProperty(exports,");
+            printer.unicode_string(local);
+            printer.text(",{enumerable:true,value:");
+            printer.text(&prefix);
+            printer.text("[");
+            printer.unicode_string(&import.imported);
+            printer.text("]});");
         } else {
-            printer.text("export const "); printer.text(local); printer.text("="); printer.text(&prefix); printer.text("["); printer.unicode_string(&import.imported); printer.text("];");
+            printer.text("export const ");
+            printer.text(local);
+            printer.text("=");
+            printer.text(&prefix);
+            printer.text("[");
+            printer.unicode_string(&import.imported);
+            printer.text("];");
         }
     }
     if commonjs {
-        printer.text("Object.defineProperty(exports,'default',{value:"); printer.text(&prefix); printer.text("});");
-    } else { printer.text("export default "); printer.text(&prefix); printer.text(";"); }
-    for (_, local) in arguments.drain(..) { printer.output.drop_string(local, Scratch); }
+        printer.text("Object.defineProperty(exports,'default',{value:");
+        printer.text(&prefix);
+        printer.text("});");
+    } else {
+        printer.text("export default ");
+        printer.text(&prefix);
+        printer.text(";");
+    }
+    for (_, local) in arguments.drain(..) {
+        printer.output.drop_string(local, Scratch);
+    }
     printer.output.drop_vec(arguments, Scratch);
     printer.output.drop_string(prefix, Scratch);
 }
@@ -359,7 +586,9 @@ fn esm(
         Some(&plan.container),
     );
     if let Some(hosts) = hosts {
-        if !file.links.hosted.is_empty() && !file.initializers.iter().any(|part| part.host.is_some()) {
+        if !file.links.hosted.is_empty()
+            && !file.initializers.iter().any(|part| part.host.is_some())
+        {
             printer.host_bindings(hosts, file.links.hosted.iter().copied());
         }
     }
@@ -422,10 +651,17 @@ fn specifier(
     target: u32,
 ) -> Option<String> {
     printer.output.admit(|budget| {
-        let path=crate::js::names::specifier_in(own_name(planned),&planned.names[target as usize],AllocationClass::Scratch,budget)?;
-        if planned.plan.format==JavaScriptFormat::Esm {
-            crate::js::names::url_specifier_in(path,AllocationClass::Scratch,budget)
-        } else {Ok(path)}
+        let path = crate::js::names::specifier_in(
+            own_name(planned),
+            &planned.names[target as usize],
+            AllocationClass::Scratch,
+            budget,
+        )?;
+        if planned.plan.format == JavaScriptFormat::Esm {
+            crate::js::names::url_specifier_in(path, AllocationClass::Scratch, budget)
+        } else {
+            Ok(path)
+        }
     })
 }
 

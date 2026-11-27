@@ -304,7 +304,16 @@ fn d1_global_multi_entry_templates_publish_distinct_namespaces() {
     .unwrap_err()
     .to_string()
     .contains("several global entries"));
-    let reserved = [EntrySource { name: "exports".into(), path: entries[0].path.clone() }];
-    assert!(compile_entries(&reserved, &settings("umd", "global='[name]'"), ServiceOptions::default())
-        .unwrap_err().to_string().contains("safe publication identifier"));
+    let reserved = [EntrySource {
+        name: "exports".into(),
+        path: entries[0].path.clone(),
+    }];
+    assert!(compile_entries(
+        &reserved,
+        &settings("umd", "global='[name]'"),
+        ServiceOptions::default()
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("safe publication identifier"));
 }

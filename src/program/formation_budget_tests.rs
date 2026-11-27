@@ -58,7 +58,11 @@ fn module_storage(module: &js::Module) -> u64 {
         + bytes(&module.const_freezers)
         + bytes(&module.immutable_data)
         + bytes(&module.authored_pool)
-        + module.authored_pool.iter().map(|s| s.capacity_bytes() as u64).sum::<u64>()
+        + module
+            .authored_pool
+            .iter()
+            .map(|s| s.capacity_bytes() as u64)
+            .sum::<u64>()
         + bytes(&module.authored_expressions)
         + bytes(&module.authored_regions)
         + bytes(&module.authored_sites)

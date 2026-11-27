@@ -18,8 +18,8 @@
 //! `run_in_loop` (`oxc@591966d crates/oxc_minifier/src/compressor.rs:106-140`),
 //! here over the typed program instead of the syntax tree.
 
-pub(crate) mod const_data;
 mod aggregates;
+pub(crate) mod const_data;
 mod dce;
 mod defaults;
 mod dirty;
@@ -267,14 +267,23 @@ enum ProgramRule {
 /// hit, because a later edit invalidates its key and no later edit leaves it
 /// in the pending suffix. Local consumers can reuse across unrelated edits.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RuleInputs { Unit, Creation, Program }
+enum RuleInputs {
+    Unit,
+    Creation,
+    Program,
+}
 impl ProgramRule {
     fn inputs(self) -> RuleInputs {
         match self {
             Self::Returns => RuleInputs::Unit,
             Self::Unreachable => RuleInputs::Creation,
-            Self::Defaults | Self::Aggregates | Self::Forward | Self::Fold
-            | Self::Inline | Self::Parameters | Self::DeadCode => RuleInputs::Program,
+            Self::Defaults
+            | Self::Aggregates
+            | Self::Forward
+            | Self::Fold
+            | Self::Inline
+            | Self::Parameters
+            | Self::DeadCode => RuleInputs::Program,
         }
     }
 }

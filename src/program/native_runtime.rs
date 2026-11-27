@@ -16,7 +16,11 @@
 //! store it once was cost 3.8x on float loops.
 
 /// Common scalar ABI and bounded execution qualification.
-pub(super) const PROLOGUE: &str = concat!(include_str!("runtime/prologue.h"), include_str!("runtime/string.h"), include_str!("runtime/call.h"));
+pub(super) const PROLOGUE: &str = concat!(
+    include_str!("runtime/prologue.h"),
+    include_str!("runtime/string.h"),
+    include_str!("runtime/call.h")
+);
 
 /// Declaration order is topological: definitions mention only earlier helpers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,12 +184,21 @@ impl Helper {
             Self::Exceptions => include_str!("runtime/exceptions.c"),
             Self::Binary => super::native::BINARY_RUNTIME,
             Self::TextUtilities => include_str!("runtime/text-utils.c"),
-            Self::Numbers => concat!(include_str!("runtime/number-library.c"), include_str!("runtime/decimal_parse.c")),
+            Self::Numbers => concat!(
+                include_str!("runtime/number-library.c"),
+                include_str!("runtime/decimal_parse.c")
+            ),
             Self::JsonParse => include_str!("runtime/json_parse.c"),
             Self::Iterators => include_str!("runtime/iterators.c"),
             Self::Tasks => include_str!("runtime/tasks.c"),
-            Self::Unicode => concat!(include_str!("runtime/unicode-library.c"), include_str!("runtime/unicode.c")),
-            Self::Regex => concat!(include_str!("runtime/regex-library.c"), include_str!("runtime/regex.c")),
+            Self::Unicode => concat!(
+                include_str!("runtime/unicode-library.c"),
+                include_str!("runtime/unicode.c")
+            ),
+            Self::Regex => concat!(
+                include_str!("runtime/regex-library.c"),
+                include_str!("runtime/regex.c")
+            ),
             Self::FromU32 => {
                 include_str!("runtime/from_u32.c")
             }

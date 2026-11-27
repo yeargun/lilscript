@@ -92,7 +92,12 @@ impl Module {
                     }
                 }
                 if spellings.logical_branches || choices.is_some() {
-                    changed += module.compress_conditionals(reach, spellings.logical_branches, choices, budget)?;
+                    changed += module.compress_conditionals(
+                        reach,
+                        spellings.logical_branches,
+                        choices,
+                        budget,
+                    )?;
                 }
                 Ok::<_, AllocationError>(changed)
             })??;
@@ -118,7 +123,8 @@ impl Module {
         while index < self.regions[region.index()].statements.len() {
             budget.work(Analysis, 1)?;
             let statement = self.regions[region.index()].statements[index].clone();
-            let spellings = self.statement_site_spellings(region, index, &statement, spellings, choices, budget)?;
+            let spellings = self
+                .statement_site_spellings(region, index, &statement, spellings, choices, budget)?;
             // `while(c){…;u}` is `for(;c;u){…}` when nothing continues the
             // loop: the update runs where the body's last statement did.
             if let Statement::Loop {
@@ -222,35 +228,87 @@ impl Module {
             }
             // A void return is the explicit undefined arm of a conditional.
             // Both forms preserve the same lazy evaluations and completion.
-            let returned = |module: &Self, arm: RegionId| match module.regions[arm.index()].statements.as_slice() {
+            let returned = |module: &Self, arm: RegionId| match module.regions[arm.index()]
+                .statements
+                .as_slice()
+            {
                 [Statement::Return(value)] => Some(*value),
                 _ => None,
             };
             if spellings.conditional_returns {
                 if let Some(a) = returned(self, yes) {
-                    let mut end=index+1;
-                    let other = if let Some(no)=no {
-                        returned(self,no).map(|value|(value,false))
+                    let mut end = index + 1;
+                    let other = if let Some(no) = no {
+                        returned(self, no).map(|value| (value, false))
                     } else {
-                        while matches!(self.regions[region.index()].statements.get(end),Some(Statement::Evaluate(_))){end+=1;}
-                        match self.regions[region.index()].statements.get(end){
-                            Some(Statement::Return(value))=>Some((*value,true)),_=>None,
+                        while matches!(
+                            self.regions[region.index()].statements.get(end),
+                            Some(Statement::Evaluate(_))
+                        ) {
+                            end += 1;
+                        }
+                        match self.regions[region.index()].statements.get(end) {
+                            Some(Statement::Return(value)) => Some((*value, true)),
+                            _ => None,
                         }
                     };
-                    if let Some((b,following))=other {
-                        let a=match a {Some(value)=>value,None=>self.expression_in(Expr::Literal(Literal::Undefined),None,budget)?};
-                        let b=match b {Some(value)=>value,None=>self.expression_in(Expr::Literal(Literal::Undefined),None,budget)?};
-                        self.adopt(yes,region,budget)?;
-                        let otherwise=if following {
-                            let mut values:Vec<_>=self.regions[region.index()].statements[index+1..end].iter().map(|statement|match statement{Statement::Evaluate(value)=>*value,_=>unreachable!()}).collect();
-                            values.push(b);self.sequence(values,budget)?
-                        } else {self.adopt(no.unwrap(),region,budget)?;b};
-                        let value=self.expression_in(Expr::Conditional{condition,yes:a,no:otherwise},None,budget)?;
-                        self.inherit_region_spelling(value,yes)?;
+                    if let Some((b, following)) = other {
+                        let a = match a {
+                            Some(value) => value,
+                            None => {
+                                self.expression_in(Expr::Literal(Literal::Undefined), None, budget)?
+                            }
+                        };
+                        let b = match b {
+                            Some(value) => value,
+                            None => {
+                                self.expression_in(Expr::Literal(Literal::Undefined), None, budget)?
+                            }
+                        };
+                        self.adopt(yes, region, budget)?;
+                        let otherwise = if following {
+                            let mut values: Vec<_> = self.regions[region.index()].statements
+                                [index + 1..end]
+                                .iter()
+                                .map(|statement| match statement {
+                                    Statement::Evaluate(value) => *value,
+                                    _ => unreachable!(),
+                                })
+                                .collect();
+                            values.push(b);
+                            self.sequence(values, budget)?
+                        } else {
+                            self.adopt(no.unwrap(), region, budget)?;
+                            b
+                        };
+                        let value = self.expression_in(
+                            Expr::Conditional {
+                                condition,
+                                yes: a,
+                                no: otherwise,
+                            },
+                            None,
+                            budget,
+                        )?;
+                        self.inherit_region_spelling(value, yes)?;
                         if following {
-                            self.splice_statements(region.index(),index..end+1,vec![Statement::Return(Some(value))],|rows|vec![rows[1..].iter().fold(rows[0],|row,other|row.fuse(*other))]);
-                        } else {self.statements_mut(region.index())[index]=Statement::Return(Some(value));}
-                        changed+=1;index+=1;continue;
+                            self.splice_statements(
+                                region.index(),
+                                index..end + 1,
+                                vec![Statement::Return(Some(value))],
+                                |rows| {
+                                    vec![rows[1..]
+                                        .iter()
+                                        .fold(rows[0], |row, other| row.fuse(*other))]
+                                },
+                            );
+                        } else {
+                            self.statements_mut(region.index())[index] =
+                                Statement::Return(Some(value));
+                        }
+                        changed += 1;
+                        index += 1;
+                        continue;
                     }
                 }
             }
@@ -889,7 +947,15 @@ impl Module {
                     _ => continue,
                 }
             };
-            if self.site_choice(self.expression_site(id), ChoiceFamily::LogicalBranches, seed, "logical-expression", 2, choices, budget)? {
+            if self.site_choice(
+                self.expression_site(id),
+                ChoiceFamily::LogicalBranches,
+                seed,
+                "logical-expression",
+                2,
+                choices,
+                budget,
+            )? {
                 // Eligibility and choice registration must not edit the tree.
                 // Negating an unselected conditional changes its meaning and
                 // makes the fixed-point driver flip it again every round.
@@ -1345,8 +1411,10 @@ impl Module {
                 };
                 // Delaying the first store until after the fallback must not
                 // change what an indirect callback or public reader observes.
-                if captured[binding.index()] || self.bindings[binding.index()].pinned
-                    || self.exports.iter().any(|export| export.binding == binding) {
+                if captured[binding.index()]
+                    || self.bindings[binding.index()].pinned
+                    || self.exports.iter().any(|export| export.binding == binding)
+                {
                     index += 1;
                     continue;
                 }
@@ -1455,8 +1523,12 @@ impl Module {
                     [Statement::Return(Some(value))] => Some(value),
                     _ => None,
                 };
-                if self.region_choices(yes).get(ChoiceFamily::ConditionalReturns) == Some(AltId(0))
-                    || self.region_choices(yes).get(ChoiceFamily::LogicalBranches) == Some(AltId(0)) {
+                if self
+                    .region_choices(yes)
+                    .get(ChoiceFamily::ConditionalReturns)
+                    == Some(AltId(0))
+                    || self.region_choices(yes).get(ChoiceFamily::LogicalBranches) == Some(AltId(0))
+                {
                     index += 1;
                     continue;
                 }
@@ -1559,7 +1631,8 @@ impl Module {
                 Expr::Literal(Literal::Null | Literal::Undefined)
             )
         };
-        (nullish && self.bindings[binding.index()].class.is_some()
+        (nullish
+            && self.bindings[binding.index()].class.is_some()
             && ((is_binding(*left) && nothing(*right)) || (nothing(*left) && is_binding(*right))))
         .then_some((false, positive == loose))
     }

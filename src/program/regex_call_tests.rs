@@ -262,7 +262,10 @@ fn native_regex_recipes_are_supported_and_externs_need_providers() {
     for (text, supported) in [
         ("Regex value=new Regex(\"a\");", true),
         ("extern Regex opaque();opaque().test(\"a\");", false),
-        ("string value=\"a-b\".replace(new Regex(\"-\"),\"+\");print(value.length);", true),
+        (
+            "string value=\"a-b\".replace(new Regex(\"-\"),\"+\");print(value.length);",
+            true,
+        ),
     ] {
         let arena = bumpalo::Bump::new();
         let syntax = crate::parse_source(&arena, text).unwrap();
@@ -276,8 +279,11 @@ fn native_regex_recipes_are_supported_and_externs_need_providers() {
         let output = compiler.with_native_c(source, &policy, WorkDomain::Baseline, |out| {
             assert!(!out.as_str().is_empty());
         });
-        if supported { output.unwrap(); }
-        else { assert!(matches!(output, Err(NativeError::Unsupported { .. }))); }
+        if supported {
+            output.unwrap();
+        } else {
+            assert!(matches!(output, Err(NativeError::Unsupported { .. })));
+        }
         assert_eq!(compiler.ledger().retained_bytes(), retained);
         assert_eq!(compiler.finish().retained_bytes(), 0);
     }

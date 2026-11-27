@@ -75,9 +75,12 @@ impl Emitter<'_, '_, '_, '_, '_> {
                 .operation
                 .is_some_and(|op| self.storage.transfers(unit, op, source));
         self.assignment_start(unit, destination, moved)?;
-        if matches!(destination, Destination::Place(place) if matches!(self.plan.program.unit(unit).unwrap().places[place.index()], Place::ClassField { .. })) {
+        if matches!(destination, Destination::Place(place) if matches!(self.plan.program.unit(unit).unwrap().places[place.index()], Place::ClassField { .. }))
+        {
             self.class_field_value(unit, source, to)?;
-        } else { self.converted(unit, source, to)?; }
+        } else {
+            self.converted(unit, source, to)?;
+        }
         self.assignment_end(unit, destination)?;
         if moved {
             self.ownership_transfers += 1;
@@ -86,7 +89,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
         Ok(())
     }
     pub(super) fn cell_place(&mut self, unit: UnitId, cell: CellId) -> Result<(), NativeError> {
-        if self.plan.cells[cell.index()].global_guard && self.plan.program.cells[cell.index()].owner != unit {
+        if self.plan.cells[cell.index()].global_guard
+            && self.plan.program.cells[cell.index()].owner != unit
+        {
             self.write(format_args!("(*ls_g{}())", cell.index()))
         } else if self.plan.boxed_cell(cell) {
             self.write(format_args!("(*ls_box_value{}(", cell.index()))?;
@@ -136,10 +141,14 @@ impl Emitter<'_, '_, '_, '_, '_> {
             let trace = if let Some(trace) = ty.trace(&format!("((ls_box{index} *)owner)->value")) {
                 self.write(format_args!("static LS_NATIVE_UNUSED void ls_box_trace{index}(ls_native_object *owner, ls_native_visit visit, void *context) {{ {trace} }}\n"))?;
                 format!("ls_box_trace{index}")
-            } else { "NULL".to_owned() };
+            } else {
+                "NULL".to_owned()
+            };
             let retain = ty.retain("value").unwrap_or_default();
             self.write(format_args!("static LS_NATIVE_UNUSED ls_box{index} *ls_box_allocate{index}(void) {{ return ls_native_allocate(sizeof(ls_box{index}),{destroy},{trace}); }}\nstatic LS_NATIVE_UNUSED void ls_box_initialize{index}(ls_box{index} *box, {ty} value) {{\n{retain}"))?;
-            if let Some(drop) = ty.release("box->value") { self.text(&drop)?; }
+            if let Some(drop) = ty.release("box->value") {
+                self.text(&drop)?;
+            }
             self.write(format_args!("box->value = value; box->ready = true;\n}}\nstatic LS_NATIVE_UNUSED ls_box{index} *ls_box_new{index}({ty} value) {{ ls_box{index} *box = ls_box_allocate{index}(); ls_box_initialize{index}(box, value); return box; }}\nstatic LS_NATIVE_UNUSED {ty} *ls_box_value{index}(ls_box{index} *box) {{ static {ty} empty; if (!box || !box->ready) {{ ls_native_raise_error(\"ReferenceError\",\"LilScript native captured binding used before initialization\"); return &empty; }} return &box->value; }}\n"))?;
         }
         for frozen in &self.plan.program.units {
@@ -166,7 +175,9 @@ impl Emitter<'_, '_, '_, '_, '_> {
             }
             self.write(format_args!("}}\nstatic LS_NATIVE_UNUSED void ls_env_trace{0}(ls_native_object *owner, ls_native_visit visit, void *context) {{\nls_env{0} *environment = (ls_env{0} *)owner;\n", unit.index()))?;
             for (slot, cell) in frozen.data().captures.iter().copied().enumerate() {
-                if self.plan.boxed_cell(cell) { self.write(format_args!("visit(environment->ls_e{slot}, context);\n"))?; }
+                if self.plan.boxed_cell(cell) {
+                    self.write(format_args!("visit(environment->ls_e{slot}, context);\n"))?;
+                }
             }
             self.text("}\n")?;
         }
@@ -250,20 +261,38 @@ impl Emitter<'_, '_, '_, '_, '_> {
         result: ValueId,
     ) -> Result<(), NativeError> {
         let destination = Destination::Value(result);
-        if self.plan.units[body.index()].has_environment && self.storage.borrowed(body) && self.has_boxes(body)? {
-            self.write(format_args!("ls_se{}.owner.references = SIZE_MAX-1;\n", result.index()))?;
-            for (slot, &cell) in self.plan.program.unit(body).unwrap().captures.iter().enumerate() {
+        if self.plan.units[body.index()].has_environment
+            && self.storage.borrowed(body)
+            && self.has_boxes(body)?
+        {
+            self.write(format_args!(
+                "ls_se{}.owner.references = SIZE_MAX-1;\n",
+                result.index()
+            ))?;
+            for (slot, &cell) in self
+                .plan
+                .program
+                .unit(body)
+                .unwrap()
+                .captures
+                .iter()
+                .enumerate()
+            {
                 self.budget.work(WorkKind::Render, 1)?;
                 if self.plan.boxed_cell(cell) {
-                    self.write(format_args!("ls_se{}.ls_e{slot} = ",result.index()))?;
-                    self.box_pointer(unit,cell)?;
+                    self.write(format_args!("ls_se{}.ls_e{slot} = ", result.index()))?;
+                    self.box_pointer(unit, cell)?;
                     self.text(";\n")?;
                 }
             }
-            self.assignment_start(unit,destination,true)?;
-            let signature=self.plan.signature_for_unit(body);
-            self.write(format_args!("(ls_callable{signature}){{ls_fn{},&ls_se{},ls_native_fresh_identity()}}",body.index(),result.index()))?;
-            return self.assignment_end(unit,destination);
+            self.assignment_start(unit, destination, true)?;
+            let signature = self.plan.signature_for_unit(body);
+            self.write(format_args!(
+                "(ls_callable{signature}){{ls_fn{},&ls_se{},ls_native_fresh_identity()}}",
+                body.index(),
+                result.index()
+            ))?;
+            return self.assignment_end(unit, destination);
         }
         self.assignment_start(unit, destination, true)?;
         if self.plan.units[body.index()].has_environment {
@@ -294,16 +323,25 @@ impl Emitter<'_, '_, '_, '_, '_> {
     /// Allocate lexical boxes on region entry, before closure creation can
     /// capture them. Initialization fills the existing box, permitting recursive
     /// closures without reading a still-uninitialized binding.
-    pub(super) fn region_owners(&mut self, unit: UnitId, region: RegionId) -> Result<(), NativeError> {
+    pub(super) fn region_owners(
+        &mut self,
+        unit: UnitId,
+        region: RegionId,
+    ) -> Result<(), NativeError> {
         let data = self.plan.program.unit(unit).unwrap();
         for &op in &data.regions[region.index()].operations {
             self.budget.work(WorkKind::Render, 1)?;
-            if let OperationKind::Initialize(cell) | OperationKind::Declare(cell) = data.operations[op.index()].kind {
+            if let OperationKind::Initialize(cell) | OperationKind::Declare(cell) =
+                data.operations[op.index()].kind
+            {
                 if self.plan.boxed_cell(cell) {
                     if self.storage.stack_cell(cell) {
                         self.write(format_args!("ls_sb{0} = (ls_box{0}){{.owner={{.references=SIZE_MAX-1}}}};\nls_c{0} = &ls_sb{0};\n",cell.index()))?;
                     } else {
-                        self.write(format_args!("ls_c{0} = ls_box_allocate{0}();\n", cell.index()))?;
+                        self.write(format_args!(
+                            "ls_c{0} = ls_box_allocate{0}();\n",
+                            cell.index()
+                        ))?;
                     }
                 }
             }
@@ -343,12 +381,22 @@ impl Emitter<'_, '_, '_, '_, '_> {
         }
         if self.plan.boxed_cell(cell) {
             if self.storage.stack_cell(cell) {
-                if let Some(prefix)=self.plan.value_type(self.plan.cell_storage(cell)).owner_prefix() {
-                    self.write(format_args!("if (ls_c{0}) {prefix}_clear(&ls_c{0}->value);\n",cell.index()))?;
+                if let Some(prefix) = self
+                    .plan
+                    .value_type(self.plan.cell_storage(cell))
+                    .owner_prefix()
+                {
+                    self.write(format_args!(
+                        "if (ls_c{0}) {prefix}_clear(&ls_c{0}->value);\n",
+                        cell.index()
+                    ))?;
                 }
-                self.write(format_args!("ls_c{} = NULL;\n",cell.index()))?;
+                self.write(format_args!("ls_c{} = NULL;\n", cell.index()))?;
             } else {
-                self.write(format_args!("ls_native_release(ls_c{0});\nls_c{0} = NULL;\n",cell.index()))?;
+                self.write(format_args!(
+                    "ls_native_release(ls_c{0});\nls_c{0} = NULL;\n",
+                    cell.index()
+                ))?;
             }
         } else if let ValueStorage::Value(ty) = self.plan.cell_storage(cell) {
             if let Some(prefix) = ty.owner_prefix() {
@@ -380,14 +428,21 @@ impl Emitter<'_, '_, '_, '_, '_> {
             if let OperationKind::Initialize(cell) | OperationKind::Declare(cell) = operation.kind {
                 self.cleanup_cell(cell)?;
             }
-            if let OperationKind::PrepareCall(call)=operation.kind {
-                if let PreparedTarget::Placed {signature,..}=self.plan.units[unit.index()].calls[call.index()] {
-                    self.write(format_args!("ls_callable{signature}_clear(&ls_pc{});\n",call.index()))?;
+            if let OperationKind::PrepareCall(call) = operation.kind {
+                if let PreparedTarget::Placed { signature, .. } =
+                    self.plan.units[unit.index()].calls[call.index()]
+                {
+                    self.write(format_args!(
+                        "ls_callable{signature}_clear(&ls_pc{});\n",
+                        call.index()
+                    ))?;
                 }
             }
         }
-        for &(binding_region,cell) in &self.plan.units[unit.index()].catch_bindings {
-            if binding_region == region { self.cleanup_cell(cell)?; }
+        for &(binding_region, cell) in &self.plan.units[unit.index()].catch_bindings {
+            if binding_region == region {
+                self.cleanup_cell(cell)?;
+            }
         }
         if region == data.entry {
             for &cell in data.parameters.iter().rev() {
@@ -402,15 +457,20 @@ impl Emitter<'_, '_, '_, '_, '_> {
         unit: UnitId,
         stop_before: Option<RegionId>,
     ) -> Result<(), NativeError> {
-        self.cleanup_path_action(unit,stop_before,Completion::Return)
+        self.cleanup_path_action(unit, stop_before, Completion::Return)
     }
-    pub(super) fn cleanup_path_action(&mut self,unit:UnitId,stop_before:Option<RegionId>,action:Completion)->Result<(),NativeError> {
+    pub(super) fn cleanup_path_action(
+        &mut self,
+        unit: UnitId,
+        stop_before: Option<RegionId>,
+        action: Completion,
+    ) -> Result<(), NativeError> {
         for index in (0..self.active_regions.len()).rev() {
             let region = self.active_regions[index];
             if Some(region) == stop_before {
                 break;
             }
-            self.close_region_iterator(unit,region,action)?;
+            self.close_region_iterator(unit, region, action)?;
             self.cleanup_region(unit, region)?;
         }
         Ok(())
@@ -426,7 +486,13 @@ impl Emitter<'_, '_, '_, '_, '_> {
             self.write(format_args!("{ty} ls_return = "))?;
             self.converted(unit, value.expect("native nonvoid return"), ty)?;
             self.text(";\n")?;
-            if self.plan.conversion_can_raise(self.plan.value_type(self.plan.units[unit.index()].values[value.unwrap().index()]),ty) {self.check_exception(unit)?;}
+            if self.plan.conversion_can_raise(
+                self.plan
+                    .value_type(self.plan.units[unit.index()].values[value.unwrap().index()]),
+                ty,
+            ) {
+                self.check_exception(unit)?;
+            }
             if let Some(retain) = ty.retain("ls_return") {
                 self.text(&retain)?;
             }

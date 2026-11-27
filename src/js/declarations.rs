@@ -93,7 +93,9 @@ impl Module {
         let mut index = 0;
         while index < self.regions[root].statements.len() {
             budget.work(Analysis, 1)?;
-            let Some((class, member)) = self.class_member_definition(&self.regions[root].statements[index]) else {
+            let Some((class, member)) =
+                self.class_member_definition(&self.regions[root].statements[index])
+            else {
                 index += 1;
                 continue;
             };
@@ -117,7 +119,10 @@ impl Module {
                 index += 1;
                 continue;
             }
-            let Statement::Let { value: Some(value), .. } = self.regions[root].statements[declared] else {
+            let Statement::Let {
+                value: Some(value), ..
+            } = self.regions[root].statements[declared]
+            else {
                 unreachable!("found class declaration")
             };
             let function = self.function_mut(member.function);
@@ -138,15 +143,27 @@ impl Module {
         let Statement::Evaluate(call) = *statement else {
             return None;
         };
-        let Expr::Call { callee, arguments, .. } = &self.expressions[call.index()] else {
+        let Expr::Call {
+            callee, arguments, ..
+        } = &self.expressions[call.index()]
+        else {
             return None;
         };
-        let Expr::Member { object, property: Property::Named(method) } = &self.expressions[callee.index()] else {
+        let Expr::Member {
+            object,
+            property: Property::Named(method),
+        } = &self.expressions[callee.index()]
+        else {
             return None;
         };
         let object_global = match &self.expressions[object.index()] {
-            Expr::Host(host) => host.name == "Object" && matches!(host.kind, crate::catalog::HostKind::Standard(_)),
-            Expr::Binding(binding) => self.standard_global(*binding) && self.bindings[binding.index()].spelling == "Object",
+            Expr::Host(host) => {
+                host.name == "Object" && matches!(host.kind, crate::catalog::HostKind::Standard(_))
+            }
+            Expr::Binding(binding) => {
+                self.standard_global(*binding)
+                    && self.bindings[binding.index()].spelling == "Object"
+            }
             _ => false,
         };
         if method != "defineProperty" || !object_global {
@@ -166,23 +183,51 @@ impl Module {
             return None;
         };
         let entry = |name: &str| {
-            entries.iter().find(|(entry, _)| matches!(entry, Property::Named(found) if found == name)).map(|(_, value)| *value)
+            entries
+                .iter()
+                .find(|(entry, _)| matches!(entry, Property::Named(found) if found == name))
+                .map(|(_, value)| *value)
         };
-        let named = entries.iter().all(|(entry, _)| matches!(entry, Property::Named(_)));
-        let yes = |id: Option<ExprId>| matches!(id.map(|id| &self.expressions[id.index()]), Some(Expr::Literal(Literal::Bool(true))));
+        let named = entries
+            .iter()
+            .all(|(entry, _)| matches!(entry, Property::Named(_)));
+        let yes = |id: Option<ExprId>| {
+            matches!(
+                id.map(|id| &self.expressions[id.index()]),
+                Some(Expr::Literal(Literal::Bool(true)))
+            )
+        };
         match &self.expressions[target.index()] {
             Expr::Binding(class) => {
-                if !named || entries.len() != 3 || !yes(entry("writable")) || !yes(entry("configurable")) {
+                if !named
+                    || entries.len() != 3
+                    || !yes(entry("writable"))
+                    || !yes(entry("configurable"))
+                {
                     return None;
                 }
                 let Expr::Function(function) = self.expressions[entry("value")?.index()] else {
                     return None;
                 };
                 let created = &self.functions[function.index()];
-                (created.arrow && created.suspension != Suspension::Generator && self.frame_free(function))
-                    .then(|| (*class, ClassMember { kind: MemberKind::Static, name: key.into(), function }))
+                (created.arrow
+                    && created.suspension != Suspension::Generator
+                    && self.frame_free(function))
+                .then(|| {
+                    (
+                        *class,
+                        ClassMember {
+                            kind: MemberKind::Static,
+                            name: key.into(),
+                            function,
+                        },
+                    )
+                })
             }
-            Expr::Member { object, property: Property::Named(prototype) } if prototype == "prototype" => {
+            Expr::Member {
+                object,
+                property: Property::Named(prototype),
+            } if prototype == "prototype" => {
                 let Expr::Binding(class) = self.expressions[object.index()] else {
                     return None;
                 };
@@ -193,8 +238,19 @@ impl Module {
                     return None;
                 };
                 let created = &self.functions[function.index()];
-                (!created.arrow && created.parameters.is_empty() && created.suspension == Suspension::None)
-                    .then(|| (class, ClassMember { kind: MemberKind::Getter, name: key.into(), function }))
+                (!created.arrow
+                    && created.parameters.is_empty()
+                    && created.suspension == Suspension::None)
+                    .then(|| {
+                        (
+                            class,
+                            ClassMember {
+                                kind: MemberKind::Getter,
+                                name: key.into(),
+                                function,
+                            },
+                        )
+                    })
             }
             _ => None,
         }

@@ -44,7 +44,10 @@ use crate::output_budget::AllocationClass::{Retained, Scratch};
 use crate::output_budget::{AllocationBudget, AllocationError};
 
 #[derive(Clone)]
-enum StaticArgument { Scalar(Constant), Data(CellId) }
+enum StaticArgument {
+    Scalar(Constant),
+    Data(CellId),
+}
 
 /// One body's new signature and the edits that follow from it.
 struct Change {
@@ -381,17 +384,38 @@ fn change(
                 for &(caller, call, operation, _) in &calls {
                     attempt.work(1)?;
                     let unit = program.unit(caller)?;
-                    let CallArgument::Value(value) = unit.arguments(unit.calls[call.index()].arguments)?[position] else { agreed = false; break; };
-                    let OperationKind::Load(place) = unit.operations[unit.values[value.index()].definition.index()].kind else { agreed = false; break; };
-                    let Place::Cell(candidate) = unit.places[place.index()] else { agreed = false; break; };
+                    let CallArgument::Value(value) =
+                        unit.arguments(unit.calls[call.index()].arguments)?[position]
+                    else {
+                        agreed = false;
+                        break;
+                    };
+                    let OperationKind::Load(place) =
+                        unit.operations[unit.values[value.index()].definition.index()].kind
+                    else {
+                        agreed = false;
+                        break;
+                    };
+                    let Place::Cell(candidate) = unit.places[place.index()] else {
+                        agreed = false;
+                        break;
+                    };
                     let declaration = &program.cells[candidate.index()];
                     let owner = program.unit(declaration.owner)?;
-                    if !declaration.declared_const || declaration.ty != program.cells[cell.index()].ty
+                    if !declaration.declared_const
+                        || declaration.ty != program.cells[cell.index()].ty
                         || !super::const_data::aggregate(&program.types[declaration.ty.index()])
-                        || owner.kind != UnitKind::ModuleInitialization || declaration.region != owner.entry
+                        || owner.kind != UnitKind::ModuleInitialization
+                        || declaration.region != owner.entry
                         || declaration.owner != creation.0
-                        || !effects.initialization().initialized(program, caller, operation, candidate)
-                        || schema.is_some_and(|known| known != candidate) { agreed = false; break; }
+                        || !effects
+                            .initialization()
+                            .initialized(program, caller, operation, candidate)
+                        || schema.is_some_and(|known| known != candidate)
+                    {
+                        agreed = false;
+                        break;
+                    }
                     schema = Some(candidate);
                 }
                 if let (true, Some(schema)) = (agreed, schema) {
@@ -399,7 +423,9 @@ fn change(
                     continue;
                 }
             }
-            if projected { continue; }
+            if projected {
+                continue;
+            }
             let mut known: Option<facts::StoredExact> = None;
             let mut agreed = true;
             for &(caller, call, _, _) in &calls {
@@ -569,13 +595,19 @@ fn execute(
         }
     }
     for (position, replacement) in change.constants.iter().enumerate() {
-        let Some(StaticArgument::Data(schema)) = replacement else { continue; };
+        let Some(StaticArgument::Data(schema)) = replacement else {
+            continue;
+        };
         let parameter = data.parameters[position];
         for place in &mut data.places {
             budget.work(WorkKind::Edit, 1)?;
-            if *place == Place::Cell(parameter) { *place = Place::Cell(*schema); }
+            if *place == Place::Cell(parameter) {
+                *place = Place::Cell(*schema);
+            }
         }
-        if !data.captures.contains(schema) { budget.push(Retained, &mut data.captures, *schema)?; }
+        if !data.captures.contains(schema) {
+            budget.push(Retained, &mut data.captures, *schema)?;
+        }
     }
     let mut at = 0u32;
     let mut position = 0;

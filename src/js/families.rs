@@ -23,7 +23,9 @@ use super::selection::Objective;
 use crate::compilation_policy::{ResolvedPolicy, RuntimeRisk, TacticId, TacticUse};
 
 /// Where a selected string-array packing pass may add decoding work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum ArrayPacking {
     Disabled,
@@ -61,7 +63,9 @@ impl ArrayPacking {
 
 /// Optional semantic work performed on the target tree. This assignment is
 /// part of a formed head's identity and of its artifacts' permission evidence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct TargetRules {
     pub constant_folding: bool,
@@ -121,17 +125,30 @@ impl TargetRules {
                     risk: RuntimeRisk::Startup,
                 }])
                 .is_ok(),
-            lazy_data: policy.check_tactic_permissions(&[
-                TacticUse { tactic: TacticId::StartupReconstruction, risk: RuntimeRisk::Startup },
-                TacticUse { tactic: TacticId::RecurringReconstruction, risk: RuntimeRisk::Recurring },
-            ]).is_ok(),
+            lazy_data: policy
+                .check_tactic_permissions(&[
+                    TacticUse {
+                        tactic: TacticId::StartupReconstruction,
+                        risk: RuntimeRisk::Startup,
+                    },
+                    TacticUse {
+                        tactic: TacticId::RecurringReconstruction,
+                        risk: RuntimeRisk::Recurring,
+                    },
+                ])
+                .is_ok(),
             array_packing: ArrayPacking::from_policy(policy),
             call_specialization: policy.tactic(TacticId::CallSpecialization).enabled,
             helper_sharing: policy.tactic(TacticId::HelperSharing).enabled,
             statement_spellings: policy.tactic(TacticId::StatementSpellings).enabled,
             declaration_order: policy.tactic(TacticId::DeclarationOrder).enabled,
             receiver_aliases: policy.tactic(TacticId::ReceiverAliases).enabled,
-            parameterized_helpers: policy.check_tactic_permissions(&[TacticUse { tactic: TacticId::HelperSharing, risk: RuntimeRisk::Recurring }]).is_ok(),
+            parameterized_helpers: policy
+                .check_tactic_permissions(&[TacticUse {
+                    tactic: TacticId::HelperSharing,
+                    risk: RuntimeRisk::Recurring,
+                }])
+                .is_ok(),
         }
     }
 
@@ -150,8 +167,14 @@ impl TargetRules {
 
     pub fn runtime_uses(self, families: OutputFamilies) -> impl Iterator<Item = TacticUse> {
         [
-            self.lazy_data.then_some(TacticUse { tactic: TacticId::RecurringReconstruction, risk: RuntimeRisk::Recurring }),
-            families.parameterized_helpers.then_some(TacticUse { tactic: TacticId::HelperSharing, risk: RuntimeRisk::Recurring }),
+            self.lazy_data.then_some(TacticUse {
+                tactic: TacticId::RecurringReconstruction,
+                risk: RuntimeRisk::Recurring,
+            }),
+            families.parameterized_helpers.then_some(TacticUse {
+                tactic: TacticId::HelperSharing,
+                risk: RuntimeRisk::Recurring,
+            }),
             self.data_encoding.then_some(TacticUse {
                 tactic: TacticId::StartupReconstruction,
                 risk: RuntimeRisk::Startup,
@@ -174,7 +197,19 @@ impl TargetRules {
 /// repeat matching often prefers in statement form. The rules that do remove
 /// operations (same-exit merge, trailing-statement dedup, exit to `break`)
 /// are not here: `compress_statements` runs them under every objective.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct StatementSpellings {
     /// `if(c)x=a;else x=b` as `x=c?a:b`, for a binding or a property of one
@@ -218,7 +253,19 @@ impl StatementSpellings {
 /// target's rules, so any assignment is a correct program; only its size
 /// depends on the codec. Target compaction governs all of them; semantic
 /// families additionally require their own tactic's permission.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct OutputFamilies {
     /// A function called once becomes a block at its call, its parameters
@@ -374,7 +421,14 @@ impl OutputFamilies {
     /// admission and retained provenance on the same registry.
     pub fn tactics(self) -> [(bool, TacticId); 10] {
         [
-            (self.statements != StatementSpellings::NONE || self.loop_heads || self.logical_statements || self.compound_assignments || self.quotes, TacticId::StatementSpellings),
+            (
+                self.statements != StatementSpellings::NONE
+                    || self.loop_heads
+                    || self.logical_statements
+                    || self.compound_assignments
+                    || self.quotes,
+                TacticId::StatementSpellings,
+            ),
             (self.expression_inlining, TacticId::Inlining),
             (self.call_specialization, TacticId::CallSpecialization),
             (self.helper_sharing, TacticId::HelperSharing),
@@ -383,7 +437,12 @@ impl OutputFamilies {
             (self.string_constants, TacticId::ConstantFolding),
             (self.string_pooling, TacticId::StringPooling),
             (self.string_array_packing, TacticId::StringArrayPacking),
-            (self.property_mangling, crate::representation::ChoiceFamily::PropertyNames.spec().tactic),
+            (
+                self.property_mangling,
+                crate::representation::ChoiceFamily::PropertyNames
+                    .spec()
+                    .tactic,
+            ),
         ]
     }
 
@@ -408,7 +467,9 @@ impl OutputFamilies {
         self.string_constants &= policy.tactic(TacticId::ConstantFolding).enabled;
         self.string_pooling &= policy.tactic(TacticId::StringPooling).enabled;
         self.string_array_packing &= ArrayPacking::from_policy(policy) != ArrayPacking::Disabled;
-        self.property_mangling &= crate::representation::ChoiceFamily::PropertyNames.spec().enabled(policy);
+        self.property_mangling &= crate::representation::ChoiceFamily::PropertyNames
+            .spec()
+            .enabled(policy);
         self
     }
 
@@ -499,21 +560,39 @@ impl Challenger {
     pub(crate) fn objective_order(codec: Objective) -> &'static [Self; 23] {
         const RAW: [Challenger; 23] = Challenger::promoted(&[Challenger::SelfNamed]);
         const GZIP: [Challenger; 23] = Challenger::promoted(&[
-            Challenger::OtherSeed, Challenger::SelfNamed, Challenger::CompoundAssignments]);
+            Challenger::OtherSeed,
+            Challenger::SelfNamed,
+            Challenger::CompoundAssignments,
+        ]);
         const BROTLI: [Challenger; 23] = Challenger::promoted(&[
-            Challenger::CompoundAssignments, Challenger::OtherSeed, Challenger::SelfNamed]);
-        match codec { Objective::Raw => &RAW, Objective::Gzip => &GZIP, Objective::Brotli => &BROTLI }
+            Challenger::CompoundAssignments,
+            Challenger::OtherSeed,
+            Challenger::SelfNamed,
+        ]);
+        match codec {
+            Objective::Raw => &RAW,
+            Objective::Gzip => &GZIP,
+            Objective::Brotli => &BROTLI,
+        }
     }
 
     const fn promoted(first: &[Self]) -> [Self; 23] {
         let mut order = Self::ORDER;
         let mut length = 0;
-        while length < first.len() { order[length] = first[length]; length += 1; }
+        while length < first.len() {
+            order[length] = first[length];
+            length += 1;
+        }
         let mut index = 0;
         while index < Self::ORDER.len() {
             let mut position = 0;
-            while position < first.len() && first[position] as u8 != Self::ORDER[index] as u8 { position += 1; }
-            if position == first.len() { order[length] = Self::ORDER[index]; length += 1; }
+            while position < first.len() && first[position] as u8 != Self::ORDER[index] as u8 {
+                position += 1;
+            }
+            if position == first.len() {
+                order[length] = Self::ORDER[index];
+                length += 1;
+            }
             index += 1;
         }
         order

@@ -68,7 +68,9 @@ pub(super) struct StringFamily {
     charge: (WorkDomain, u64),
 }
 impl StringFamily {
-    pub(super) fn authored(&self) -> crate::representation::RegionalChoices { self.authored }
+    pub(super) fn authored(&self) -> crate::representation::RegionalChoices {
+        self.authored
+    }
     pub(super) fn unit(&self) -> UnitId {
         self.unit
     }
@@ -306,7 +308,9 @@ impl PreparedString {
             let family = crate::representation::ChoiceFamily::QuoteDelimiter;
             let pin = operation.authored.get(family);
             if index == 0 {
-                if let Some(pin) = pin { self.family.authored.insert(family, pin); }
+                if let Some(pin) = pin {
+                    self.family.authored.insert(family, pin);
+                }
             } else if self.family.authored.get(family) != pin {
                 return Err(Stop::Unknown(UnknownReason::ConflictingAuthorChoices));
             }

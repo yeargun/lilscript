@@ -10,7 +10,6 @@
 //! value requires a binding reference or an explicitly justified rematerialized
 //! occurrence, never accidental duplication of a shared expression graph.
 
-use crate::program::SourceOriginId;
 pub(crate) use crate::catalog::{integer_intrinsic, original_int32_intrinsic};
 use crate::catalog::{
     intrinsic_arity, intrinsic_form, intrinsic_recipe, native_constructor, IntrinsicForm,
@@ -19,9 +18,10 @@ use crate::check::SymbolId;
 use crate::literal::StringValue;
 use crate::output_budget::{AllocationBudget, AllocationClass, AllocationError};
 use crate::primitive::{IntBinary, Intrinsic};
+use crate::program::SourceOriginId;
 
-pub(crate) mod authors;
 mod admission;
+pub(crate) mod authors;
 mod calls;
 mod cloning;
 pub use crate::representation as choices;
@@ -69,8 +69,8 @@ mod output_policy_tests;
 mod placement;
 mod pooling;
 mod print;
-pub(crate) use print::PlannedStructure;
 pub(crate) use print::number_spelling_length;
+pub(crate) use print::PlannedStructure;
 pub(crate) mod rules;
 mod simplify;
 pub(crate) mod spellings;
@@ -1053,7 +1053,11 @@ impl RootRow {
                 .zip(other.point)
                 .map(|(this, other)| this.max(other)),
             hoisted: self.hoisted && other.hoisted,
-            completes: if self.completes == other.completes { self.completes } else { None },
+            completes: if self.completes == other.completes {
+                self.completes
+            } else {
+                None
+            },
             ..self
         }
     }
@@ -1079,7 +1083,10 @@ pub struct Module {
     pub(crate) const_freezers: Vec<(u32, BindingId)>,
     /// Checked deep-immutable source bindings, preserved across target copies.
     pub(crate) immutable_data: Vec<BindingId>,
-    pub(crate) data_estimator: Option<(crate::config::CompressionCostModel, crate::compression::CodecSettings)>,
+    pub(crate) data_estimator: Option<(
+        crate::config::CompressionCostModel,
+        crate::compression::CodecSettings,
+    )>,
     pub expressions: Vec<Expr>,
     pub origins: Vec<Option<SourceOriginId>>,
     /// Source-authored string values admitted to shared storage regardless of seed.
@@ -1531,7 +1538,14 @@ impl Module {
                     let Expr::Binary { left, right, .. } = self.expressions[test.index()] else {
                         unreachable!("proved unsigned test")
                     };
-                    self.set_expression(test, Expr::Binary { op: Binary::UnsignedShiftRight, left, right });
+                    self.set_expression(
+                        test,
+                        Expr::Binary {
+                            op: Binary::UnsignedShiftRight,
+                            left,
+                            right,
+                        },
+                    );
                     self.set_statement(region, index, Statement::Return(Some(test)));
                     self.remove_statement(region, index + 1);
                     edits += 1;
@@ -1566,21 +1580,42 @@ impl Module {
                     // instance of a pristine builtin has its own properties,
                     // so testing one runs nothing.
                     if self.pristine_builtins {
-                        if let Expr::Binary { op: Binary::And | Binary::Or, right, .. } = self.expressions[value.index()] {
-                            if let Expr::Binary { op: Binary::In, left: key, right: object } = self.expressions[right.index()] {
+                        if let Expr::Binary {
+                            op: Binary::And | Binary::Or,
+                            right,
+                            ..
+                        } = self.expressions[value.index()]
+                        {
+                            if let Expr::Binary {
+                                op: Binary::In,
+                                left: key,
+                                right: object,
+                            } = self.expressions[right.index()]
+                            {
                                 let builtin = |callee: ExprId| {
                                     self.standard_member(callee)
                                         || match &self.expressions[callee.index()] {
-                                            Expr::Host(host) => crate::catalog::host_properties::is_host_property(&host.name),
-                                            Expr::Member { property: Property::Named(name), .. } => {
-                                                crate::catalog::host_properties::is_host_property(name)
-                                                    && name.starts_with(|c: char| c.is_ascii_uppercase())
+                                            Expr::Host(host) => {
+                                                crate::catalog::host_properties::is_host_property(
+                                                    &host.name,
+                                                )
+                                            }
+                                            Expr::Member {
+                                                property: Property::Named(name),
+                                                ..
+                                            } => {
+                                                crate::catalog::host_properties::is_host_property(
+                                                    name,
+                                                ) && name
+                                                    .starts_with(|c: char| c.is_ascii_uppercase())
                                             }
                                             _ => false,
                                         }
                                 };
-                                if matches!(self.expressions[key.index()], Expr::Literal(Literal::String(_)))
-                                    && matches!(&self.expressions[object.index()], Expr::Construct { callee, .. } if builtin(*callee))
+                                if matches!(
+                                    self.expressions[key.index()],
+                                    Expr::Literal(Literal::String(_))
+                                ) && matches!(&self.expressions[object.index()], Expr::Construct { callee, .. } if builtin(*callee))
                                 {
                                     let node = self.expressions[object.index()].clone();
                                     self.set_expression(right, node);
@@ -1666,7 +1701,10 @@ impl Module {
     /// of a conditional whose chain reads `x` (and `x` is never written): two
     /// reads instead of one temporary, and each conditional is then `x?.a`
     /// (`assume_no_document_all`). The temporary's declaration goes.
-    fn unshare_null_tests(&mut self, budget: &mut AllocationBudget<'_>) -> Result<usize, AllocationError> {
+    fn unshare_null_tests(
+        &mut self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<usize, AllocationError> {
         use crate::compilation_policy::WorkKind::Analysis;
         if !self.no_document_all {
             return Ok(0);
@@ -1676,10 +1714,27 @@ impl Module {
         for (region, data) in self.regions.iter().enumerate() {
             budget.work(Analysis, data.statements.len() as u64)?;
             for (index, statement) in data.statements.iter().enumerate() {
-                let Statement::Let { binding, value: Some(value) } = *statement else { continue };
-                let Expr::Binary { op: op @ (Binary::NotEqual | Binary::Equal), left, right } = self.expressions[value.index()] else { continue };
-                let (Expr::Binding(tested), Expr::Literal(Literal::Null | Literal::Undefined)) =
-                    (&self.expressions[left.index()], &self.expressions[right.index()]) else { continue };
+                let Statement::Let {
+                    binding,
+                    value: Some(value),
+                } = *statement
+                else {
+                    continue;
+                };
+                let Expr::Binary {
+                    op: op @ (Binary::NotEqual | Binary::Equal),
+                    left,
+                    right,
+                } = self.expressions[value.index()]
+                else {
+                    continue;
+                };
+                let (Expr::Binding(tested), Expr::Literal(Literal::Null | Literal::Undefined)) = (
+                    &self.expressions[left.index()],
+                    &self.expressions[right.index()],
+                ) else {
+                    continue;
+                };
                 if self.bindings[binding.index()].pinned || self.bindings[tested.index()].pinned {
                     continue;
                 }
@@ -1692,13 +1747,18 @@ impl Module {
         // Mentions in reachable code only: arena remnants are not reads.
         let mut reads = vec![0u32; self.bindings.len()];
         let mut written = vec![false; self.bindings.len()];
-        self.walk_mentions(&mut vec![self.root], &mut Vec::new(), budget, |binding, write| {
-            if write {
-                written[binding.index()] = true;
-            } else {
-                reads[binding.index()] = reads[binding.index()].saturating_add(1);
-            }
-        })?;
+        self.walk_mentions(
+            &mut vec![self.root],
+            &mut Vec::new(),
+            budget,
+            |binding, write| {
+                if write {
+                    written[binding.index()] = true;
+                } else {
+                    reads[binding.index()] = reads[binding.index()].saturating_add(1);
+                }
+            },
+        )?;
         let mut edits = 0;
         let mut removals: Vec<(usize, usize)> = Vec::new();
         for (region, index, temp, tested, op) in candidates {
@@ -1710,13 +1770,22 @@ impl Module {
             // read from `tested` on the present side and `undefined` on the other.
             let mut sites: Vec<usize> = Vec::new();
             for (at, expression) in self.expressions.iter().enumerate() {
-                let Expr::Conditional { condition, yes, no } = *expression else { continue };
-                if !matches!(self.expressions[condition.index()], Expr::Binding(found) if found == temp) {
+                let Expr::Conditional { condition, yes, no } = *expression else {
+                    continue;
+                };
+                if !matches!(self.expressions[condition.index()], Expr::Binding(found) if found == temp)
+                {
                     continue;
                 }
-                let (nothing, chain) = if op == Binary::NotEqual { (no, yes) } else { (yes, no) };
-                if matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Undefined))
-                    && self.optional_link(chain, tested).is_some()
+                let (nothing, chain) = if op == Binary::NotEqual {
+                    (no, yes)
+                } else {
+                    (yes, no)
+                };
+                if matches!(
+                    self.expressions[nothing.index()],
+                    Expr::Literal(Literal::Undefined)
+                ) && self.optional_link(chain, tested).is_some()
                 {
                     sites.push(at);
                 }
@@ -1725,10 +1794,13 @@ impl Module {
                 continue;
             }
             for at in sites {
-                let Expr::Conditional { yes, no, .. } = self.expressions[at] else { unreachable!() };
+                let Expr::Conditional { yes, no, .. } = self.expressions[at] else {
+                    unreachable!()
+                };
                 let left = self.expression_in(Expr::Binding(tested), None, budget)?;
                 let right = self.expression_in(Expr::Literal(Literal::Null), None, budget)?;
-                let condition = self.expression_in(Expr::Binary { op, left, right }, None, budget)?;
+                let condition =
+                    self.expression_in(Expr::Binary { op, left, right }, None, budget)?;
                 self.set_expression(ExprId::new(at), Expr::Conditional { condition, yes, no });
                 edits += 1;
             }
@@ -1748,7 +1820,10 @@ impl Module {
     /// — `x=a.b[c]?.d` — when the next statement's value is that conditional,
     /// its two reads are all of `e`, and no binding the chain reads is ever
     /// written: member reads run no code, and nothing runs between.
-    fn inline_chain_temps(&mut self, budget: &mut AllocationBudget<'_>) -> Result<usize, AllocationError> {
+    fn inline_chain_temps(
+        &mut self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<usize, AllocationError> {
         use crate::compilation_policy::WorkKind::Analysis;
         if !self.no_document_all || !self.pure_property_reads {
             return Ok(0);
@@ -1756,24 +1831,37 @@ impl Module {
         // Mentions in reachable code only: arena remnants are not reads.
         let mut reads = vec![0u32; self.bindings.len()];
         let mut written = vec![false; self.bindings.len()];
-        self.walk_mentions(&mut vec![self.root], &mut Vec::new(), budget, |binding, write| {
-            if write {
-                written[binding.index()] = true;
-            } else {
-                reads[binding.index()] = reads[binding.index()].saturating_add(1);
-            }
-        })?;
+        self.walk_mentions(
+            &mut vec![self.root],
+            &mut Vec::new(),
+            budget,
+            |binding, write| {
+                if write {
+                    written[binding.index()] = true;
+                } else {
+                    reads[binding.index()] = reads[binding.index()].saturating_add(1);
+                }
+            },
+        )?;
         let mut edits = 0;
         for region in 0..self.regions.len() {
             let mut index = 0;
             while index + 1 < self.regions[region].statements.len() {
                 budget.work(Analysis, 1)?;
-                let Statement::Let { binding: temp, value: Some(chain) } = self.regions[region].statements[index] else {
+                let Statement::Let {
+                    binding: temp,
+                    value: Some(chain),
+                } = self.regions[region].statements[index]
+                else {
                     index += 1;
                     continue;
                 };
                 let root = match self.regions[region].statements[index + 1] {
-                    Statement::Let { value: Some(value), .. } | Statement::Evaluate(value) | Statement::Return(Some(value)) => value,
+                    Statement::Let {
+                        value: Some(value), ..
+                    }
+                    | Statement::Evaluate(value)
+                    | Statement::Return(Some(value)) => value,
                     _ => {
                         index += 1;
                         continue;
@@ -1804,23 +1892,43 @@ impl Module {
                     index += 1;
                     continue;
                 }
-                let Expr::Conditional { condition, yes, no } = self.expressions[found.index()] else {
+                let Expr::Conditional { condition, yes, no } = self.expressions[found.index()]
+                else {
                     index += 1;
                     continue;
                 };
-                let Expr::Binary { op: op @ (Binary::Equal | Binary::NotEqual), left, right } = self.expressions[condition.index()] else {
+                let Expr::Binary {
+                    op: op @ (Binary::Equal | Binary::NotEqual),
+                    left,
+                    right,
+                } = self.expressions[condition.index()]
+                else {
                     index += 1;
                     continue;
                 };
-                let operand = match (&self.expressions[left.index()], &self.expressions[right.index()]) {
-                    (Expr::Binding(found), Expr::Literal(Literal::Null | Literal::Undefined)) if *found == temp => left,
-                    (Expr::Literal(Literal::Null | Literal::Undefined), Expr::Binding(found)) if *found == temp => right,
-                    _ => {
-                        index += 1;
-                        continue;
-                    }
+                let operand =
+                    match (
+                        &self.expressions[left.index()],
+                        &self.expressions[right.index()],
+                    ) {
+                        (
+                            Expr::Binding(found),
+                            Expr::Literal(Literal::Null | Literal::Undefined),
+                        ) if *found == temp => left,
+                        (
+                            Expr::Literal(Literal::Null | Literal::Undefined),
+                            Expr::Binding(found),
+                        ) if *found == temp => right,
+                        _ => {
+                            index += 1;
+                            continue;
+                        }
+                    };
+                let (nothing, chained) = if op == Binary::Equal {
+                    (yes, no)
+                } else {
+                    (no, yes)
                 };
-                let (nothing, chained) = if op == Binary::Equal { (yes, no) } else { (no, yes) };
                 let link = self.optional_link(chained, temp);
                 let qualifies = !self.bindings[temp.index()].pinned
                     && !written[temp.index()]
@@ -1828,14 +1936,22 @@ impl Module {
                     && matches!(self.expressions[chain.index()], Expr::Member { .. })
                     && self.pure_chain(chain)
                     && stable(self)
-                    && matches!(self.expressions[nothing.index()], Expr::Literal(Literal::Undefined))
+                    && matches!(
+                        self.expressions[nothing.index()],
+                        Expr::Literal(Literal::Undefined)
+                    )
                     && link.is_some();
                 if !qualifies {
                     index += 1;
                     continue;
                 }
                 let link = link.unwrap();
-                let Expr::Member { object: root_read, .. } = self.expressions[link.index()] else { unreachable!() };
+                let Expr::Member {
+                    object: root_read, ..
+                } = self.expressions[link.index()]
+                else {
+                    unreachable!()
+                };
                 // The test reads the chain itself; the link reads a copy.
                 let top = self.expressions[chain.index()].clone();
                 self.set_expression(operand, top);
@@ -1858,7 +1974,12 @@ impl Module {
         while let Some(id) = pending.pop() {
             let expression = &self.expressions[id.index()];
             if let Expr::Conditional { condition, .. } = expression {
-                if let Expr::Binary { op: Binary::Equal | Binary::NotEqual, left, right } = self.expressions[condition.index()] {
+                if let Expr::Binary {
+                    op: Binary::Equal | Binary::NotEqual,
+                    left,
+                    right,
+                } = self.expressions[condition.index()]
+                {
                     if [left, right].iter().any(|side| matches!(self.expressions[side.index()], Expr::Binding(found) if found == temp)) {
                         return Some(id);
                     }
@@ -1882,11 +2003,22 @@ impl Module {
         }
         let node = &self.expressions[root.index()];
         let own = match node {
-            Expr::Literal(_) | Expr::Binding(_) | Expr::Host(_) | Expr::This | Expr::Regex(_) | Expr::Function(_) => true,
+            Expr::Literal(_)
+            | Expr::Binding(_)
+            | Expr::Host(_)
+            | Expr::This
+            | Expr::Regex(_)
+            | Expr::Function(_) => true,
             Expr::Member { .. } => self.pure_property_reads,
             Expr::Unary { op, .. } => !matches!(op, Unary::Delete),
             Expr::Binary { op, .. } => !matches!(op, Binary::In | Binary::InstanceOf),
-            Expr::Conditional { .. } | Expr::Array(_) | Expr::Object(_) | Expr::ToInt32(_) | Expr::IntBinary { .. } | Expr::IntNegate(_) | Expr::Template(_) => true,
+            Expr::Conditional { .. }
+            | Expr::Array(_)
+            | Expr::Object(_)
+            | Expr::ToInt32(_)
+            | Expr::IntBinary { .. }
+            | Expr::IntNegate(_)
+            | Expr::Template(_) => true,
             _ => false,
         };
         if !own {
@@ -1904,7 +2036,11 @@ impl Module {
     }
 
     /// A fresh copy of a pure chain (`pure_chain`), node by node.
-    fn clone_chain(&mut self, id: ExprId, budget: &mut AllocationBudget<'_>) -> Result<ExprId, AllocationError> {
+    fn clone_chain(
+        &mut self,
+        id: ExprId,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<ExprId, AllocationError> {
         let node = match self.expressions[id.index()].clone() {
             Expr::Member { object, property } => {
                 let object = self.clone_chain(object, budget)?;
@@ -1930,18 +2066,28 @@ impl Module {
         callee: ExprId,
         arguments: &'m [ExprId],
     ) -> Option<(&'m [ExprId], &'m [(Property, ExprId)])> {
-        let Expr::Member { object, property: Property::Named(method) } = &self.expressions[callee.index()] else {
+        let Expr::Member {
+            object,
+            property: Property::Named(method),
+        } = &self.expressions[callee.index()]
+        else {
             return None;
         };
         let object_global = match &self.expressions[object.index()] {
-            Expr::Host(host) => host.name == "Object" && matches!(host.kind, crate::catalog::HostKind::Standard(_)),
-            Expr::Binding(binding) => self.standard_global(*binding) && self.bindings[binding.index()].spelling == "Object",
+            Expr::Host(host) => {
+                host.name == "Object" && matches!(host.kind, crate::catalog::HostKind::Standard(_))
+            }
+            Expr::Binding(binding) => {
+                self.standard_global(*binding)
+                    && self.bindings[binding.index()].spelling == "Object"
+            }
             _ => false,
         };
         if method != "assign" || !object_global || arguments.len() < 2 {
             return None;
         }
-        if !matches!(&self.expressions[arguments[0].index()], Expr::Object(entries) if entries.is_empty()) {
+        if !matches!(&self.expressions[arguments[0].index()], Expr::Object(entries) if entries.is_empty())
+        {
             return None;
         }
         let rest = &arguments[1..];
@@ -1949,8 +2095,15 @@ impl Module {
             Some(Expr::Object(entries)) if rest.len() > 1 => Some(entries.as_slice()),
             _ => None,
         };
-        let sources = if literal.is_some() { &rest[..rest.len() - 1] } else { rest };
-        if sources.iter().any(|source| matches!(self.expressions[source.index()], Expr::Spread(_))) {
+        let sources = if literal.is_some() {
+            &rest[..rest.len() - 1]
+        } else {
+            rest
+        };
+        if sources
+            .iter()
+            .any(|source| matches!(self.expressions[source.index()], Expr::Spread(_)))
+        {
             return None;
         }
         if !sources[1..].iter().all(|&source| self.effect_free(source)) {
@@ -1984,7 +2137,12 @@ impl Module {
     /// effect-free `return` counts too (`depth` such calls deep).
     fn effect_free_within(&self, id: ExprId, depth: u32) -> bool {
         let node = &self.expressions[id.index()];
-        if let Expr::Call { callee, arguments, invocation: Invocation::Value } = node {
+        if let Expr::Call {
+            callee,
+            arguments,
+            invocation: Invocation::Value,
+        } = node
+        {
             let pure_callee = match self.expressions[callee.index()] {
                 Expr::Binding(binding) => depth > 0 && self.expression_function(binding, depth - 1),
                 // An inlined helper, `(a=>a[0]||{})(x)`.
@@ -1996,14 +2154,27 @@ impl Module {
                 }
                 _ => false,
             };
-            return pure_callee && arguments.iter().all(|&argument| self.effect_free_within(argument, depth));
+            return pure_callee
+                && arguments
+                    .iter()
+                    .all(|&argument| self.effect_free_within(argument, depth));
         }
         let own = match node {
-            Expr::Literal(_) | Expr::Binding(_) | Expr::Host(_) | Expr::This | Expr::Regex(_) | Expr::Function(_) => true,
+            Expr::Literal(_)
+            | Expr::Binding(_)
+            | Expr::Host(_)
+            | Expr::This
+            | Expr::Regex(_)
+            | Expr::Function(_) => true,
             Expr::Member { .. } => self.pure_property_reads,
             Expr::Unary { op, .. } => !matches!(op, Unary::Delete),
             Expr::Binary { op, .. } => !matches!(op, Binary::In | Binary::InstanceOf),
-            Expr::Conditional { .. } | Expr::Array(_) | Expr::Object(_) | Expr::ToInt32(_) | Expr::IntBinary { .. } | Expr::IntNegate(_) => true,
+            Expr::Conditional { .. }
+            | Expr::Array(_)
+            | Expr::Object(_)
+            | Expr::ToInt32(_)
+            | Expr::IntBinary { .. }
+            | Expr::IntNegate(_) => true,
             _ => false,
         };
         if !own {
@@ -2030,11 +2201,17 @@ impl Module {
         let mut writes = 0;
         for statement in &self.regions[self.root.index()].statements {
             match statement {
-                Statement::Function { binding: found, function: created } if *found == binding => {
+                Statement::Function {
+                    binding: found,
+                    function: created,
+                } if *found == binding => {
                     function = Some(*created);
                     writes += 1;
                 }
-                Statement::Let { binding: found, value: Some(value) } if *found == binding => {
+                Statement::Let {
+                    binding: found,
+                    value: Some(value),
+                } if *found == binding => {
                     writes += 1;
                     if let Expr::Function(created) = self.expressions[value.index()] {
                         function = Some(created);
@@ -2046,9 +2223,10 @@ impl Module {
         let Some(function) = function.filter(|_| writes == 1) else {
             return false;
         };
-        if self.expressions.iter().any(|expression| matches!(expression, Expr::Assign { target, .. }
-            if matches!(self.expressions[target.index()], Expr::Binding(found) if found == binding)))
-        {
+        if self.expressions.iter().any(|expression| {
+            matches!(expression, Expr::Assign { target, .. }
+            if matches!(self.expressions[target.index()], Expr::Binding(found) if found == binding))
+        }) {
             return false;
         }
         let body = self.functions[function.index()].body;
@@ -2060,7 +2238,12 @@ impl Module {
     /// `index` and the next of `region`) for an int32 binding `i`.
     fn unsigned_return(&self, region: usize, index: usize, int32: &[bool]) -> Option<ExprId> {
         let statements = &self.regions[region].statements;
-        let Statement::If { condition, yes, no: None } = statements[index] else {
+        let Statement::If {
+            condition,
+            yes,
+            no: None,
+        } = statements[index]
+        else {
             return None;
         };
         let [Statement::Return(Some(lifted))] = self.regions[yes.index()].statements[..] else {
@@ -2069,7 +2252,12 @@ impl Module {
         let Statement::Return(Some(plain)) = statements[index + 1] else {
             return None;
         };
-        let Expr::Binary { op: Binary::Less, left, right } = self.expressions[condition.index()] else {
+        let Expr::Binary {
+            op: Binary::Less,
+            left,
+            right,
+        } = self.expressions[condition.index()]
+        else {
             return None;
         };
         let Expr::Binding(binding) = self.expressions[left.index()] else {
@@ -2100,7 +2288,9 @@ impl Module {
         };
         let tested = match (node(*left), node(*right)) {
             (Expr::Binding(binding), Expr::Literal(Literal::Null | Literal::Undefined))
-            | (Expr::Literal(Literal::Null | Literal::Undefined), Expr::Binding(binding)) => *binding,
+            | (Expr::Literal(Literal::Null | Literal::Undefined), Expr::Binding(binding)) => {
+                *binding
+            }
             _ => return false,
         };
         let (absent, read) = match op {
@@ -2108,8 +2298,10 @@ impl Module {
             Binary::NotEqual => (*no, *yes),
             _ => return false,
         };
-        matches!(node(absent), Expr::Literal(Literal::Undefined | Literal::Null))
-            && matches!(node(read), Expr::Member { object, property: Property::Named(_) }
+        matches!(
+            node(absent),
+            Expr::Literal(Literal::Undefined | Literal::Null)
+        ) && matches!(node(read), Expr::Member { object, property: Property::Named(_) }
                 if matches!(node(*object), Expr::Binding(binding) if *binding == tested))
     }
 
@@ -2128,8 +2320,10 @@ impl Module {
             return false;
         }
         match &self.expressions[object.index()] {
-            Expr::Binding(binding) => !self.bindings[binding.index()].pinned
-                || self.pristine_builtins && self.standard_global(*binding),
+            Expr::Binding(binding) => {
+                !self.bindings[binding.index()].pinned
+                    || self.pristine_builtins && self.standard_global(*binding)
+            }
             Expr::This => true,
             Expr::Host(_) => self.pristine_builtins && self.standard_member(*object),
             Expr::Member { .. } => self.discardable_read(*object),
@@ -2144,13 +2338,23 @@ impl Module {
         value: ExprId,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<Option<ExprId>, AllocationError> {
-        let discarded = |module: &Self, id: ExprId, budget: &mut AllocationBudget<'_>| -> Result<bool, AllocationError> {
+        let discarded = |module: &Self,
+                         id: ExprId,
+                         budget: &mut AllocationBudget<'_>|
+         -> Result<bool, AllocationError> {
             Ok(module.inert_value(id, budget)? || module.discardable_read(id))
         };
         Ok(match self.expressions[value.index()] {
             Expr::Conditional { condition, yes, no }
-                if discarded(self, yes, budget)? && discarded(self, no, budget)? => Some(condition),
-            Expr::Binary { op: Binary::And | Binary::Or, left, right } if discarded(self, right, budget)? => Some(left),
+                if discarded(self, yes, budget)? && discarded(self, no, budget)? =>
+            {
+                Some(condition)
+            }
+            Expr::Binary {
+                op: Binary::And | Binary::Or,
+                left,
+                right,
+            } if discarded(self, right, budget)? => Some(left),
             _ => None,
         })
     }
@@ -2367,7 +2571,11 @@ impl Module {
                     }
                     let expression = &self.expressions[id.index()];
                     for function in expression.created_functions() {
-                        budget.push(AllocationClass::Scratch, &mut regions, self.functions[function.index()].body)?;
+                        budget.push(
+                            AllocationClass::Scratch,
+                            &mut regions,
+                            self.functions[function.index()].body,
+                        )?;
                     }
                     match *expression {
                         Expr::Unary {
@@ -2383,19 +2591,28 @@ impl Module {
                             budget.push(AllocationClass::Scratch, &mut pending, (right, truth))?;
                         }
                         Expr::Conditional { condition, yes, no } => {
-                            budget.push(AllocationClass::Scratch, &mut pending, (condition, true))?;
+                            budget.push(
+                                AllocationClass::Scratch,
+                                &mut pending,
+                                (condition, true),
+                            )?;
                             budget.push(AllocationClass::Scratch, &mut pending, (yes, truth))?;
                             budget.push(AllocationClass::Scratch, &mut pending, (no, truth))?;
                         }
                         Expr::Sequence(ref items) => {
                             let last = items.len().saturating_sub(1);
                             for (position, item) in items.iter().enumerate() {
-                                budget.push(AllocationClass::Scratch, &mut pending, (*item, position != last || truth))?;
+                                budget.push(
+                                    AllocationClass::Scratch,
+                                    &mut pending,
+                                    (*item, position != last || truth),
+                                )?;
                             }
                         }
                         _ => {
-                            expression.visit_children(|child|
-                                budget.push(AllocationClass::Scratch, &mut pending, (child, false)))?;
+                            expression.visit_children(|child| {
+                                budget.push(AllocationClass::Scratch, &mut pending, (child, false))
+                            })?;
                         }
                     }
                 }
@@ -2641,14 +2858,19 @@ impl Module {
         for region in &self.regions {
             for statement in &region.statements {
                 match statement {
-                    Statement::Function { binding, function: found } if *found == function => {
-                        owner = Some(*binding)
-                    }
-                    Statement::Let { binding, value: Some(value) } => match &self.expressions[value.index()] {
+                    Statement::Function {
+                        binding,
+                        function: found,
+                    } if *found == function => owner = Some(*binding),
+                    Statement::Let {
+                        binding,
+                        value: Some(value),
+                    } => match &self.expressions[value.index()] {
                         Expr::Function(found) if *found == function => owner = Some(*binding),
-                        Expr::Class { constructor: Some(found), .. } if *found == function => {
-                            owner = Some(*binding)
-                        }
+                        Expr::Class {
+                            constructor: Some(found),
+                            ..
+                        } if *found == function => owner = Some(*binding),
                         _ => {}
                     },
                     _ => {}
@@ -2660,7 +2882,10 @@ impl Module {
         };
         self.exports.iter().any(|export| export.binding == owner)
             && !self.bindings[owner.index()].pinned
-            && !self.expressions.iter().any(|expression| matches!(expression, Expr::Binding(found) if *found == owner))
+            && !self
+                .expressions
+                .iter()
+                .any(|expression| matches!(expression, Expr::Binding(found) if *found == owner))
     }
 
     /// A body's leading default for a parameter, `if(p===void 0)p=v`, that a
@@ -2669,7 +2894,11 @@ impl Module {
     /// published (`published_only`), whose parameters receive no `null`, the
     /// loose test `p==null` (and `!p` of an object) is that test too, and an
     /// `undefined` default is the parameter itself.
-    pub(crate) fn default_check(&self, statement: &Statement, published: bool) -> Option<(BindingId, ExprId)> {
+    pub(crate) fn default_check(
+        &self,
+        statement: &Statement,
+        published: bool,
+    ) -> Option<(BindingId, ExprId)> {
         let (condition, assign) = match statement {
             Statement::If {
                 condition,
@@ -2691,7 +2920,10 @@ impl Module {
         };
         let tested = match &self.expressions[condition.index()] {
             Expr::Binary { op, left, right } => {
-                let tested = match (&self.expressions[left.index()], &self.expressions[right.index()]) {
+                let tested = match (
+                    &self.expressions[left.index()],
+                    &self.expressions[right.index()],
+                ) {
                     (Expr::Binding(tested), Expr::Literal(nothing))
                     | (Expr::Literal(nothing), Expr::Binding(tested)) => match (op, nothing) {
                         (Binary::StrictEqual, Literal::Undefined) => *tested,
@@ -2702,9 +2934,15 @@ impl Module {
                 };
                 tested
             }
-            Expr::Unary { op: Unary::Not, value } if published => match self.expressions[value.index()] {
+            Expr::Unary {
+                op: Unary::Not,
+                value,
+            } if published => match self.expressions[value.index()] {
                 Expr::Binding(tested)
-                    if matches!(self.bindings[tested.index()].class, Some(ValueClass::Object | ValueClass::NullableObject)) =>
+                    if matches!(
+                        self.bindings[tested.index()].class,
+                        Some(ValueClass::Object | ValueClass::NullableObject)
+                    ) =>
                 {
                     tested
                 }
@@ -3221,7 +3459,9 @@ impl Module {
             }
             mentions.discard(budget)?;
         }
-        if disordered { self.renumber(budget)?; }
+        if disordered {
+            self.renumber(budget)?;
+        }
         forwarded += self.collapse_sequence_temps(budget)?;
         Ok(forwarded)
     }
@@ -3234,8 +3474,10 @@ impl Module {
         &mut self,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<usize, AllocationError> {
-        let mut counts = budget.filled(AllocationClass::Scratch, self.bindings.len(), (0u32, 0u32))?;
-        let mut reachable = budget.filled(AllocationClass::Scratch, self.expressions.len(), false)?;
+        let mut counts =
+            budget.filled(AllocationClass::Scratch, self.bindings.len(), (0u32, 0u32))?;
+        let mut reachable =
+            budget.filled(AllocationClass::Scratch, self.expressions.len(), false)?;
         {
             use crate::compilation_policy::WorkKind::Analysis;
             let mut regions = vec![self.root];
@@ -3304,19 +3546,33 @@ impl Module {
                 continue;
             }
             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
-            let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) = &self.expressions[index] else {
+            let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) =
+                &self.expressions[index]
+            else {
                 continue;
             };
             let arguments = arguments.clone();
             for (at, &argument) in arguments.iter().enumerate() {
-                let Expr::Sequence(items) = &self.expressions[argument.index()] else { continue };
+                let Expr::Sequence(items) = &self.expressions[argument.index()] else {
+                    continue;
+                };
                 let items = items.clone();
-                let temp_of = |module: &Self, counts: &[(u32, u32)], item: ExprId| -> Option<(BindingId, ExprId)> {
-                    let Expr::Assign { target, value } = module.expressions[item.index()] else { return None };
-                    let Expr::Binding(temp) = module.expressions[target.index()] else { return None };
+                let temp_of = |module: &Self,
+                               counts: &[(u32, u32)],
+                               item: ExprId|
+                 -> Option<(BindingId, ExprId)> {
+                    let Expr::Assign { target, value } = module.expressions[item.index()] else {
+                        return None;
+                    };
+                    let Expr::Binding(temp) = module.expressions[target.index()] else {
+                        return None;
+                    };
                     (counts[temp.index()] == (1, 1)
                         && !module.bindings[temp.index()].pinned
-                        && matches!(module.expressions[value.index()], Expr::Binding(_) | Expr::Literal(_)))
+                        && matches!(
+                            module.expressions[value.index()],
+                            Expr::Binding(_) | Expr::Literal(_)
+                        ))
                     .then_some((temp, value))
                 };
                 let temps: Vec<BindingId> = items[..items.len() - 1]
@@ -3334,9 +3590,12 @@ impl Module {
                 };
                 let mut removed = Vec::new();
                 for (k, &item) in items[..items.len() - 1].iter().enumerate() {
-                    let Some((temp, value)) = temp_of(self, &counts, item) else { continue };
+                    let Some((temp, value)) = temp_of(self, &counts, item) else {
+                        continue;
+                    };
                     // A temporary's value is never itself one of these temporaries.
-                    if matches!(self.expressions[value.index()], Expr::Binding(source) if temps.contains(&source)) {
+                    if matches!(self.expressions[value.index()], Expr::Binding(source) if temps.contains(&source))
+                    {
                         continue;
                     }
                     // The one read of `temp`, outside any function, in a later argument.
@@ -3345,7 +3604,8 @@ impl Module {
                         let mut pending = vec![later];
                         while let Some(id) = pending.pop() {
                             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
-                            if matches!(self.expressions[id.index()], Expr::Binding(found) if found == temp) {
+                            if matches!(self.expressions[id.index()], Expr::Binding(found) if found == temp)
+                            {
                                 read = Some((at + 1 + offset, id));
                                 break;
                             }
@@ -3360,7 +3620,9 @@ impl Module {
                     }
                     let Some((reader, read)) = read else { continue };
                     if !items[k + 1..].iter().all(|&later| allowed(self, later))
-                        || !arguments[at + 1..=reader].iter().all(|&later| self.effect_free(later))
+                        || !arguments[at + 1..=reader]
+                            .iter()
+                            .all(|&later| self.effect_free(later))
                     {
                         continue;
                     }
@@ -3432,15 +3694,29 @@ impl Module {
                 continue;
             }
             budget.work(crate::compilation_policy::WorkKind::Analysis, 1)?;
-            let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) = &self.expressions[index] else {
+            let (Expr::Call { arguments, .. } | Expr::Construct { arguments, .. }) =
+                &self.expressions[index]
+            else {
                 continue;
             };
             let mut swap = None;
             for (at, &argument) in arguments.iter().enumerate() {
-                let Expr::Sequence(items) = &self.expressions[argument.index()] else { continue };
-                let [assign, value] = items.as_slice() else { continue };
-                let Expr::Assign { target, value: stored } = self.expressions[assign.index()] else { continue };
-                let Expr::Binding(temp) = self.expressions[target.index()] else { continue };
+                let Expr::Sequence(items) = &self.expressions[argument.index()] else {
+                    continue;
+                };
+                let [assign, value] = items.as_slice() else {
+                    continue;
+                };
+                let Expr::Assign {
+                    target,
+                    value: stored,
+                } = self.expressions[assign.index()]
+                else {
+                    continue;
+                };
+                let Expr::Binding(temp) = self.expressions[target.index()] else {
+                    continue;
+                };
                 if counts[temp.index()] != (1, 1) || self.bindings[temp.index()].pinned {
                     continue;
                 }
@@ -3459,13 +3735,24 @@ impl Module {
                     break;
                 }
             }
-            let Some((at, later, value, stored)) = swap else { continue };
+            let Some((at, later, value, stored)) = swap else {
+                continue;
+            };
             let mut arguments = arguments.clone();
             arguments[at] = value;
             arguments[later] = stored;
             let node = match &self.expressions[index] {
-                Expr::Call { callee, invocation, .. } => Expr::Call { callee: *callee, arguments, invocation: *invocation },
-                Expr::Construct { callee, .. } => Expr::Construct { callee: *callee, arguments },
+                Expr::Call {
+                    callee, invocation, ..
+                } => Expr::Call {
+                    callee: *callee,
+                    arguments,
+                    invocation: *invocation,
+                },
+                Expr::Construct { callee, .. } => Expr::Construct {
+                    callee: *callee,
+                    arguments,
+                },
                 _ => unreachable!("matched a call"),
             };
             *self.expression_mut(ExprId::new(index)) = node;
@@ -4046,7 +4333,7 @@ impl Module {
                 &mut self.choice_sites,
                 ChoiceSite {
                     estimate_codec: crate::config::CompressionCostModel::Raw,
-            pinned: false,
+                    pinned: false,
                     key,
                     name,
                     alternatives,
@@ -4183,7 +4470,9 @@ impl Module {
                 budget.release(AllocationClass::Retained, bytes)?;
             }
             Err(index) => {
-                if let Err(error) = budget.reserve_vec(AllocationClass::Retained, &mut self.behaviours, 1) {
+                if let Err(error) =
+                    budget.reserve_vec(AllocationClass::Retained, &mut self.behaviours, 1)
+                {
                     drop(row);
                     budget.release(AllocationClass::Retained, bytes)?;
                     return Err(error);
@@ -4319,8 +4608,13 @@ impl Module {
         }
         if !self.forming_choices.is_empty() || !self.authored_expressions.is_empty() {
             let missing = id.index().saturating_sub(self.authored_expressions.len());
-            budget.reserve_vec(AllocationClass::Retained, &mut self.authored_expressions, missing + 1)?;
-            self.authored_expressions.resize(id.index(), crate::representation::RegionalChoices::NONE);
+            budget.reserve_vec(
+                AllocationClass::Retained,
+                &mut self.authored_expressions,
+                missing + 1,
+            )?;
+            self.authored_expressions
+                .resize(id.index(), crate::representation::RegionalChoices::NONE);
             self.authored_expressions.push(self.forming_choices);
         }
         self.expressions.push(expression);

@@ -186,7 +186,14 @@ impl Crossing {
     pub(super) fn of(ty: &Type<'_>) -> Option<(Self, bool)> {
         Some(match ty {
             Type::Int => (Self::Int, false),
-            Type::Enum(declaration) => (if declaration.is_string() { Self::String } else { Self::Int }, false),
+            Type::Enum(declaration) => (
+                if declaration.is_string() {
+                    Self::String
+                } else {
+                    Self::Int
+                },
+                false,
+            ),
             Type::Float => (Self::Float, false),
             Type::String => (Self::String, false),
             Type::Bool => (Self::Bool, false),
@@ -454,7 +461,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             }
             let ty = program.cells[cell.index()].ty;
             if Crossing::of(&program.types[ty.index()]).is_none()
-                && !super::super::schema::is_shape(program, &program.types[ty.index()]) {
+                && !super::super::schema::is_shape(program, &program.types[ty.index()])
+            {
                 continue;
             }
             let binding = self.cell_binding(child, cell)?;

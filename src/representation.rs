@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 /// A family of choices. Each owns the meaning of its sites' identities and
 /// its alternatives' ids. M9.5–M9.9 add theirs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum ChoiceFamily {
     RecordLayout,
@@ -48,9 +50,15 @@ pub enum ChoiceFamily {
 
 impl ChoiceFamily {
     pub(crate) fn print_only(self) -> bool {
-        matches!(self, Self::LoopHeads | Self::LogicalStatements
-            | Self::CompoundAssignments | Self::QuoteDelimiter
-            | Self::OptionalChain | Self::LogicalAssignment)
+        matches!(
+            self,
+            Self::LoopHeads
+                | Self::LogicalStatements
+                | Self::CompoundAssignments
+                | Self::QuoteDelimiter
+                | Self::OptionalChain
+                | Self::LogicalAssignment
+        )
     }
 }
 
@@ -174,13 +182,40 @@ impl ChoiceFamily {
                 RuntimeRisk::Recurring,
                 2,
             ),
-            F::ConditionalValues | F::ExitPoints | F::LoopFusion | F::ConditionalReturns
-            | F::LogicalBranches | F::LoopHeads | F::LogicalStatements
-            | F::CompoundAssignments | F::QuoteDelimiter | F::OptionalChain | F::LogicalAssignment =>
-                (Stage::TargetSite, T::StatementSpellings, RuntimeRisk::Neutral, 2),
-            F::DeclarationOrder => (Stage::TargetSite, T::DeclarationOrder, RuntimeRisk::Neutral, 2),
-            F::ReceiverAlias => (Stage::TargetSite, T::ReceiverAliases, RuntimeRisk::Neutral, 2),
-            F::PropertyNames => (Stage::TargetHead, T::PropertyMangling, RuntimeRisk::Neutral, 2),
+            F::ConditionalValues
+            | F::ExitPoints
+            | F::LoopFusion
+            | F::ConditionalReturns
+            | F::LogicalBranches
+            | F::LoopHeads
+            | F::LogicalStatements
+            | F::CompoundAssignments
+            | F::QuoteDelimiter
+            | F::OptionalChain
+            | F::LogicalAssignment => (
+                Stage::TargetSite,
+                T::StatementSpellings,
+                RuntimeRisk::Neutral,
+                2,
+            ),
+            F::DeclarationOrder => (
+                Stage::TargetSite,
+                T::DeclarationOrder,
+                RuntimeRisk::Neutral,
+                2,
+            ),
+            F::ReceiverAlias => (
+                Stage::TargetSite,
+                T::ReceiverAliases,
+                RuntimeRisk::Neutral,
+                2,
+            ),
+            F::PropertyNames => (
+                Stage::TargetHead,
+                T::PropertyMangling,
+                RuntimeRisk::Neutral,
+                2,
+            ),
             F::NameAllocation => (Stage::Naming, T::NamingCompaction, RuntimeRisk::Neutral, 2),
             F::DataEncoding => (
                 Stage::TargetSite,
@@ -203,7 +238,9 @@ impl ChoiceFamily {
 /// of the tree and across every formation of one candidate: for data, the
 /// root binding the table initializes (never an expression id, which
 /// formation renumbers).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceKey {
     pub family: ChoiceFamily,
@@ -212,27 +249,49 @@ pub struct ChoiceKey {
 
 /// A site's identity (M4.4): the source symbol its binding declares, or, for
 /// a binding formation creates, the binding's ordinal in the tree.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "kebab-case")]
 pub enum SiteId {
     Symbol(u32),
     Formed(u32),
     Cell(u32),
     Unit(u32),
-    Value { unit: u32, value: u32 },
+    Value {
+        unit: u32,
+        value: u32,
+    },
     /// Target identity scoped to a formed head. Expressions carry this id
     /// through arena renumbering; regions/functions retain their arena ids.
-    Target { head: u8, kind: u8, ordinal: u32 },
+    Target {
+        head: u8,
+        kind: u8,
+        ordinal: u32,
+    },
 }
 
 /// One alternative of a site, named by its family. `AltId(0)` is the
 /// family's canonical form (for data, the literal as written).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct AltId(pub u8);
 
 /// An immutable assignment of alternatives to sites, sorted by key and shared
 /// between the artifacts that hold it. A site it does not name takes its seed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[serde(try_from = "SavedChoices", into = "SavedChoices")]
 pub struct ChoiceMap {
     entries: Option<Arc<[(ChoiceKey, AltId)]>>,
@@ -244,7 +303,9 @@ impl ChoiceMap {
     /// structure. Authored pins are immutable inputs, checked separately.
     pub(crate) fn same_structure(&self, other: &Self) -> bool {
         self.joint == other.joint
-            && self.iter().filter(|(key, _)| !key.family.print_only())
+            && self
+                .iter()
+                .filter(|(key, _)| !key.family.print_only())
                 .eq(other.iter().filter(|(key, _)| !key.family.print_only()))
     }
 
@@ -308,10 +369,17 @@ impl ChoiceMap {
     pub fn uses(&self) -> impl Iterator<Item = TacticUse> + '_ {
         self.iter()
             .filter(|(_, alt)| *alt != AltId(0))
-            .flat_map(|(key, alt)| [
-                Some(key.family.spec().usage()),
-                (key.family == ChoiceFamily::DataEncoding && alt.0 >= 4).then_some(TacticUse { tactic: TacticId::RecurringReconstruction, risk: RuntimeRisk::Recurring }),
-            ].into_iter().flatten())
+            .flat_map(|(key, alt)| {
+                [
+                    Some(key.family.spec().usage()),
+                    (key.family == ChoiceFamily::DataEncoding && alt.0 >= 4).then_some(TacticUse {
+                        tactic: TacticId::RecurringReconstruction,
+                        risk: RuntimeRisk::Recurring,
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+            })
             .chain(self.joint.then_some(TacticUse {
                 tactic: TacticId::RepresentationJoints,
                 risk: RuntimeRisk::Neutral,
@@ -328,7 +396,10 @@ impl ChoiceMap {
         for (key, alternative) in self.iter() {
             let spec = key.family.spec();
             if spec.stage != Stage::TargetSite
-                || !matches!(key.site, SiteId::Symbol(_) | SiteId::Formed(_) | SiteId::Target { .. })
+                || !matches!(
+                    key.site,
+                    SiteId::Symbol(_) | SiteId::Formed(_) | SiteId::Target { .. }
+                )
                 || alternative.0 >= spec.alternatives
             {
                 return Err(AdmissionError::Constraint(
@@ -338,7 +409,10 @@ impl ChoiceMap {
             if alternative != AltId(0) {
                 spec.check(policy)?;
                 if key.family == ChoiceFamily::DataEncoding && alternative.0 >= 4 {
-                    policy.check_tactic_permissions(&[TacticUse { tactic: TacticId::RecurringReconstruction, risk: RuntimeRisk::Recurring }])?;
+                    policy.check_tactic_permissions(&[TacticUse {
+                        tactic: TacticId::RecurringReconstruction,
+                        risk: RuntimeRisk::Recurring,
+                    }])?;
                 }
             }
         }
@@ -630,7 +704,10 @@ struct SavedChoices {
 }
 impl From<ChoiceMap> for SavedChoices {
     fn from(map: ChoiceMap) -> Self {
-        Self { entries: map.iter().collect(), joint: map.joint }
+        Self {
+            entries: map.iter().collect(),
+            joint: map.joint,
+        }
     }
 }
 impl TryFrom<SavedChoices> for ChoiceMap {
@@ -639,6 +716,9 @@ impl TryFrom<SavedChoices> for ChoiceMap {
         if saved.entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
             return Err("decision sites must be strictly sorted and unique");
         }
-        Ok(Self { entries: (!saved.entries.is_empty()).then(|| saved.entries.into()), joint: saved.joint })
+        Ok(Self {
+            entries: (!saved.entries.is_empty()).then(|| saved.entries.into()),
+            joint: saved.joint,
+        })
     }
 }

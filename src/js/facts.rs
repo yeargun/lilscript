@@ -25,7 +25,9 @@ pub(super) struct BindingUse {
 }
 
 impl BindingUse {
-    pub(super) fn fixed(self) -> bool { !self.written && !self.external }
+    pub(super) fn fixed(self) -> bool {
+        !self.written && !self.external
+    }
 
     pub(super) fn literal_array(self) -> bool {
         !self.external && self.arrays == Some(true)
@@ -47,7 +49,9 @@ impl BindingUse {
         };
     }
 
-    pub(super) fn parameter(&mut self) { self.arrays = Some(false); }
+    pub(super) fn parameter(&mut self) {
+        self.arrays = Some(false);
+    }
 
     pub(super) fn implicit_write(&mut self) {
         self.written = true;
@@ -257,7 +261,9 @@ impl Module {
                 Statement::Let {
                     value: Some(value), ..
                 }
-                | Statement::Evaluate(value) => self.creates_only(value, &reach.bindings, budget)?,
+                | Statement::Evaluate(value) => {
+                    self.creates_only(value, &reach.bindings, budget)?
+                }
                 _ => false,
             };
             if !quiet {
@@ -277,7 +283,10 @@ impl Module {
             settled: budget.copy_slice(AllocationClass::Scratch, &self.settled)?,
             first_runs: budget.copy_slice(AllocationClass::Scratch, &self.first_runs)?,
             separate_initialization: !self.entries.is_empty()
-                || self.expressions.iter().any(|expression| matches!(expression, Expr::LoadModule { .. })),
+                || self
+                    .expressions
+                    .iter()
+                    .any(|expression| matches!(expression, Expr::LoadModule { .. })),
         })
     }
 
@@ -335,9 +344,21 @@ impl Module {
     /// run: a later root statement, or a function created by one.
     pub(super) fn runs_after_root(&self, owner: Owner, index: usize, order: &BindingFacts) -> bool {
         match owner {
-            Owner::Root(at) => at > index && (!order.separate_initialization
-                || self.root_rows.get(at).zip(self.root_rows.get(index)).is_some_and(|(at, before)|
-                    at.module == before.module || at.point.zip(before.point).is_some_and(|(at, before)| at > before))),
+            Owner::Root(at) => {
+                at > index
+                    && (!order.separate_initialization
+                        || self
+                            .root_rows
+                            .get(at)
+                            .zip(self.root_rows.get(index))
+                            .is_some_and(|(at, before)| {
+                                at.module == before.module
+                                    || at
+                                        .point
+                                        .zip(before.point)
+                                        .is_some_and(|(at, before)| at > before)
+                            }))
+            }
             Owner::Function(function) => {
                 // The program's answer first (M6.5): the function's unit
                 // first runs after the statement's last operation.
@@ -345,8 +366,10 @@ impl Module {
                 let point = self.root_rows.get(index).and_then(|row| row.point);
                 match first.zip(point) {
                     Some((first, point)) => first > point,
-                    None => !order.separate_initialization
-                        && order.first_run(function).is_some_and(|first| first > index),
+                    None => {
+                        !order.separate_initialization
+                            && order.first_run(function).is_some_and(|first| first > index)
+                    }
                 }
             }
         }
@@ -438,7 +461,10 @@ impl Module {
     pub(super) fn standard_global(&self, binding: BindingId) -> bool {
         let declared = &self.bindings[binding.index()];
         declared.pinned
-            && matches!(crate::catalog::host_kind(&declared.spelling), crate::catalog::HostKind::Standard(_))
+            && matches!(
+                crate::catalog::host_kind(&declared.spelling),
+                crate::catalog::HostKind::Standard(_)
+            )
             && !self.imports.iter().any(|import| import.binding == binding)
     }
 
@@ -446,7 +472,10 @@ impl Module {
     pub(super) fn static_property_key(&self, property: &Property) -> bool {
         match property {
             Property::Named(_) => true,
-            Property::Computed(key) => matches!(self.expressions[key.index()], Expr::Literal(Literal::String(_))),
+            Property::Computed(key) => matches!(
+                self.expressions[key.index()],
+                Expr::Literal(Literal::String(_))
+            ),
         }
     }
 
@@ -454,7 +483,9 @@ impl Module {
         match &self.expressions[id.index()] {
             Expr::Host(host) => matches!(host.kind, crate::catalog::HostKind::Standard(_)),
             Expr::Binding(binding) => self.standard_global(*binding),
-            Expr::Member { object, property } => self.static_property_key(property) && self.standard_member(*object),
+            Expr::Member { object, property } => {
+                self.static_property_key(property) && self.standard_member(*object)
+            }
             _ => false,
         }
     }
@@ -465,8 +496,10 @@ impl Module {
     pub(super) fn runs_no_user_code(&self, root: ExprId) -> bool {
         let node = &self.expressions[root.index()];
         let own = match node {
-            Expr::Binding(binding) => !self.bindings[binding.index()].pinned
-                || self.pristine_builtins && self.standard_global(*binding),
+            Expr::Binding(binding) => {
+                !self.bindings[binding.index()].pinned
+                    || self.pristine_builtins && self.standard_global(*binding)
+            }
             _ => self.operation_behaviour(root).is_some_and(Behaviour::quiet),
         };
         let mut children = true;
@@ -476,7 +509,6 @@ impl Module {
         });
         own && children
     }
-
 }
 
 impl Module {

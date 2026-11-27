@@ -23,30 +23,54 @@ fn modern_runtime_permissions_hold_through_every_objective_search() {
             let config = crate::config::parse_project_config(&format!(
                 "objective.codecs='{codec}'\neffort.level=16\njavascript.assume_pristine_builtins=true\npolicy.version=3\npolicy.tactics.string-array-packing='{permission}'"
             )).unwrap().config;
-            let compiled = compile_source(source, &config, ServiceOptions {
-                preserve_root_exports:true, ..ServiceOptions::default()
-            }).unwrap();
+            let compiled = compile_source(
+                source,
+                &config,
+                ServiceOptions {
+                    preserve_root_exports: true,
+                    ..ServiceOptions::default()
+                },
+            )
+            .unwrap();
             let artifact = compiled.javascript(codec_of(codec)).unwrap();
             assert_eq!(execute(artifact.javascript()), "cc\n");
             delivered(&compiled, codec);
             let resolutions = &compiled.report()["policy_resolution"]["javascript"];
             assert_eq!(resolutions["runtime_permissions"], "explicit");
-            let packing = resolutions["tactics"].as_array().unwrap().iter()
-                .find(|row| row["id"] == "string-array-packing").unwrap();
-            assert_eq!(packing["permitted_risks"].as_array().unwrap().is_empty(), permission != "on");
+            let packing = resolutions["tactics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "string-array-packing")
+                .unwrap();
+            assert_eq!(
+                packing["permitted_risks"].as_array().unwrap().is_empty(),
+                permission != "on"
+            );
             if permission != "on" {
-                assert!(!artifact.javascript().contains(".split("), "{codec}/{permission}");
-                let packing_trials = trials(stage(&compiled)).iter()
+                assert!(
+                    !artifact.javascript().contains(".split("),
+                    "{codec}/{permission}"
+                );
+                let packing_trials = trials(stage(&compiled))
+                    .iter()
                     .filter(|trial| trial["challenger"] == "string-array-packing");
-                assert!(packing_trials.into_iter().all(|trial| matches!(outcome(trial), "vetoed" | "budget")));
+                assert!(packing_trials
+                    .into_iter()
+                    .all(|trial| matches!(outcome(trial), "vetoed" | "budget")));
             }
             let opportunities = &compiled.report()["search"]["structural_opportunities"];
             assert!(opportunities["inventory_reached"].as_bool().is_some());
             for row in opportunities["families"].as_array().unwrap() {
                 let counts = row["outcomes"].as_object().unwrap();
-                assert_eq!(counts["discovered"].as_u64().unwrap(),
-                    counts.iter().filter(|(key,_)| key.as_str() != "discovered")
-                        .map(|(_,value)| value.as_u64().unwrap()).sum::<u64>());
+                assert_eq!(
+                    counts["discovered"].as_u64().unwrap(),
+                    counts
+                        .iter()
+                        .filter(|(key, _)| key.as_str() != "discovered")
+                        .map(|(_, value)| value.as_u64().unwrap())
+                        .sum::<u64>()
+                );
             }
         }
     }
@@ -203,9 +227,9 @@ fn check_stage(compiled: &ServiceCompilation, codec: &str) {
                     .is_some_and(|name| name.starts_with("deferred-naming:"))
                     && in_pass("choice_trials", pass + 1).next().is_none()
                     && in_pass("trials", pass + 1).next().is_none()
-                    && in_pass("joint_trials", pass + 1).next().is_some_and(|trial| {
-                        trial["name"] == "naming:local-read-order"
-                    })
+                    && in_pass("joint_trials", pass + 1)
+                        .next()
+                        .is_some_and(|trial| trial["name"] == "naming:local-read-order")
                     && in_pass("joint_trials", pass + 1).all(|trial| {
                         trial["name"] == "naming:local-read-order"
                             || trial["name"] == "properties:private-fields"
@@ -220,7 +244,12 @@ fn check_stage(compiled: &ServiceCompilation, codec: &str) {
                 match outcome(trial) {
                     "kept" => {
                         let delta = trial["delta"].as_i64().unwrap();
-                        assert!(delta < 0 || delta == 0 && trial["raw_delta"].as_i64().is_some_and(|raw| raw < 0), "a kept move strictly improves (objective, raw): {trial}");
+                        assert!(
+                            delta < 0
+                                || delta == 0
+                                    && trial["raw_delta"].as_i64().is_some_and(|raw| raw < 0),
+                            "a kept move strictly improves (objective, raw): {trial}"
+                        );
                         assert_eq!(trial["size"].as_i64().unwrap(), incumbent + delta);
                         incumbent += delta;
                     }
@@ -252,7 +281,11 @@ fn check_stage(compiled: &ServiceCompilation, codec: &str) {
         assert_eq!(delta, incumbent - best, "{start}");
         match outcome(start) {
             "kept" => {
-                assert!(delta < 0 || delta == 0 && start["raw_delta"].as_i64().is_some_and(|raw| raw < 0), "{start}");
+                assert!(
+                    delta < 0
+                        || delta == 0 && start["raw_delta"].as_i64().is_some_and(|raw| raw < 0),
+                    "{start}"
+                );
                 best = incumbent;
             }
             other => assert!(
@@ -430,8 +463,11 @@ fn the_objective_seeds_the_families_and_its_codec_judges_them() {
     );
     // A good seed can already be locally optimal. The fixture must still
     // exercise exact acceptance under at least one objective.
-    assert!([&raw, &gzip, &brotli].iter().any(|compiled|
-        trials(stage(compiled)).iter().any(|trial| outcome(trial) == "kept")));
+    assert!([&raw, &gzip, &brotli]
+        .iter()
+        .any(|compiled| trials(stage(compiled))
+            .iter()
+            .any(|trial| outcome(trial) == "kept")));
     // Every family is available to every objective: the raw objective is
     // offered the codecs' whole seed, a codec the raw one.
     for compiled in [&raw, &brotli] {
@@ -646,9 +682,15 @@ fn every_objective_judges_the_data_tables_and_delivers_them_exactly() {
         // Exercise this tier's complete table walk. Protected lower-effort
         // replays have separate dominance tests and need not repeat this walk.
         config.policy.as_mut().unwrap().search.protect_effort = false;
-        let compiled = compile_source(TABLES, &config, ServiceOptions {
-            logical_work: 2_000_000_000, ..ServiceOptions::default()
-        }).unwrap();
+        let compiled = compile_source(
+            TABLES,
+            &config,
+            ServiceOptions {
+                logical_work: 2_000_000_000,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
         check_stage(&compiled, codec);
         let stage = stage(&compiled);
         let sites = stage["choices"].as_array().unwrap();

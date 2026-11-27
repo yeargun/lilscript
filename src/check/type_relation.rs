@@ -138,7 +138,9 @@ fn unequal<A: RelationAdmission>(
             // Failed derived equality of matching Array wrappers proves their
             // children unequal. One invariant descent pays every relation
             // visit without repeating either equality or both directions.
-            if !super::absence::same_storage_pin(expected, actual) { return Ok(false); }
+            if !super::absence::same_storage_pin(expected, actual) {
+                return Ok(false);
+            }
             return relate_known_unequal(expected, actual, RelationMode::Invariant, admission);
         }
         (Type::Task(expected), Type::Task(actual))
@@ -184,13 +186,17 @@ fn unequal<A: RelationAdmission>(
         }
         (Type::Intersection(expected), actual) => {
             for expected in expected {
-                if !relate(expected, actual, mode, admission)? { return Ok(false); }
+                if !relate(expected, actual, mode, admission)? {
+                    return Ok(false);
+                }
             }
             Ok(true)
         }
         (expected, Type::Intersection(actual)) => {
             for actual in actual {
-                if relate(expected, actual, mode, admission)? { return Ok(true); }
+                if relate(expected, actual, mode, admission)? {
+                    return Ok(true);
+                }
             }
             Ok(false)
         }

@@ -180,19 +180,37 @@ struct Scan {
 
 impl CallGraph {
     pub(crate) fn frequency(
-        &self, program: &Program<'_>, mut body: UnitId, budget: &mut AllocationBudget<'_>,
+        &self,
+        program: &Program<'_>,
+        mut body: UnitId,
+        budget: &mut AllocationBudget<'_>,
     ) -> Result<(CallFrequency, u32), AllocationError> {
         let mut work = 0u32;
         for _ in 0..program.units.len() {
             budget.work(WorkKind::Analysis, 1)?;
             work += 1;
-            if work >= 65_536 { return Ok((CallFrequency::Unknown, work)); }
+            if work >= 65_536 {
+                return Ok((CallFrequency::Unknown, work));
+            }
             let data = program.unit(body).expect("call graph unit");
-            if data.kind == UnitKind::ModuleInitialization { return Ok((CallFrequency::AtMostOnce, work)); }
-            if self.recursive(body) { return Ok((CallFrequency::Unknown, work)); }
-            let Some(calls) = self.complete_callers(body) else { return Ok((CallFrequency::Unknown, work)); };
+            if data.kind == UnitKind::ModuleInitialization {
+                return Ok((CallFrequency::AtMostOnce, work));
+            }
+            if self.recursive(body) {
+                return Ok((CallFrequency::Unknown, work));
+            }
+            let Some(calls) = self.complete_callers(body) else {
+                return Ok((CallFrequency::Unknown, work));
+            };
             let [call] = calls else {
-                return Ok((if calls.is_empty() { CallFrequency::AtMostOnce } else { CallFrequency::MayRepeat }, work));
+                return Ok((
+                    if calls.is_empty() {
+                        CallFrequency::AtMostOnce
+                    } else {
+                        CallFrequency::MayRepeat
+                    },
+                    work,
+                ));
             };
             let caller = program.unit(call.caller).expect("call graph caller");
             let mut region = Some(caller.operations[call.operation.index()].region);
@@ -200,9 +218,16 @@ impl CallGraph {
                 for operation in &caller.operations {
                     budget.work(WorkKind::Analysis, 1)?;
                     work += 1;
-                    if work >= 65_536 { return Ok((CallFrequency::Unknown, work)); }
-                    if matches!(operation.kind, OperationKind::Loop { .. } | OperationKind::ForIn { .. } | OperationKind::ForOf { .. })
-                        && operation.kind.child_regions().any(|child| child == id) {
+                    if work >= 65_536 {
+                        return Ok((CallFrequency::Unknown, work));
+                    }
+                    if matches!(
+                        operation.kind,
+                        OperationKind::Loop { .. }
+                            | OperationKind::ForIn { .. }
+                            | OperationKind::ForOf { .. }
+                    ) && operation.kind.child_regions().any(|child| child == id)
+                    {
                         return Ok((CallFrequency::MayRepeat, work));
                     }
                 }

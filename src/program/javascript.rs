@@ -12,10 +12,10 @@
 #[path = "javascript_reprint_tests.rs"]
 mod reprint_tests;
 
-#[path = "javascript_shapes.rs"]
-mod shapes;
 #[path = "javascript_enums.rs"]
 mod enums;
+#[path = "javascript_shapes.rs"]
+mod shapes;
 #[path = "javascript_variants.rs"]
 mod variants;
 
@@ -43,6 +43,10 @@ use crate::scalar_transfer::NumberFacts;
 mod absence;
 #[path = "javascript_checks.rs"]
 mod checks;
+#[path = "javascript_const.rs"]
+mod const_data;
+#[path = "javascript_const_graph.rs"]
+mod const_graph;
 #[path = "javascript_host.rs"]
 mod host;
 #[path = "javascript_methods.rs"]
@@ -51,10 +55,6 @@ mod methods;
 mod product_calls;
 #[path = "javascript_products.rs"]
 mod products;
-#[path = "javascript_const.rs"]
-mod const_data;
-#[path = "javascript_const_graph.rs"]
-mod const_graph;
 #[path = "javascript_public_structs.rs"]
 mod public_structs;
 #[path = "javascript_references.rs"]
@@ -65,7 +65,8 @@ mod struct_boundaries;
 mod structs;
 
 pub(super) fn check_interfaces(
-    program: &Program<'_>, contract: &JavaScriptCompilationContract,
+    program: &Program<'_>,
+    contract: &JavaScriptCompilationContract,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<(), (ModuleId, FormationError)> {
     structs::validate_interfaces(program, contract, budget)
@@ -126,12 +127,13 @@ fn load_result_recipe(
     let index = matches!(unit.places[place.index()], Place::Index { .. });
     let receiver_ty = &program.types[unit.values[receiver.index()].ty.index()];
     let result_ty = &program.types[ty.index()];
-    if !program.source_contract.unified_absence() && (matches!(receiver_ty, Type::Record(_))
-        || super::schema::is_shape(program, receiver_ty)
-            && matches!(result_ty, Type::Nullable(_) | Type::Null)
-        || index
-            && matches!(receiver_ty, Type::Array(_))
-            && matches!(result_ty, Type::Nullable(_) | Type::Null))
+    if !program.source_contract.unified_absence()
+        && (matches!(receiver_ty, Type::Record(_))
+            || super::schema::is_shape(program, receiver_ty)
+                && matches!(result_ty, Type::Nullable(_) | Type::Null)
+            || index
+                && matches!(receiver_ty, Type::Array(_))
+                && matches!(result_ty, Type::Nullable(_) | Type::Null))
     {
         LoadResultRecipe::NullishNull
     } else if index && matches!(receiver_ty, Type::Uint32Array) && matches!(result_ty, Type::Int) {
@@ -494,7 +496,9 @@ fn form(
         !program.authored_choices.is_empty(),
         js::TargetRules {
             statement_spellings: !program.authored_choices.is_empty(),
-            receiver_aliases: program.authored_choices.uses(crate::compilation_policy::TacticId::ReceiverAliases),
+            receiver_aliases: program
+                .authored_choices
+                .uses(crate::compilation_policy::TacticId::ReceiverAliases),
             ..js::TargetRules::NONE
         },
         &[],
@@ -638,11 +642,16 @@ pub(super) fn form_tail_admitted(
     families: js::OutputFamilies,
     choices: &js::ChoiceMap,
     reuse_normalization: bool,
-    data_estimator: Option<(crate::config::CompressionCostModel, crate::compression::CodecSettings)>,
+    data_estimator: Option<(
+        crate::config::CompressionCostModel,
+        crate::compression::CodecSettings,
+    )>,
     budget: &mut AllocationBudget<'_>,
 ) -> Result<js::Module, FormationError> {
     let _timing = crate::timing::JS_FORMATION.scope(0);
-    if let Some(tail) = &mut head.tail { tail.reuse_normalization = reuse_normalization; }
+    if let Some(tail) = &mut head.tail {
+        tail.reuse_normalization = reuse_normalization;
+    }
     head.module.data_estimator = data_estimator;
     form_tail(head, families, choices, budget)
 }
@@ -665,8 +674,13 @@ fn form_head(
     let pins = program.authored_choices;
     if pins.uses(TacticId::TargetCompaction) && !compact
         || pins.uses(TacticId::StatementSpellings) && !rules.statement_spellings
-        || pins.uses(TacticId::ReceiverAliases) && !rules.receiver_aliases {
-        return Err(Unsupported { span: Span::default(), feature: "selected target rules conflict with source @choose" }.into());
+        || pins.uses(TacticId::ReceiverAliases) && !rules.receiver_aliases
+    {
+        return Err(Unsupported {
+            span: Span::default(),
+            feature: "selected target rules conflict with source @choose",
+        }
+        .into());
     }
     let mut phase = budget.scope();
     let struct_plan = structs::plan(program, contract, demand, &mut phase)?;
@@ -721,18 +735,25 @@ fn form_head(
         for source in program.modules.iter() {
             for string in &source.pooled_strings {
                 phase.work(WorkKind::Render, 1)?;
-                if std::mem::replace(&mut seen[string.index()], true) { continue; }
+                if std::mem::replace(&mut seen[string.index()], true) {
+                    continue;
+                }
                 let value = &program.strings[string.index()];
                 let bytes = value.storage_bytes() as u64;
                 phase.work(WorkKind::Render, bytes)?;
                 phase.retain(AllocationClass::Retained, bytes)?;
-                let value = value.try_clone().map_err(|_| AllocationError::AllocationFailed)?;
+                let value = value
+                    .try_clone()
+                    .map_err(|_| AllocationError::AllocationFailed)?;
                 phase.push(AllocationClass::Retained, &mut module.authored_pool, value)?;
             }
         }
         let levels = u64::from(usize::BITS - module.authored_pool.len().leading_zeros()) + 1;
         for value in &module.authored_pool {
-            phase.work(WorkKind::Render, levels.saturating_mul(value.storage_bytes() as u64 + 1))?;
+            phase.work(
+                WorkKind::Render,
+                levels.saturating_mul(value.storage_bytes() as u64 + 1),
+            )?;
         }
         module.authored_pool.sort_unstable();
         let bytes = seen.capacity() as u64;
@@ -745,7 +766,13 @@ fn form_head(
     module.no_document_all = contract.assumptions.no_document_all;
     module.no_proto_keys = contract.assumptions.no_proto_keys;
     if contract.assumptions.private_underscore_properties {
-        module.private_names = Some(preserved_properties.iter().cloned().collect::<Vec<_>>().into());
+        module.private_names = Some(
+            preserved_properties
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .into(),
+        );
     }
     module.int32_hints = head.int32_hints;
     // The program's value ranges (M6.4b), once per program under its seal.
@@ -860,7 +887,10 @@ fn form_head(
                     positions.push(u32::MAX);
                     continue;
                 };
-                formation.current_module = program.units[program.cells[cell.index()].owner.index()].data().module.index() as u32;
+                formation.current_module = program.units[program.cells[cell.index()].owner.index()]
+                    .data()
+                    .module
+                    .index() as u32;
                 let export_name = export.name.as_str();
                 formation.work(1)?;
                 if several {
@@ -942,11 +972,20 @@ fn form_head(
                     }
                 }
                 let mut binding = formation.cell_binding(context, cell)?;
-                if let Some((_, public)) = formation.struct_plan.const_exports.iter().find(|(known, _)| *known == cell) {
+                if let Some((_, public)) = formation
+                    .struct_plan
+                    .const_exports
+                    .iter()
+                    .find(|(known, _)| *known == cell)
+                {
                     binding = *public;
                 }
-                if !formation.struct_plan.abi_types.is_empty() && formation.struct_plan.abi_types[program.cells[cell.index()].ty.index()]
-                    && matches!(program.cells[cell.index()].binding, CellBinding::Function(_))
+                if !formation.struct_plan.abi_types.is_empty()
+                    && formation.struct_plan.abi_types[program.cells[cell.index()].ty.index()]
+                    && matches!(
+                        program.cells[cell.index()].binding,
+                        CellBinding::Function(_)
+                    )
                 {
                     binding = formation.public_struct_export(cell, binding)?;
                 }
@@ -1016,19 +1055,35 @@ fn form_head(
     // Module loading and export-name validation survive an unused local binding.
     // The delivery graph owns these requests independently of value demand.
     for source in program.modules() {
-        if formation.demand.module_context(source.initializer).is_none() { continue; }
+        if formation
+            .demand
+            .module_context(source.initializer)
+            .is_none()
+        {
+            continue;
+        }
         for import in &source.foreign_imports {
             let result = match import.cell {
                 Some(cell) => formation.foreign_import(cell).map(|_| ()),
                 None => formation.foreign_effect_import(&import.source),
             };
-            if let Err(error) = result { drop(formation); return Err(error); }
+            if let Err(error) = result {
+                drop(formation);
+                return Err(error);
+            }
         }
     }
     // Host syntax lowering is a delivery operation at every effort level.
     // Optimization permissions still govern the subsequent target rules.
-    if let (true, Some(hosts)) = (formation.contract.execution.guarantees_strict_execution(), hosts) {
-        if let Err(error) = formation.module.lower_hosts(hosts, formation.program.modules().len(), formation.budget) {
+    if let (true, Some(hosts)) = (
+        formation.contract.execution.guarantees_strict_execution(),
+        hosts,
+    ) {
+        if let Err(error) =
+            formation
+                .module
+                .lower_hosts(hosts, formation.program.modules().len(), formation.budget)
+        {
             drop(formation);
             return Err(error.into());
         }
@@ -1137,7 +1192,11 @@ fn form_tail(
         mut module, tail, ..
     } = head;
     if module.conflicts_with_authors(choices) {
-        return Err(Unsupported { span: Span::default(), feature: "target choice conflicts with source @choose" }.into());
+        return Err(Unsupported {
+            span: Span::default(),
+            feature: "target choice conflicts with source @choose",
+        }
+        .into());
     }
     let Some(TailContext {
         reuse_normalization,
@@ -1154,7 +1213,9 @@ fn form_tail(
         module.logical_statements = false;
         module.compound_assignments = false;
         module.quotes = false;
-        if !module.authored_pool.is_empty() { module.pool_strings(false, budget)?; }
+        if !module.authored_pool.is_empty() {
+            module.pool_strings(false, budget)?;
+        }
         return Ok(module);
     };
     module.loop_head_declarations = families.loop_heads;
@@ -1166,7 +1227,7 @@ fn form_tail(
     // their fixed point, then repeated strings, once no other rule reads a
     // literal (M5.3a).
     let context = js::rules::Context {
-            reuse_normalization,
+        reuse_normalization,
         rules,
         frames_hidden,
         strict,
@@ -1830,7 +1891,11 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         self.expression(js::Expr::Literal(literal))
     }
 
-    fn authored_literal(&mut self, literal: js::Literal, choices: crate::representation::RegionalChoices) -> Result<js::ExprId, FormationError> {
+    fn authored_literal(
+        &mut self,
+        literal: js::Literal,
+        choices: crate::representation::RegionalChoices,
+    ) -> Result<js::ExprId, FormationError> {
         let prior = self.module.forming_choices;
         self.module.forming_choices = choices;
         let result = self.literal(literal);
@@ -1839,7 +1904,10 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
     }
     fn family_literal(&mut self, family: usize) -> Result<js::ExprId, FormationError> {
         let value = self.string(self.demand.strings()[family].payload(self.program))?;
-        self.authored_literal(js::Literal::String(value), self.demand.strings()[family].authored())
+        self.authored_literal(
+            js::Literal::String(value),
+            self.demand.strings()[family].authored(),
+        )
     }
 
     fn class_field_key(&mut self, field: FieldRef) -> Result<js::ExprId, FormationError> {
@@ -2026,7 +2094,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         let strict_frame = self.validate_struct_context(context)?;
         self.validate_reference_context(context)?;
         let data = self.program.units[unit.index()].data();
-        if !inline { self.module.set_region_choices(body, data.regions[data.entry.index()].authored, self.budget)?; }
+        if !inline {
+            self.module.set_region_choices(
+                body,
+                data.regions[data.entry.index()].authored,
+                self.budget,
+            )?;
+        }
 
         let mut cells = self.budget.filled(
             AllocationClass::Scratch,
@@ -2054,13 +2128,17 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             }
         }
         let generator_entry = (data.suspension == Suspension::Generator
-            && data.parameter_region.is_some()).then_some(body);
+            && data.parameter_region.is_some())
+        .then_some(body);
         let execution_body = if generator_entry.is_some() {
-            self.module.region_in(self.module.regions[body.index()].scope, self.budget)?
-        } else { body };
-        let mut regions = self
-            .budget
-            .filled(AllocationClass::Scratch, data.regions.len(), execution_body)?;
+            self.module
+                .region_in(self.module.regions[body.index()].scope, self.budget)?
+        } else {
+            body
+        };
+        let mut regions =
+            self.budget
+                .filled(AllocationClass::Scratch, data.regions.len(), execution_body)?;
         let entry_depth = if self.compact {
             self.entry_depths[context.index()]
         } else {
@@ -2097,8 +2175,14 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         let layers = match kind {
                             // A deferred closure lands inside a bounded
                             // consumer tree; a captured one under an Assign.
-                            OperationKind::Closure(created) => value_placement::DEFERRED_CLOSURE_ENTRY
-                                + if self.payload_captures(*created)? { 4 } else { 0 },
+                            OperationKind::Closure(created) => {
+                                value_placement::DEFERRED_CLOSURE_ENTRY
+                                    + if self.payload_captures(*created)? {
+                                        4
+                                    } else {
+                                        0
+                                    }
+                            }
                             OperationKind::Call(_) => 2, // Assign→inline schedule Sequence→expression.
                             _ => {
                                 return Err(self
@@ -2110,20 +2194,27 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 }
                 for child in kind.child_regions() {
                     self.work(1)?;
-                    if expression_regions[child.index()] { self.prepare_expression_bindings(unit, child)?; }
+                    if expression_regions[child.index()] {
+                        self.prepare_expression_bindings(unit, child)?;
+                    }
                     regions[child.index()] = if expression_regions[child.index()] {
                         regions[parent.index()]
                     } else {
-                        let enclosing = if generator_entry.is_some() && data.parameter_region == Some(child) {
-                            body
-                        } else { regions[parent.index()] };
-                        self.module.region_in(
-                            self.module.regions[enclosing.index()].scope,
-                            self.budget,
-                        )?
+                        let enclosing =
+                            if generator_entry.is_some() && data.parameter_region == Some(child) {
+                                body
+                            } else {
+                                regions[parent.index()]
+                            };
+                        self.module
+                            .region_in(self.module.regions[enclosing.index()].scope, self.budget)?
                     };
                     if !expression_regions[child.index()] {
-                        self.module.set_region_choices(regions[child.index()], data.regions[child.index()].authored, self.budget)?;
+                        self.module.set_region_choices(
+                            regions[child.index()],
+                            data.regions[child.index()].authored,
+                            self.budget,
+                        )?;
                     }
                     let layers = match kind {
                         // Captured owner + lazy operator + optional arm Sequence.
@@ -2181,9 +2272,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 {
                     continue;
                 }
-                let region = if generator_entry.is_some() && matches!(cell.binding, CellBinding::Parameter(_)) {
+                let region = if generator_entry.is_some()
+                    && matches!(cell.binding, CellBinding::Parameter(_))
+                {
                     body
-                } else { regions[cell.region.index()] };
+                } else {
+                    regions[cell.region.index()]
+                };
                 if let Some(record) = self.demand.record_for_cell(cell_id) {
                     for slot in 0..self.records[record].bindings.len() {
                         self.work(1)?;
@@ -2232,12 +2327,21 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     };
                     self.module.binding_in(binding, self.budget)?
                 };
-                if cell.declared_const && rules::const_data::aggregate(&self.program.types[cell.ty.index()]) {
-                    self.budget.push(AllocationClass::Retained, &mut self.module.immutable_data, binding)?;
+                if cell.declared_const
+                    && rules::const_data::aggregate(&self.program.types[cell.ty.index()])
+                {
+                    self.budget.push(
+                        AllocationClass::Retained,
+                        &mut self.module.immutable_data,
+                        binding,
+                    )?;
                 }
                 // What the cell holds, for the tree's type-directed edits.
-                self.module.bindings[binding.index()].class =
-                    if self.payload_cell(cell_id)? { None } else { value_class(&self.program.types[cell.ty.index()]) };
+                self.module.bindings[binding.index()].class = if self.payload_cell(cell_id)? {
+                    None
+                } else {
+                    value_class(&self.program.types[cell.ty.index()])
+                };
                 // When the program settles a module cell (M6.5): reads in
                 // code that cannot run before then find its value.
                 if !inline {
@@ -2336,7 +2440,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             // a captured one's under its assignment.
             for (index, operation) in data.operations.iter().enumerate() {
                 self.work(1)?;
-                let (OperationKind::Closure(created), Some(result)) = (&operation.kind, operation.result)
+                let (OperationKind::Closure(created), Some(result)) =
+                    (&operation.kind, operation.result)
                 else {
                     continue;
                 };
@@ -2344,7 +2449,11 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 else {
                     continue;
                 };
-                let factory_layers = if self.payload_captures(*created)? { 4 } else { 0 };
+                let factory_layers = if self.payload_captures(*created)? {
+                    4
+                } else {
+                    0
+                };
                 let depth = &mut self.entry_depths[child.index()];
                 if !matches!(values[result.index()], ValueStorage::Deferred(_)) {
                     *depth = depth
@@ -2413,9 +2522,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             let value = if inline {
                 None
             } else {
-                Some({
-                    self.family_literal(family)
-                }?)
+                Some({ self.family_literal(family) }?)
             };
             self.statement(body, js::Statement::Let { binding, value })?;
             self.budget.push(
@@ -2583,7 +2690,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             }
             OperationKind::Constant(Constant::String(id)) => {
                 let text = self.string(&self.program.strings[id.index()])?;
-                let expression = self.authored_literal(js::Literal::String(text), operation.authored)?;
+                let expression =
+                    self.authored_literal(js::Literal::String(text), operation.authored)?;
                 if self.compact {
                     let observation = self.demand.observation(unit, value, |n| {
                         self.budget.work(WorkKind::Render, n as u64)
@@ -2676,11 +2784,25 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             let binding = if let Some(binding) = self.plan(owner).activation_aliases[index] {
                 binding
             } else {
-                let name = if index == 0 { "generator_this" } else { "generator_arguments" };
+                let name = if index == 0 {
+                    "generator_this"
+                } else {
+                    "generator_arguments"
+                };
                 let binding = self.generated_binding(entry, name)?;
                 let value = self.ambient_expression(ambient)?;
-                self.statement(entry, js::Statement::Let { binding, value: Some(value) })?;
-                self.contexts[owner.index()].as_mut().unwrap().plan.activation_aliases[index] = Some(binding);
+                self.statement(
+                    entry,
+                    js::Statement::Let {
+                        binding,
+                        value: Some(value),
+                    },
+                )?;
+                self.contexts[owner.index()]
+                    .as_mut()
+                    .unwrap()
+                    .plan
+                    .activation_aliases[index] = Some(binding);
                 binding
             };
             return self.reference(binding);
@@ -2689,13 +2811,17 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
     }
 
     fn call_body(&self, unit: ContextId) -> js::RegionId {
-        self.plan(unit).generator_entry.unwrap_or(self.plan(unit).regions[self.data(unit).entry.index()])
+        self.plan(unit)
+            .generator_entry
+            .unwrap_or(self.plan(unit).regions[self.data(unit).entry.index()])
     }
 
     fn storage_region(&self, unit: ContextId, cell: CellId) -> js::RegionId {
         let storage = &self.program.cells[cell.index()];
         if matches!(storage.binding, CellBinding::Parameter(_)) {
-            if let Some(entry) = self.plan(unit).generator_entry { return entry; }
+            if let Some(entry) = self.plan(unit).generator_entry {
+                return entry;
+            }
         }
         self.plan(unit).regions[storage.region.index()]
     }
@@ -2737,16 +2863,25 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 .ok_or(AllocationError::Capacity)?;
             let iterator_body = self.plan(unit).regions[self.data(unit).entry.index()];
             let strict = self.plan(unit).strict_frame;
-            self.budget.push(AllocationClass::Retained, &mut self.module.functions, js::Function {
-                parameters: Vec::new(), rest: false,
-                body: iterator_body,
-                arrow: false, name: js::FunctionName::Unobserved,
-                strict, length: None,
-                suspension: js::Suspension::Generator,
-            })?;
+            self.budget.push(
+                AllocationClass::Retained,
+                &mut self.module.functions,
+                js::Function {
+                    parameters: Vec::new(),
+                    rest: false,
+                    body: iterator_body,
+                    arrow: false,
+                    name: js::FunctionName::Unobserved,
+                    strict,
+                    length: None,
+                    suspension: js::Suspension::Generator,
+                },
+            )?;
             let callee = self.expression(js::Expr::Function(iterator))?;
             let value = self.expression(js::Expr::Call {
-                callee, arguments: Vec::new(), invocation: Invocation::Value,
+                callee,
+                arguments: Vec::new(),
+                invocation: Invocation::Value,
             })?;
             self.statement(body, js::Statement::Return(Some(value)))?;
         }
@@ -2781,7 +2916,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         // A re-export can be the first use of an extern binding. It has an
         // import owner, never lexical storage in its source module.
         if self.program.cells[cell.index()].binding == CellBinding::Foreign {
-            if let Some(binding) = self.foreign_import(cell)? { return Ok(binding); }
+            if let Some(binding) = self.foreign_import(cell)? {
+                return Ok(binding);
+            }
         }
         let captures = &self.contexts[context.index()].as_ref().unwrap().captures;
         self.budget.work(
@@ -2801,15 +2938,20 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             self.work(1)?;
             let source = self.demand.context(candidate);
             let scope = self.contexts[candidate.index()].as_ref().unwrap();
-            let captured = scope.captures.binary_search_by_key(&cell, |(cell,_)| *cell).ok()
+            let captured = scope
+                .captures
+                .binary_search_by_key(&cell, |(cell, _)| *cell)
+                .ok()
                 .map(|index| scope.captures[index].1);
             if source.unit == owner || captured.is_some() {
-                let binding = captured.or_else(|| scope.cells[self.demand.cell_ordinal(cell)]).ok_or_else(|| {
-                    self.error(
-                        self.program.cells[cell.index()].declaration,
-                        "source cell has no selected JavaScript storage",
-                    )
-                })?;
+                let binding = captured
+                    .or_else(|| scope.cells[self.demand.cell_ordinal(cell)])
+                    .ok_or_else(|| {
+                        self.error(
+                            self.program.cells[cell.index()].declaration,
+                            "source cell has no selected JavaScript storage",
+                        )
+                    })?;
                 if candidate != context {
                     let captures = &mut self.contexts[context.index()].as_mut().unwrap().captures;
                     self.budget
@@ -2865,7 +3007,14 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
     /// script has no module syntax to spell one.
     fn foreign_effect_import(&mut self, source: &str) -> Result<(), FormationError> {
         self.work(self.module.imports.len() + 1)?;
-        if self.module.imports.iter().any(|import| import.source.as_unicode() == Some(source)) { return Ok(()); }
+        if self
+            .module
+            .imports
+            .iter()
+            .any(|import| import.source.as_unicode() == Some(source))
+        {
+            return Ok(());
+        }
         let scope = self.module.regions[self.module.root.index()].scope;
         // An unused target binding retains the request's graph identity. Its
         // empty imported name prints only the request, never a named export.
@@ -3081,8 +3230,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             }
         }
         if let Place::ClassField { field, .. } = self.data(unit).places[place.index()] {
-            if self.program.class(field.nominal).is_some_and(|class| class.shape
-                && class.accessors.get(field.slot as usize) == Some(&true)) {
+            if self.program.class(field.nominal).is_some_and(|class| {
+                class.shape && class.accessors.get(field.slot as usize) == Some(&true)
+            }) {
                 raw = self.crossing_check(ty, raw)?;
             }
         }
@@ -3258,7 +3408,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         operation: &Operation,
         value: js::ExprId,
     ) -> Result<Option<js::ExprId>, FormationError> {
-        if self.module.origins[value.index()].is_none() { self.module.origins[value.index()] = operation.origin; }
+        if self.module.origins[value.index()].is_none() {
+            self.module.origins[value.index()] = operation.origin;
+        }
         self.record_behaviour(operation, value)?;
         if operation.result.is_some_and(|result| {
             self.demand
@@ -3525,9 +3677,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 let mut expression = self.assumed_product(unit, call, &operation, expression)?;
                 if self.host_call_boundary(unit, call) {
                     if let Some(result) = operation.result {
-                        let ty = &self.program.types[self.data(unit).values[result.index()].ty.index()];
-                        if public_structs::carries_product(ty, self.budget)? && self.foreign_product_call(unit, call)?
-                            || ty.callable_signature().is_some() && public_structs::carries_absence(self.program, ty, self.budget)? {
+                        let ty =
+                            &self.program.types[self.data(unit).values[result.index()].ty.index()];
+                        if public_structs::carries_product(ty, self.budget)?
+                            && self.foreign_product_call(unit, call)?
+                            || ty.callable_signature().is_some()
+                                && public_structs::carries_absence(self.program, ty, self.budget)?
+                        {
                             expression = self.public_value(ty, expression, true)?;
                         }
                     }
@@ -3644,9 +3800,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             self.work(1)?;
             let (family, binding) = self.plan(context).shared_strings[index];
             let target = self.reference(binding)?;
-            let value = {
-                self.family_literal(family)
-            }?;
+            let value = { self.family_literal(family) }?;
             {
                 let appended = self.expression(js::Expr::Assign { target, value })?;
                 self.append(&mut schedule, appended)
@@ -4360,7 +4514,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     receiver,
                     arguments,
                 };
-                if operation != Intrinsic::MapGet || self.program.source_contract.unified_absence() {
+                if operation != Intrinsic::MapGet || self.program.source_contract.unified_absence()
+                {
                     call
                 } else if self
                     .contract
@@ -4477,7 +4632,10 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         let mut value = self.expression(js::Expr::Host(js::Host::new(name)))?;
         for part in parts {
             let property = js::Property::Named(self.text(part)?);
-            value = self.expression(js::Expr::Member { object: value, property })?;
+            value = self.expression(js::Expr::Member {
+                object: value,
+                property,
+            })?;
         }
         Ok(value)
     }
@@ -4489,7 +4647,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         cursor: &mut usize,
     ) -> Result<Option<js::ExprId>, FormationError> {
         let prior = self.module.forming_choices;
-        self.module.forming_choices = self.data(unit).operations[operations[*cursor].index()].authored;
+        self.module.forming_choices =
+            self.data(unit).operations[operations[*cursor].index()].authored;
         let result = self.scheduled_expression_inner(unit, operations, cursor);
         self.module.forming_choices = prior;
         result
@@ -4588,9 +4747,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 .is_some_and(|result| self.demand.needs_value(unit, result))
                 && !matches!(operation.kind, OperationKind::Constant(_))
             {
-                let literal = {
-                    self.family_literal(family)
-                }?;
+                let literal = { self.family_literal(family) }?;
                 {
                     if let Some(appended) = self.save_result(unit, &operation, literal)? {
                         self.append(&mut schedule, appended)?;
@@ -4705,11 +4862,17 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
         self.work(1)?;
         let operands = self.data(unit).operands(operation.operands).unwrap();
         let node = match operation.kind {
-            OperationKind::Enum { declaration, operation: kind } => {
-                let mut arguments = self.budget.vector(AllocationClass::Scratch, operands.len())?;
+            OperationKind::Enum {
+                declaration,
+                operation: kind,
+            } => {
+                let mut arguments = self
+                    .budget
+                    .vector(AllocationClass::Scratch, operands.len())?;
                 for &operand in operands {
                     let value = self.value(unit, operand)?;
-                    self.budget.push(AllocationClass::Scratch, &mut arguments, value)?;
+                    self.budget
+                        .push(AllocationClass::Scratch, &mut arguments, value)?;
                 }
                 let value = self.enum_operation(declaration, kind, &arguments)?;
                 self.drop_scratch(arguments)?;
@@ -4766,8 +4929,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 let value = self.value(unit, operands[0])?;
                 if let Place::Cell(cell) = self.data(unit).places[place.index()] {
                     let expected = &self.program.types[self.program.cells[cell.index()].ty.index()];
-                    let actual = &self.program.types[self.data(unit).values[operands[0].index()].ty.index()];
-                    let value = if matches!(expected, Type::Dynamic | Type::Unknown) { self.absence_erasure(actual, value)? } else { value };
+                    let actual =
+                        &self.program.types[self.data(unit).values[operands[0].index()].ty.index()];
+                    let value = if matches!(expected, Type::Dynamic | Type::Unknown) {
+                        self.absence_erasure(actual, value)?
+                    } else {
+                        value
+                    };
                     let stored = self.store_cell(unit, cell, value)?;
                     if references::is_reference(self.program, cell) && operation.result.is_some() {
                         let mut sequence = self.budget.vector(AllocationClass::Retained, 2)?;
@@ -4780,49 +4948,82 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     }
                     return self.save(unit, operation, stored);
                 }
-                let value = if let Place::Index { receiver, .. } = self.data(unit).places[place.index()] {
+                let value = if let Place::Index { receiver, .. } =
+                    self.data(unit).places[place.index()]
+                {
                     match &self.program.types[self.data(unit).values[receiver.index()].ty.index()] {
                         Type::Array(element) => self.stored_absence(element, value)?,
                         _ => value,
                     }
-                } else { value };
+                } else {
+                    value
+                };
                 // A legacy construction seed is not a value of a required
                 // product field. Actual optional slots still owe their public
                 // absence pin, including when the source writes literal null.
                 let public_type = self.public_storage_type(unit, place)?;
                 let public_type = public_type.filter(|ty| {
-                    !matches!(self.program.types[self.data(unit).values[operands[0].index()].ty.index()], Type::Null)
-                        || matches!(ty.as_ref(), Type::Nullable(_))
+                    !matches!(
+                        self.program.types[self.data(unit).values[operands[0].index()].ty.index()],
+                        Type::Null
+                    ) || matches!(ty.as_ref(), Type::Nullable(_))
                 });
                 let mut sequence = Vec::new();
                 let result_binding = if public_type.is_some() && operation.result.is_some() {
                     let region = self.plan(unit).regions[operation.region.index()];
                     let scope = self.module.regions[region.index()].scope;
                     let binding = self.fresh_binding(scope, "stored")?;
-                    self.statement(region, js::Statement::Let { binding, value: None })?;
+                    self.statement(
+                        region,
+                        js::Statement::Let {
+                            binding,
+                            value: None,
+                        },
+                    )?;
                     let captured = self.assign(binding, value, None)?;
                     self.append(&mut sequence, captured)?;
                     Some(binding)
-                } else { None };
-                let value = match result_binding { Some(binding) => self.reference(binding)?, None => value };
-                let value = if let Some(ty) = public_type { self.public_value(&ty, value, false)? } else { value };
-                let stored = if let Some(stored) = self.shape_store(unit, place, value)? { stored } else {
+                } else {
+                    None
+                };
+                let value = match result_binding {
+                    Some(binding) => self.reference(binding)?,
+                    None => value,
+                };
+                let value = if let Some(ty) = public_type {
+                    self.public_value(&ty, value, false)?
+                } else {
+                    value
+                };
+                let stored = if let Some(stored) = self.shape_store(unit, place, value)? {
+                    stored
+                } else {
                     let target = self.place(unit, place)?;
                     self.expression(js::Expr::Assign { target, value })?
                 };
-                let Some(binding) = result_binding else { return self.save(unit, operation, stored); };
+                let Some(binding) = result_binding else {
+                    return self.save(unit, operation, stored);
+                };
                 // An encoded store returns the original private value. Capture
                 // it once even when placement would inline its producer.
                 self.append(&mut sequence, stored)?;
                 let result = self.reference(binding)?;
-                if let Some(saved) = self.save(unit, operation, result)? { self.append(&mut sequence, saved)?; }
+                if let Some(saved) = self.save(unit, operation, result)? {
+                    self.append(&mut sequence, saved)?;
+                }
                 return self.sequence(sequence);
             }
             OperationKind::Initialize(cell) => {
                 let binding = self.cell_binding(unit, cell)?;
                 if !self.demand.context(unit).kind.is_inline() {
                     let region = self.plan(unit).regions[operation.region.index()];
-                    self.statement(region, js::Statement::Let { binding, value: None })?;
+                    self.statement(
+                        region,
+                        js::Statement::Let {
+                            binding,
+                            value: None,
+                        },
+                    )?;
                 }
                 let target = self.reference(binding)?;
                 let value = self.value(unit, operands[0])?;
@@ -4834,7 +5035,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 if !self.demand.context(unit).kind.is_inline() {
                     let region = self.plan(unit).regions[operation.region.index()];
                     let binding = self.cell_binding(unit, cell)?;
-                    self.statement(region, js::Statement::Let { binding, value: None })?;
+                    self.statement(
+                        region,
+                        js::Statement::Let {
+                            binding,
+                            value: None,
+                        },
+                    )?;
                 }
                 if self.payload_cell(cell)? {
                     let absent = self.literal(js::Literal::Undefined)?;
@@ -4847,9 +5054,17 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
             }
             OperationKind::IsUndefined { nullish, .. } => {
                 let left = self.value(unit, operands[0])?;
-                let right = self.literal(if nullish { js::Literal::Null } else { js::Literal::Undefined })?;
+                let right = self.literal(if nullish {
+                    js::Literal::Null
+                } else {
+                    js::Literal::Undefined
+                })?;
                 js::Expr::Binary {
-                    op: if nullish { js::Binary::Equal } else { js::Binary::StrictEqual },
+                    op: if nullish {
+                        js::Binary::Equal
+                    } else {
+                        js::Binary::StrictEqual
+                    },
                     left,
                     right,
                 }
@@ -4889,7 +5104,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 let callee = self.value(unit, operands[0])?;
                 let signature = self.program.types
                     [self.data(unit).values[operands[0].index()].ty.index()]
-                    .callable_signature();
+                .callable_signature();
                 let mut arguments = self
                     .budget
                     .vector(AllocationClass::Retained, operands.len() - 1)?;
@@ -4913,7 +5128,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 let value = self.value(unit, operands[0])?;
                 self.closed_class_test(class, value)?
             }
-            OperationKind::TypeTest(target) if super::schema::is_shape(self.program, &self.program.types[target.index()]) => {
+            OperationKind::TypeTest(target)
+                if super::schema::is_shape(self.program, &self.program.types[target.index()]) =>
+            {
                 let value = self.value(unit, operands[0])?;
                 let result = self.shape_test(target, value)?;
                 return self.save(unit, operation, result);
@@ -5070,7 +5287,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         .any(|&value| matches!(ty(value), Type::Dynamic));
                 let absent_test = self.program.source_contract.unified_absence()
                     && matches!(op, BinaryOp::Eq | BinaryOp::NotEq)
-                    && operands[..2].iter().any(|&value| matches!(ty(value), Type::Nullable(_)));
+                    && operands[..2]
+                        .iter()
+                        .any(|&value| matches!(ty(value), Type::Nullable(_)));
                 let null_test = matches!(op, BinaryOp::Eq | BinaryOp::NotEq)
                     && operands[..2]
                         .iter()
@@ -5194,7 +5413,8 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         self.work(1)?;
                         let mut value = self.value(unit, operand)?;
                         if spreads {
-                            value = self.array_spread(unit, operation.result.unwrap(), operand, value)?;
+                            value =
+                                self.array_spread(unit, operation.result.unwrap(), operand, value)?;
                             value = self.expression(js::Expr::Spread(value))?;
                         } else {
                             value = self.array_element(unit, operation.result.unwrap(), value)?;
@@ -5233,20 +5453,45 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         let mut value = self.value(unit, operand)?;
                         let ty = self.data(unit).values[operation.result.unwrap().index()].ty;
                         if let AllocationKind::Instance { class, .. } = kind {
-                            if self.program.class(*class).is_some_and(|class| class.reflected || class.external) {
-                                let ty = super::schema::class_field_type(self.program, &self.program.types[ty.index()],
-                                    FieldRef { nominal: *class, slot: slot as u32 },
-                                    &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?
-                                    .ok_or_else(|| self.error(operation.span, "missing construction field"))?;
-                                if !matches!(self.program.types[self.data(unit).values[operand.index()].ty.index()], Type::Null)
-                                    || matches!(ty.as_ref(), Type::Nullable(_)) {
+                            if self
+                                .program
+                                .class(*class)
+                                .is_some_and(|class| class.reflected || class.external)
+                            {
+                                let ty = super::schema::class_field_type(
+                                    self.program,
+                                    &self.program.types[ty.index()],
+                                    FieldRef {
+                                        nominal: *class,
+                                        slot: slot as u32,
+                                    },
+                                    &mut crate::check::type_admission::TypeQueryAdmission::new(
+                                        self.budget,
+                                    ),
+                                )?
+                                .ok_or_else(|| {
+                                    self.error(operation.span, "missing construction field")
+                                })?;
+                                if !matches!(
+                                    self.program.types
+                                        [self.data(unit).values[operand.index()].ty.index()],
+                                    Type::Null
+                                ) || matches!(ty.as_ref(), Type::Nullable(_))
+                                {
                                     value = self.public_value(&ty, value, false)?;
                                 }
                             }
                         } else if matches!(self.program.types[ty.index()], Type::Intersection(_)) {
-                            let fields = super::schema::shape_fields(self.program, &self.program.types[ty.index()],
-                                &mut crate::check::type_admission::TypeQueryAdmission::new(self.budget))?
-                                .ok_or_else(|| self.error(operation.span, "missing joined construction fields"))?;
+                            let fields = super::schema::shape_fields(
+                                self.program,
+                                &self.program.types[ty.index()],
+                                &mut crate::check::type_admission::TypeQueryAdmission::new(
+                                    self.budget,
+                                ),
+                            )?
+                            .ok_or_else(|| {
+                                self.error(operation.span, "missing joined construction fields")
+                            })?;
                             value = self.public_value(&fields[slot].1, value, false)?;
                         }
                         // Kept a string occurrence; the printer spells an
@@ -5303,9 +5548,12 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     });
                 let parent = self.module.regions[region.index()].scope;
                 let capture_factory = self.payload_factory(unit, created, parent)?;
-                let parent = capture_factory.as_ref().map_or(parent, |factory| self.module.regions[factory.body.index()].scope);
-                let declared_defaults = self.program.unit(created)
-                    .is_some_and(|data| data.constructor_of.is_none() && data.declared_length.is_some());
+                let parent = capture_factory.as_ref().map_or(parent, |factory| {
+                    self.module.regions[factory.body.index()].scope
+                });
+                let declared_defaults = self.program.unit(created).is_some_and(|data| {
+                    data.constructor_of.is_none() && data.declared_length.is_some()
+                });
                 let rest_factory = if rest_scope || declared_defaults {
                     Some(self.module.region_in(parent, self.budget)?)
                 } else {
@@ -5352,7 +5600,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     None => false,
                 };
                 self.plan_context(child, body)?;
-                if let Some(factory) = &capture_factory { self.payload_capture_bindings(child, factory)?; }
+                if let Some(factory) = &capture_factory {
+                    self.payload_capture_bindings(child, factory)?;
+                }
                 if let Some(form) = &method {
                     self.method_aliases(child, body, form)?;
                 }
@@ -5422,7 +5672,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 let suspension = match self.data(child).suspension {
                     Suspension::None => js::Suspension::None,
                     Suspension::Async => js::Suspension::Async,
-                    Suspension::Generator if self.plan(child).generator_entry.is_some() => js::Suspension::None,
+                    Suspension::Generator if self.plan(child).generator_entry.is_some() => {
+                        js::Suspension::None
+                    }
                     Suspension::Generator => js::Suspension::Generator,
                 };
                 // A generator has no arrow form.
@@ -5478,7 +5730,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     // Observable arity belongs to the source declaration,
                     // independently of optional default-argument transport.
                     let receiver = usize::from(self.data(child).constructor_of.is_some());
-                    length = self.data(child).declared_length
+                    length = self
+                        .data(child)
+                        .declared_length
                         .map(|length| (length as usize).saturating_sub(receiver));
                 }
                 if self.default_transport
@@ -5545,17 +5799,26 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     &mut self.unit_functions,
                     (body_unit, function),
                 )?;
-                if self.contract.checks == crate::compilation_contract::PreconditionChecks::Production
-                    && self.demand.discardable_body(body_unit) {
-                    self.budget.push(AllocationClass::Retained, &mut self.module.discardable_functions, function)?;
+                if self.contract.checks
+                    == crate::compilation_contract::PreconditionChecks::Production
+                    && self.demand.discardable_body(body_unit)
+                {
+                    self.budget.push(
+                        AllocationClass::Retained,
+                        &mut self.module.discardable_functions,
+                        function,
+                    )?;
                 }
                 // A private function goes straight into its cell's binding;
                 // its name is not observable, so any spelling will do.
                 if let Some(result) = operation.result.filter(|_| private_cell.is_some()) {
                     if let Some(cell) = private_cell {
                         let _ = result;
-                        let node =
-                            self.rest_strict_frame(function, non_simple_frame && strict, rest_factory)?;
+                        let node = self.rest_strict_frame(
+                            function,
+                            non_simple_frame && strict,
+                            rest_factory,
+                        )?;
                         let value = self.expression(node)?;
                         let binding = self.cell_binding(unit, cell)?;
                         let region = self.plan(unit).regions[operation.region.index()];
@@ -5577,7 +5840,9 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         function,
                         operation.span,
                     )?,
-                    None => self.rest_strict_frame(function, non_simple_frame && strict, rest_factory)?,
+                    None => {
+                        self.rest_strict_frame(function, non_simple_frame && strict, rest_factory)?
+                    }
                 };
                 self.finish_payload_factory(capture_factory, node)?
             }
@@ -5750,9 +6015,14 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 .is_empty();
         // The class's own name, as the contract keeps published names;
         // otherwise anonymous, named by its binding as a minifier names it.
-        let keeps_name = self.contract.abi.keep_published_function_names || self.contract.abi.keep_function_names;
+        let keeps_name = self.contract.abi.keep_published_function_names
+            || self.contract.abi.keep_function_names;
         let expression = js::Expr::Class {
-            name: if keeps_name { definition.name.clone() } else { String::new() },
+            name: if keeps_name {
+                definition.name.clone()
+            } else {
+                String::new()
+            },
             base,
             constructor: (!implicit).then_some(constructor),
             methods,
@@ -6014,8 +6284,13 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 OperationKind::Initialize(cell) => {
                     let value = self.value(unit, operands[0])?;
                     let expected = &self.program.types[self.program.cells[cell.index()].ty.index()];
-                    let actual = &self.program.types[self.data(unit).values[operands[0].index()].ty.index()];
-                    let value = if matches!(expected, Type::Dynamic | Type::Unknown) { self.absence_erasure(actual, value)? } else { value };
+                    let actual =
+                        &self.program.types[self.data(unit).values[operands[0].index()].ty.index()];
+                    let value = if matches!(expected, Type::Dynamic | Type::Unknown) {
+                        self.absence_erasure(actual, value)?
+                    } else {
+                        value
+                    };
                     let value = self.boundary_cell(cell, value)?;
                     let value = self.carrier_value(unit, cell, value)?;
                     js::Statement::Let {
@@ -6029,22 +6304,37 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     let value = if self.payload_cell(cell)? {
                         let absent = self.literal(js::Literal::Undefined)?;
                         Some(self.carrier_value(unit, cell, absent)?)
-                    } else { None };
-                    js::Statement::Let { binding: self.cell_binding(unit, cell)?, value }
-                },
+                    } else {
+                        None
+                    };
+                    js::Statement::Let {
+                        binding: self.cell_binding(unit, cell)?,
+                        value,
+                    }
+                }
                 OperationKind::Return => {
                     let returned = if let Some(&source) = operands.first() {
                         let value = self.value(unit, source)?;
                         let data = self.data(unit);
-                        let expected = data.callable_type.and_then(|id| self.program.types[id.index()].callable_signature())
+                        let expected = data
+                            .callable_type
+                            .and_then(|id| self.program.types[id.index()].callable_signature())
                             .map(|s| s.return_type.as_ref());
                         let actual = &self.program.types[data.values[source.index()].ty.index()];
-                        Some(if expected.is_some_and(|ty| matches!(ty, Type::Dynamic | Type::Unknown)) {
-                            self.absence_erasure(actual, value)?
-                        } else { value })
-                    } else { None };
+                        Some(
+                            if expected
+                                .is_some_and(|ty| matches!(ty, Type::Dynamic | Type::Unknown))
+                            {
+                                self.absence_erasure(actual, value)?
+                            } else {
+                                value
+                            },
+                        )
+                    } else {
+                        None
+                    };
                     js::Statement::Return(returned)
-                },
+                }
                 OperationKind::Throw => js::Statement::Throw(self.value(unit, operands[0])?),
                 // `super(...)`, then the instance parameter names `this`.
                 OperationKind::SuperConstruct => {
@@ -6054,17 +6344,22 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         .and_then(|class| self.program.class(class))
                         .and_then(|class| class.base)
                         .and_then(|base| self.program.class(base));
-                    let signature = base.and_then(|base| {
-                        base.constructor
-                            .or_else(|| base.value.map(|cell| self.program.cells[cell.index()].ty))
-                    }).and_then(|ty| self.program.types[ty.index()].callable_signature());
+                    let signature = base
+                        .and_then(|base| {
+                            base.constructor.or_else(|| {
+                                base.value.map(|cell| self.program.cells[cell.index()].ty)
+                            })
+                        })
+                        .and_then(|ty| self.program.types[ty.index()].callable_signature());
                     let receiver = usize::from(base.is_some_and(|base| !base.external));
                     let mut arguments = self
                         .budget
                         .vector(AllocationClass::Retained, operands.len())?;
                     for (index, &argument) in operands.iter().enumerate() {
-                        let parameter = signature.and_then(|signature| signature.params.get(index + receiver));
-                        let argument = self.public_constructor_argument(unit, argument, parameter)?;
+                        let parameter =
+                            signature.and_then(|signature| signature.params.get(index + receiver));
+                        let argument =
+                            self.public_constructor_argument(unit, argument, parameter)?;
                         self.append(&mut arguments, argument)?;
                     }
                     if let Some(signature) = signature {
@@ -6099,7 +6394,10 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     self.statement_region(unit, body)?;
                     if self.data(unit).parameter_region == Some(body) {
                         if let Some(entry) = self.plan(unit).generator_entry {
-                            self.statement(entry, js::Statement::Block(self.plan(unit).regions[body.index()]))?;
+                            self.statement(
+                                entry,
+                                js::Statement::Block(self.plan(unit).regions[body.index()]),
+                            )?;
                             cursor += 1;
                             continue;
                         }
@@ -6246,7 +6544,11 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                         // declaration's initializer.
                         anchored |= self.root_anchor(unit, &operations[start + 1..cursor])?
                             == js::Anchor::Anchored;
-                        self.anchor = if anchored { js::Anchor::Anchored } else { js::Anchor::Definition };
+                        self.anchor = if anchored {
+                            js::Anchor::Anchored
+                        } else {
+                            js::Anchor::Definition
+                        };
                         if anchored {
                             for row in &mut self.module.root_rows[first_row..] {
                                 if row.origin == js::RowOrigin::Source {
@@ -6266,7 +6568,10 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     continue;
                 }
             };
-            let initialized = match operation.kind { OperationKind::Initialize(cell) => Some(cell), _ => None };
+            let initialized = match operation.kind {
+                OperationKind::Initialize(cell) => Some(cell),
+                _ => None,
+            };
             cursor += 1;
             self.statement(target_region, statement)?;
             if let Some(cell) = initialized {

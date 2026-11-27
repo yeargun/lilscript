@@ -98,7 +98,9 @@ impl OutputTactics {
             // A policy permission alone cannot turn on a producer explicitly
             // disabled in this formation request.
             for (key, alternative) in self.choices.iter() {
-                if alternative == crate::js::AltId(0) { continue; }
+                if alternative == crate::js::AltId(0) {
+                    continue;
+                }
                 use crate::js::ChoiceFamily as F;
                 let enabled = match key.family {
                     F::ExpressionInlining => self.rules.inlining,
@@ -106,9 +108,17 @@ impl OutputTactics {
                     F::HelperSharing => self.rules.helper_sharing,
                     F::ParameterizedHelpers => self.rules.parameterized_helpers,
                     F::DataEncoding => self.rules.data_encoding,
-                    F::ConditionalValues | F::ExitPoints | F::LoopFusion | F::ConditionalReturns
-                    | F::LogicalBranches | F::LoopHeads | F::LogicalStatements
-                    | F::CompoundAssignments | F::QuoteDelimiter | F::OptionalChain | F::LogicalAssignment => self.rules.statement_spellings,
+                    F::ConditionalValues
+                    | F::ExitPoints
+                    | F::LoopFusion
+                    | F::ConditionalReturns
+                    | F::LogicalBranches
+                    | F::LoopHeads
+                    | F::LogicalStatements
+                    | F::CompoundAssignments
+                    | F::QuoteDelimiter
+                    | F::OptionalChain
+                    | F::LogicalAssignment => self.rules.statement_spellings,
                     F::DeclarationOrder => self.rules.declaration_order,
                     F::ReceiverAlias => self.rules.receiver_aliases,
                     _ => false,
@@ -231,7 +241,11 @@ impl ArtifactProvenance {
             merge_risk(&mut risks[usage.tactic as usize], usage.risk);
         }
         if output.target_compaction {
-            for usage in output.rules.runtime_uses(output.families).chain(output.choices.uses()) {
+            for usage in output
+                .rules
+                .runtime_uses(output.families)
+                .chain(output.choices.uses())
+            {
                 phase.work(WorkKind::Analysis, 1)?;
                 merge_risk(&mut risks[usage.tactic as usize], usage.risk);
             }
@@ -274,7 +288,8 @@ impl ArtifactProvenance {
             .ok_or(AllocationError::Capacity)?;
         let before = phase.retained_bytes(Retained);
         let contract = policy.contract().copy_admitted(&mut phase)?;
-        let bytes = bytes.checked_add(phase.retained_bytes(Retained) - before)
+        let bytes = bytes
+            .checked_add(phase.retained_bytes(Retained) - before)
             .ok_or(AllocationError::Capacity)?;
         let charge = phase.detach_retained(owner, bytes)?;
         Ok(Self {
@@ -286,7 +301,7 @@ impl ArtifactProvenance {
                 self_named: naming.self_named,
                 read_order: naming.read_order,
                 local_read_order: naming.local_read_order,
-            compact_order: naming.compact_order,
+                compact_order: naming.compact_order,
             },
             naming_origin,
             output,
@@ -405,7 +420,13 @@ impl ArtifactProvenance {
         if !self.charge.belongs_to(&owner) {
             return Err((self, AllocationError::WrongOwner));
         }
-        let Self { naming, contract, output, charge, .. } = self;
+        let Self {
+            naming,
+            contract,
+            output,
+            charge,
+            ..
+        } = self;
         drop((naming, contract, output));
         charge
             .discard(&owner, ledger)
@@ -501,12 +522,36 @@ mod tests {
         let owner = RevisionId::fresh();
         let mut ledger = ledger(WORK, MEMORY);
         let mut plan = Plan::new(Style::Scoped);
-        let plain = build(owner, &mut ledger, WorkDomain::Optional, &resolved, &plan, &[], NO_OUTPUT);
+        let plain = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &resolved,
+            &plan,
+            &[],
+            NO_OUTPUT,
+        );
         plan.local_read_order = true;
-        let local = build(owner, &mut ledger, WorkDomain::Optional, &resolved, &plan, &[], NO_OUTPUT);
+        let local = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &resolved,
+            &plan,
+            &[],
+            NO_OUTPUT,
+        );
         assert!(local.naming().local_read_order);
-        assert!(local.tactics().iter().any(|usage| usage.tactic == TacticId::NamingSearch));
-        assert_eq!(plain.compare_output(&local, &mut AllocationBudget::new(None)).unwrap(), Ordering::Less);
+        assert!(local
+            .tactics()
+            .iter()
+            .any(|usage| usage.tactic == TacticId::NamingSearch));
+        assert_eq!(
+            plain
+                .compare_output(&local, &mut AllocationBudget::new(None))
+                .unwrap(),
+            Ordering::Less
+        );
         for setting in ["identifier-mangling", "naming-search"] {
             let disabled = policy(&format!("[policy.tactics]\n{setting}='off'"));
             assert!(admit(&local, &disabled, &mut ledger).is_err());
@@ -522,12 +567,36 @@ mod tests {
         let owner = RevisionId::fresh();
         let mut ledger = ledger(WORK, MEMORY);
         let mut plan = Plan::new(Style::Scoped);
-        let plain = build(owner, &mut ledger, WorkDomain::Optional, &resolved, &plan, &[], NO_OUTPUT);
+        let plain = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &resolved,
+            &plan,
+            &[],
+            NO_OUTPUT,
+        );
         plan.compact_order = true;
-        let local = build(owner, &mut ledger, WorkDomain::Optional, &resolved, &plan, &[], NO_OUTPUT);
+        let local = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &resolved,
+            &plan,
+            &[],
+            NO_OUTPUT,
+        );
         assert!(local.naming().compact_order);
-        assert!(local.tactics().iter().any(|usage| usage.tactic == TacticId::NamingSearch));
-        assert_eq!(plain.compare_output(&local, &mut AllocationBudget::new(None)).unwrap(), Ordering::Less);
+        assert!(local
+            .tactics()
+            .iter()
+            .any(|usage| usage.tactic == TacticId::NamingSearch));
+        assert_eq!(
+            plain
+                .compare_output(&local, &mut AllocationBudget::new(None))
+                .unwrap(),
+            Ordering::Less
+        );
         for setting in ["identifier-mangling", "naming-search", "naming-compaction"] {
             let disabled = policy(&format!("[policy.tactics]\n{setting}='off'"));
             assert!(admit(&local, &disabled, &mut ledger).is_err());
@@ -913,17 +982,27 @@ mod tests {
                 "[policy.constraints]\nmax_runtime_memory_bytes=0",
                 "runtime memory",
             ),
-
         ] {
             assert!(matches!(admit(&evidence, &policy(text), &mut ledger),
                 Err(ProvenanceError::Admission(AdmissionError::MissingCostEvidence(found))) if found == missing));
         }
         evidence.discard(owner, &mut ledger).unwrap();
         let balanced = policy("[javascript]\npriority='balanced'");
-        let evidence = build(owner, &mut ledger, WorkDomain::Optional, &balanced,
-            &Plan::new(Style::Global), &[], NO_OUTPUT);
-        assert!(matches!(admit(&evidence, &balanced, &mut ledger),
-            Err(ProvenanceError::Admission(AdmissionError::MissingCostEvidence("performance estimate")))));
+        let evidence = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &balanced,
+            &Plan::new(Style::Global),
+            &[],
+            NO_OUTPUT,
+        );
+        assert!(matches!(
+            admit(&evidence, &balanced, &mut ledger),
+            Err(ProvenanceError::Admission(
+                AdmissionError::MissingCostEvidence("performance estimate")
+            ))
+        ));
         evidence.discard(owner, &mut ledger).unwrap();
     }
 
@@ -965,7 +1044,10 @@ mod tests {
             // startup permission into an explicit-risk request.
             let modern = policy("effort.level=16\n[policy]\nversion=3");
             assert!(admit(&evidence, &modern, &mut ledger).is_err());
-            let modern_on = policy(&format!("effort.level=16\n[policy]\nversion=3\n[policy.tactics]\n{}='on'", tactic.spec().name));
+            let modern_on = policy(&format!(
+                "effort.level=16\n[policy]\nversion=3\n[policy.tactics]\n{}='on'",
+                tactic.spec().name
+            ));
             assert!(admit(&evidence, &modern_on, &mut ledger).is_ok());
             evidence.discard(owner, &mut ledger).unwrap();
             assert_eq!(ledger.retained_bytes(), 0);
@@ -975,19 +1057,42 @@ mod tests {
     #[test]
     fn q1_retained_site_risk_and_joint_permission_are_revalidated() {
         use crate::representation::{AltId, ChoiceFamily as F, ChoiceKey, ChoiceMap, SiteId};
-        let resolved = policy("policy.tactics.helper-sharing='on'\npolicy.tactics.representation-joints='on'");
+        let resolved =
+            policy("policy.tactics.helper-sharing='on'\npolicy.tactics.representation-joints='on'");
         let owner = RevisionId::fresh();
         let mut ledger = ledger(WORK, MEMORY);
         let mut output = OutputTactics::from_policy(&resolved);
         output.families.parameterized_helpers = false;
-        output.choices = ChoiceMap::SEEDS.with(ChoiceKey { family: F::ParameterizedHelpers,
-            site: SiteId::Symbol(0) }, AltId(1)).from_joint();
-        let evidence = build(owner, &mut ledger, WorkDomain::Optional, &resolved,
-            &Plan::new(Style::Scoped), &[], output);
-        assert!(evidence.tactics().contains(&TacticUse { tactic: TacticId::HelperSharing, risk: RuntimeRisk::Recurring }));
-        assert!(evidence.tactics().contains(&TacticUse { tactic: TacticId::RepresentationJoints, risk: RuntimeRisk::Neutral }));
-        for denied in ["policy.tactics.helper-sharing='auto'\npolicy.tactics.representation-joints='on'",
-            "policy.tactics.helper-sharing='on'\npolicy.tactics.representation-joints='off'"] {
+        output.choices = ChoiceMap::SEEDS
+            .with(
+                ChoiceKey {
+                    family: F::ParameterizedHelpers,
+                    site: SiteId::Symbol(0),
+                },
+                AltId(1),
+            )
+            .from_joint();
+        let evidence = build(
+            owner,
+            &mut ledger,
+            WorkDomain::Optional,
+            &resolved,
+            &Plan::new(Style::Scoped),
+            &[],
+            output,
+        );
+        assert!(evidence.tactics().contains(&TacticUse {
+            tactic: TacticId::HelperSharing,
+            risk: RuntimeRisk::Recurring
+        }));
+        assert!(evidence.tactics().contains(&TacticUse {
+            tactic: TacticId::RepresentationJoints,
+            risk: RuntimeRisk::Neutral
+        }));
+        for denied in [
+            "policy.tactics.helper-sharing='auto'\npolicy.tactics.representation-joints='on'",
+            "policy.tactics.helper-sharing='on'\npolicy.tactics.representation-joints='off'",
+        ] {
             assert!(admit(&evidence, &policy(denied), &mut ledger).is_err());
         }
         evidence.discard(owner, &mut ledger).unwrap();

@@ -17,14 +17,14 @@ use std::cmp::Ordering;
 #[path = "search_selection.rs"]
 mod selection;
 use selection::Portfolio;
-#[path = "search_terminal.rs"]
-mod terminal;
-#[path = "search_independent.rs"]
-mod independent;
-#[path = "search_effort.rs"]
-mod effort;
 #[path = "search_decisions.rs"]
 mod decisions;
+#[path = "search_effort.rs"]
+mod effort;
+#[path = "search_independent.rs"]
+mod independent;
+#[path = "search_terminal.rs"]
+mod terminal;
 pub(crate) use decisions::SavedDecision;
 pub use terminal::{ChallengerOutcome, ChallengerTrial, TerminalObjective, TerminalReport};
 
@@ -303,8 +303,13 @@ impl<'src> Compilation<'src> {
         mut observe: impl FnMut(SearchObservation<'_>),
     ) -> Result<JavaScriptSearch<'a, 'src>, SearchError> {
         if policy.preceding_effort().is_some() {
-            return self.prepare_effort_search(source, policy, request,
-                &mut |compilation| Ok(compilation.ledger.seal_baseline()?), &mut observe);
+            return self.prepare_effort_search(
+                source,
+                policy,
+                request,
+                &mut |compilation| Ok(compilation.ledger.seal_baseline()?),
+                &mut observe,
+            );
         }
         let explore = policy
             .objective()
@@ -430,7 +435,6 @@ impl<'src> Compilation<'src> {
         search.insert_state(direct, 0, WorkDomain::Baseline)?;
         Ok(search)
     }
-
 }
 
 impl JavaScriptSearch<'_, '_> {
@@ -500,10 +504,20 @@ impl JavaScriptSearch<'_, '_> {
         inspect: impl FnOnce(ArtifactView<'_>, &Plan) -> R,
     ) -> Option<R> {
         let artifact = self.winner_qualification(objective)?.artifact();
-        Some(self.compilation.with_artifact(artifact, |view| {
-            inspect(view, self.compilation.artifacts.provenance(artifact)
-                .expect("search owns winner provenance").naming())
-        }).expect("search owns every retained winner"))
+        Some(
+            self.compilation
+                .with_artifact(artifact, |view| {
+                    inspect(
+                        view,
+                        self.compilation
+                            .artifacts
+                            .provenance(artifact)
+                            .expect("search owns winner provenance")
+                            .naming(),
+                    )
+                })
+                .expect("search owns every retained winner"),
+        )
     }
     pub fn ledger(&self) -> &BudgetLedger {
         &self.compilation.ledger
@@ -517,9 +531,19 @@ impl JavaScriptSearch<'_, '_> {
     pub fn take_winner(&mut self, objective: Objective) -> Option<String> {
         if self.protected_selected[index(objective)] {
             let artifact = self.protected[index(objective)]?.artifact();
-            if self.compilation.with_artifact(artifact, |view| !view.files.is_empty()).ok()? { return None; }
+            if self
+                .compilation
+                .with_artifact(artifact, |view| !view.files.is_empty())
+                .ok()?
+            {
+                return None;
+            }
             self.take_protected_winner(objective);
-            return Some(self.compilation.take_artifact(artifact).expect("search owns protected winner"));
+            return Some(
+                self.compilation
+                    .take_artifact(artifact)
+                    .expect("search owns protected winner"),
+            );
         }
         let mut budget =
             AllocationBudget::new(Some((&mut self.compilation.ledger, WorkDomain::Optional)));
@@ -532,12 +556,16 @@ impl JavaScriptSearch<'_, '_> {
     /// the originating Compilation. Taking one artifact consumes all
     /// objective aliases of that winner.
     pub fn take_winner_artifact(&mut self, objective: Objective) -> Option<ArtifactId> {
-        if self.protected_selected[index(objective)] { return self.take_protected_winner(objective); }
+        if self.protected_selected[index(objective)] {
+            return self.take_protected_winner(objective);
+        }
         self.portfolio.take_winner_artifact(objective)
     }
 
     pub fn winner_qualification(&self, objective: Objective) -> Option<&QualifiedArtifact> {
-        if self.protected_selected[index(objective)] { return self.protected[index(objective)].as_ref(); }
+        if self.protected_selected[index(objective)] {
+            return self.protected[index(objective)].as_ref();
+        }
         self.portfolio
             .entries
             .get(self.portfolio.selected[index(objective)]?)?
@@ -712,7 +740,8 @@ impl JavaScriptSearch<'_, '_> {
                 if continue_optional {
                     portfolio.pin_selected(objectives);
                 }
-                if !seal_now || !continue_optional
+                if !seal_now
+                    || !continue_optional
                     || objective.optional_alternatives == 0
                     || (styles.len() <= 1 && !alternative)
                 {
@@ -1210,7 +1239,9 @@ impl JavaScriptSearch<'_, '_> {
                 .enable_local_facts(request.facts_cache, WorkDomain::Optional)
                 .map_err(CandidateError::from)?;
         }
-        let key = Self::opportunity(self.inventory.as_ref().unwrap(), step).unwrap().key();
+        let key = Self::opportunity(self.inventory.as_ref().unwrap(), step)
+            .unwrap()
+            .key();
         key.family.spec().check(policy)?;
         self.counters.proof_queries += 1;
         let direct = self.states[0].as_ref().unwrap().candidate;
@@ -1677,7 +1708,8 @@ fn bytes<T>(count: usize) -> Result<u64, AllocationError> {
 impl Drop for JavaScriptSearch<'_, '_> {
     fn drop(&mut self) {
         self.discard_protected();
-        self.assignment_evidence.discard(self.owner, &mut self.compilation.ledger);
+        self.assignment_evidence
+            .discard(self.owner, &mut self.compilation.ledger);
         let mut budget =
             AllocationBudget::new(Some((&mut self.compilation.ledger, WorkDomain::Optional)));
         self.portfolio

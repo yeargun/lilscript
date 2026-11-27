@@ -34,7 +34,10 @@ pub(super) fn lint(
                 continue;
             };
             if field.initializer.is_some()
-                || !info.initialization.implicit.contains(&info.fields[field.name.name].member)
+                || !info
+                    .initialization
+                    .implicit
+                    .contains(&info.fields[field.name.name].member)
             {
                 continue;
             }
