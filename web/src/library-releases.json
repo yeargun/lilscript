@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "verifiedAt": "2026-11-28T13:23:20.512Z",
+  "verifiedAt": "2026-11-28T17:48:33.329Z",
   "method": "Each objective selects its own compiled artifact and the strongest recorded original baseline. Both Original JS API (drop-in) and LilScript-native (closed-world) public artifact hashes were verified.",
   "libraries": [
     {
@@ -970,6 +970,89 @@
       ],
       "nativeEntry": null,
       "variationBoundary": "LilScript-native closed-world surface: all library exports kept live, JS named-export & DX contract ceremony removed with full internal property mangling."
+    },
+    {
+      "name": "threelil",
+      "title": "Three.js",
+      "scope": "Converted part of the three r187 main entry; the boundary grows as the port lands.",
+      "upstream": "three@0.187.0",
+      "homepage": "https://yeargun.github.io/threelil/",
+      "evidence": "https://yeargun.github.io/threelil/comparison.json",
+      "evidenceSha256": "ddd326de8759e57a95a3728a3abcd03911ebcbf463fe7fff19f99df2e2b234e4",
+      "packageEvidence": "https://yeargun.github.io/threelil/package-build.json",
+      "packageVersion": "0.0.0",
+      "measuredAt": "2026-11-28T17:22:13.411Z",
+      "compilerSha256": "9fc7abec6a9b07b1c5fa9485ca3b540574a2752d8b371d7efc669545f955cd4c",
+      "timingScope": "Original package bundling + minification / LilScript compilation. Installation, tests and final compression excluded.",
+      "objectives": [
+        {
+          "objective": "raw",
+          "originalBytes": 530616,
+          "lilscriptBytes": 535463,
+          "originalTool": "Oxc",
+          "originalBuildSeconds": 0.083,
+          "lilscriptBuildSeconds": 20.219078958,
+          "originalArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/original-oxc.mjs",
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-raw.mjs",
+          "originalSha256": "7567b08938ea89eceb93ca9ebc6796d87d5c3b6a365cd76800a7f93201d56314",
+          "lilscriptSha256": "1f4aad0f41afa74f4516b214319668f091f0be1c7bd339864f899f921f39b6ab"
+        },
+        {
+          "objective": "gzip",
+          "originalBytes": 126827,
+          "lilscriptBytes": 136599,
+          "originalTool": "Oxc",
+          "originalBuildSeconds": 0.083,
+          "lilscriptBuildSeconds": 15.932936708,
+          "originalArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/original-oxc.mjs",
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-gzip.mjs",
+          "originalSha256": "7567b08938ea89eceb93ca9ebc6796d87d5c3b6a365cd76800a7f93201d56314",
+          "lilscriptSha256": "7139b1f2d047435c8ae234895475ef42662061e82a9a59e7f7682071707dee63"
+        },
+        {
+          "objective": "brotli",
+          "originalBytes": 103310,
+          "lilscriptBytes": 111580,
+          "originalTool": "Oxc",
+          "originalBuildSeconds": 0.083,
+          "lilscriptBuildSeconds": 24.27172525,
+          "originalArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/original-oxc.mjs",
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-brotli.mjs",
+          "originalSha256": "7567b08938ea89eceb93ca9ebc6796d87d5c3b6a365cd76800a7f93201d56314",
+          "lilscriptSha256": "60a0c2cf77bac039c89c6c61c5ce654538bdc7e4a09ae34f5e60ede9e3315812"
+        }
+      ],
+      "nativeObjectives": [
+        {
+          "objective": "raw",
+          "originalBytes": 530616,
+          "lilscriptBytes": 526244,
+          "originalTool": "Oxc",
+          "lilscriptBuildSeconds": 19.924865667,
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-native-raw.mjs",
+          "lilscriptSha256": "aebaca0ee1b98d0998602e402308cf8cde98daa3b25d7ef4e89fe714e0957b0c"
+        },
+        {
+          "objective": "gzip",
+          "originalBytes": 126827,
+          "lilscriptBytes": 133779,
+          "originalTool": "Oxc",
+          "lilscriptBuildSeconds": 15.734087917,
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-native-gzip.mjs",
+          "lilscriptSha256": "6009bd11b087cd1bcab8c4875a0787cbffe011a4548eaafef0bb4cd1711f8c96"
+        },
+        {
+          "objective": "brotli",
+          "originalBytes": 103310,
+          "lilscriptBytes": 109345,
+          "originalTool": "Oxc",
+          "lilscriptBuildSeconds": 25.590002458,
+          "lilscriptArtifact": "https://yeargun.github.io/threelil/comparison-artifacts/lilscript-native-brotli.mjs",
+          "lilscriptSha256": "596f60929910ef6021340066d23b8541975fdc8b9099509b2eb2a667dc42f1af"
+        }
+      ],
+      "nativeEntry": "./comparison-artifacts/lilscript-native-entry.lil",
+      "variationBoundary": "LilScript-native closed-world surface: all 408 boundary exports kept live in one array from src/three.lil, JS named-export facade removed, same compiler settings; the artifact is checked to load and yield every value. Example apps (reports/examples.json) are the closed-world app comparison."
     },
     {
       "name": "rehypelil",

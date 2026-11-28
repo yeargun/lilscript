@@ -62,6 +62,7 @@ export default defineConfig({
         lastro: resolveHtml("lastro.html"),
         lilastro: resolveHtml("lilastro.html"),
         solidlil: resolveHtml("solidlil.html"),
+        threelil: resolveHtml("threelil.html"),
         marketplace: resolveHtml("marketplace.html"),
       },
     },

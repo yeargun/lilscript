@@ -16,6 +16,7 @@ const definitions=[
  ['cnlil','cn','Main class-merging API, including its tables.'],
  ['playcanvaslil','PlayCanvas','Shader-processing subsystem; not the complete engine.'],
  ['solidlil','Solid compatibility runtime','Experimental Solid 2 compatibility, including JavaScript providers.'],
+ ['threelil','Three.js','Converted part of the three r187 main entry; the boundary grows as the port lands.'],
  ...['rehypelil','remarklil','micromarklil','mdast-util-from-markdownlil','remark-parselil','unifiedlil','mdast-util-to-hastlil','remark-rehypelil','rehype-katexlil','hast-util-to-htmllil','rehype-stringifylil','remark-gfmlil','remark-breakslil','remark-mathlil'].map(name=>[name,name.slice(0,-3),'Portable main-entry API; see the linked dependency boundary.']),
 ];
 const hash=data=>createHash('sha256').update(data).digest('hex');
