@@ -1005,6 +1005,7 @@ fn body_phase<'ast, 'src>(
         })?;
     // Crossings anywhere reflect their nominals, closed over fields (R6).
     checked.declarations.close_reflected();
+    checked.declarations.observe_reflected_classes();
     if checked.declarations.classes.iter().any(|class| class.shape) {
         for module in 0..programs.len() {
             CheckedView {

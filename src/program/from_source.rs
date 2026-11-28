@@ -2583,7 +2583,10 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         }
         // A JavaScript caller reaches the methods of a published class, and
         // of every class it extends, on the prototype.
-        let prototype = kept && self.published_chain(identity)?;
+        // So do the methods of a reflected class, whose instances JavaScript
+        // holds (R6).
+        let prototype =
+            kept && (self.semantics.is_reflected(identity) || self.published_chain(identity)?);
         let mut accessors = if info.shape {
             self.budget.vector(Retained, info.fields.len())?
         } else {

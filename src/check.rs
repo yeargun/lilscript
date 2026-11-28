@@ -1642,6 +1642,28 @@ impl<'src> DeclarationTables<'src> {
         *self.reflected.get_mut() = set;
     }
 
+    /// A reflected class's instances reach JavaScript, which may read their
+    /// prototype and call their methods by name (R6), so the class stays a
+    /// JavaScript class. Shapes stay object literals. The reflected set is
+    /// closed over bases and descendants, so whole chains are kept.
+    pub(super) fn observe_reflected_classes(&mut self) {
+        let reflected = self.reflected.get_mut();
+        let mut changed = false;
+        for class in &mut self.classes {
+            if !class.external
+                && !class.shape
+                && !class.observed
+                && reflected.contains(&class.declaration.identity)
+            {
+                class.observed = true;
+                changed = true;
+            }
+        }
+        if changed {
+            observe_descendants(&mut self.classes);
+        }
+    }
+
     /// Marks the classes an identity test names (R13) once every body is
     /// checked: `v is C` is `instanceof`, so `C`, its internal ancestors and
     /// every class extending it stay JavaScript classes.
@@ -2755,6 +2777,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             }
         }
         self.declarations.close_reflected();
+        self.declarations.observe_reflected_classes();
         if self.declarations.classes.iter().any(|class| class.shape) {
             CheckedView {
                 declarations: self.declarations,
