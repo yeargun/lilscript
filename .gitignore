@@ -25,6 +25,7 @@
 /web/node_modules/
 /tooling/lilpack/node_modules/
 /web/dist/
+/web/.wrangler/
 /vscode-extension/node_modules/
 /vscode-extension/extension.js
 /vscode-extension/*.vsix
