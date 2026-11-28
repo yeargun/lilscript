@@ -386,6 +386,7 @@ fn render_inner(
             planned_structure: files::PlannedStructure::default(),
             inline: printer.inline,
             inline_module: None,
+            var_roots: printer.var_roots,
         };
         header(
             &mut out,

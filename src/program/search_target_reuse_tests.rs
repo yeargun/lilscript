@@ -88,8 +88,8 @@ const CODECS: [Objective; 3] = [Objective::Raw, Objective::Gzip, Objective::Brot
 // (SHA256 6c35b04eb852de3a061ab9e92f0a491bab9d96b5ae12845e5f63060f54ef7560),
 // then re-derived in 008: the exported function now initializes its own
 // binding, so both naming styles print the same bytes.
-const MANGLED: &str = "let answer=function(){return 17};export{answer};";
-const SOURCE_NAMES: &str = "let answer=function(){return 17};export{answer};";
+const MANGLED: &str = "var answer=function(){return 17};export{answer};";
+const SOURCE_NAMES: &str = "var answer=function(){return 17};export{answer};";
 
 fn config(
     proposals: usize,

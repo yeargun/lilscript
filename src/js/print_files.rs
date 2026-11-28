@@ -60,6 +60,9 @@ pub(in crate::js) fn render_planned_file_admitted(
     let _timing = crate::timing::TARGET_PRINT.scope(0);
     let plan = planned.plan;
     let file = &plan.files[planned.file];
+    // Delivered files import each other's live bindings, which may be read
+    // across a cycle before they settle: only a lone file declares `var`.
+    let single_file = plan.files.len() == 1;
     let own = planned.names[planned.file].as_str();
     let mut phase = budget.scope();
     let mut lazy = phase
@@ -223,6 +226,7 @@ pub(in crate::js) fn render_planned_file_admitted(
         inline: (!file.initializers.is_empty()).then_some(&inline),
         inline_module: None,
         local_names: &local_names,
+        var_roots: single_file && file.initializers.is_empty() && super::print::private_root(plan.format),
     };
     if let Some(index) = file.links.host {
         let Some(hosts) = hosts else {

@@ -327,6 +327,23 @@ impl Module {
                 }
                 quiet
             }
+            // Defining a class with literal member names creates its
+            // constructor and methods and runs none of them. A base is read
+            // as a value and its `prototype` taken: quiet when it is a class
+            // this module defines, whose `prototype` is a plain data property.
+            Expr::Class { base, .. } => match base {
+                None => true,
+                Some(base) => match self.expressions[base.index()] {
+                    Expr::Binding(binding) => self.regions[self.root.index()]
+                        .statements
+                        .iter()
+                        .any(|statement| matches!(statement, Statement::Let { binding: declared, value: Some(value) }
+                            if *declared == binding
+                                && matches!(self.expressions[value.index()], Expr::Class { .. })
+                                && !bindings[binding.index()].written)),
+                    _ => false,
+                },
+            },
             Expr::Object(entries) => {
                 let mut quiet = true;
                 for (key, item) in entries {
@@ -432,6 +449,62 @@ impl Module {
             }
         }
         Ok(owners)
+    }
+
+    /// By binding, whether it is a root `let` that no code mentions before
+    /// its declaration ran: every read or write is in a later root statement,
+    /// or in a function that cannot run before it (`initialized_in`). Such a
+    /// declaration never meets its temporal dead zone, so `var` declares it
+    /// with the same behaviour (issue: module `let` cells cost V8 a hole
+    /// check per access from a closure). A multi-entry or lazy program has
+    /// no single initialization, and none qualifies.
+    pub(crate) fn dead_zone_free_roots(
+        &self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<Vec<bool>, AllocationError> {
+        let mut free = budget.filled(AllocationClass::Scratch, self.bindings.len(), false)?;
+        let frames = self.frames(budget)?;
+        let order = self.order(&frames, budget)?;
+        if order.separate_initialization {
+            return Ok(free);
+        }
+        let mut declared_at = budget.filled(AllocationClass::Scratch, self.bindings.len(), None)?;
+        for (index, statement) in self.regions[self.root.index()].statements.iter().enumerate() {
+            budget.work(Analysis, 1)?;
+            if let Statement::Let { binding, .. } = statement {
+                if declared_at[binding.index()].is_none() {
+                    declared_at[binding.index()] = Some(index);
+                    free[binding.index()] = true;
+                } else {
+                    // Declared twice: leave it to `let`'s own checks.
+                    free[binding.index()] = false;
+                }
+            }
+        }
+        let owners = self.expression_owners(budget)?;
+        let retained = budget.retained_bytes(AllocationClass::Retained);
+        let reach = self.reach_tree(budget)?;
+        let reach_bytes = budget.retained_bytes(AllocationClass::Retained) - retained;
+        budget.work(Analysis, reach.expressions.len() as u64)?;
+        for &(id, _) in &reach.expressions {
+            let Expr::Binding(binding) = self.expressions[id.index()] else {
+                continue;
+            };
+            let Some(declared) = declared_at.get(binding.index()).copied().flatten() else {
+                continue;
+            };
+            let initialized = match owners[id.index()] {
+                Some(Owner::Root(at)) => at > declared,
+                Some(Owner::Function(function)) => order.initialized_in(binding, function),
+                None => false,
+            };
+            if !initialized {
+                free[binding.index()] = false;
+            }
+        }
+        drop(reach);
+        budget.release(AllocationClass::Retained, reach_bytes)?;
+        Ok(free)
     }
 
     /// Whether `binding` is never assigned and holds its value wherever

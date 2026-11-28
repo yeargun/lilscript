@@ -334,7 +334,7 @@ fn a_closure_only_invoked_through_its_cell_loses_its_name() {
     // Every read of `twice` calls it; `shown` escapes into an exported object,
     // and this contract keeps every name some code could read.
     assert!(!javascript.contains("twice"), "{javascript}");
-    assert!(javascript.contains("let shown="), "{javascript}");
+    assert!(javascript.contains("var shown="), "{javascript}");
     assert_eq!(run(&javascript, ""), "42\nshown\n");
 }
 

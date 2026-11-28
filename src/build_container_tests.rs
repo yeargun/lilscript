@@ -317,3 +317,54 @@ fn d1_global_multi_entry_templates_publish_distinct_namespaces() {
     .to_string()
     .contains("safe publication identifier"));
 }
+#[test]
+fn root_declarations_without_a_dead_zone_print_var_only_in_private_root_scopes() {
+    // A published class whose methods call module helpers declared after it:
+    // no read can meet a helper's dead zone, so a module or function frame
+    // declares them with `var` (no hole check per access in V8), while
+    // unwrapped code, which may run as a classic script, keeps `let`.
+    let source = "export class V{float x;float y;init(float x=0.0,float y=0.0){this.x=x;this.y=y;}V add(V v){this.x=this.x+v.x;this.y=this.y+v.y;return this;}float dot(V v){return this.x*v.x+this.y*v.y;}float lengthSq(){return this.dot(this);}}export constructor V;export float useIt(V a,V b){return a.add(b).lengthSq()+a.dot(b);}";
+    let roots = |code: &str| -> (usize, usize) {
+        let body = code.trim_start_matches("(()=>{");
+        let mut depth = 0i32;
+        let (mut lets, mut vars) = (0, 0);
+        let bytes = body.as_bytes();
+        for index in 0..bytes.len() {
+            match bytes[index] {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => depth -= 1,
+                _ => {}
+            }
+            let start = index == 0 || matches!(bytes[index - 1], b';' | b'}');
+            if depth == 0 && start {
+                lets += usize::from(body[index..].starts_with("let "));
+                vars += usize::from(body[index..].starts_with("var "));
+            }
+        }
+        (lets, vars)
+    };
+    let config = settings("esm", "");
+    let built = compile_source(source, &config, ServiceOptions::default()).unwrap();
+    let code = built.javascript(Objective::Raw).unwrap().javascript().to_string();
+    let (lets, vars) = roots(&code);
+    assert_eq!(lets, 0, "{code}");
+    assert!(vars > 0, "{code}");
+    let script = format!(
+        "import(\"data:text/javascript,\"+encodeURIComponent({})).then(m=>{{const a=new m.V(1,2),b=new m.V(3,4);console.log(JSON.stringify([m.useIt(a,b),a.x,a.y,a.add(b).dot(b)]))}})",
+        serde_json::to_string(&code).unwrap()
+    );
+    assert_eq!(node(&script), "[88,4,6,61]\n");
+    let source = "extern void invoke(func()->void callback);int count(int n){return n+1;}int total=count(2);void probe(){print(total);}invoke(probe);";
+    let config = settings("bare", "");
+    let built = compile_source(
+        source,
+        &config,
+        ServiceOptions {
+            preserve_root_exports: false,
+            ..ServiceOptions::default()
+        },
+    )
+    .unwrap();
+    let code = built.javascript(Objective::Raw).unwrap().javascript().to_string();
+    assert_eq!(roots(&code).1, 0, "{code}");
+}

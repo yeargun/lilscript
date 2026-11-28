@@ -173,10 +173,22 @@ impl<'a> Output<'a> {
         let mut budget = self.budget.borrow_mut();
         let nodes = self.module.expressions.len() + self.module.regions.len();
         budget.work(WorkKind::Analysis, nodes as u64)?;
+        // The printer's `var` column: the module's print forms, or the same
+        // proof the printer makes when it forms them for one render.
+        let computed;
+        let var_roots: &[bool] = match &self.module.print_forms {
+            Some(forms) => &forms.var_roots,
+            None if super::print::private_root(self.format) => {
+                computed = self.module.dead_zone_free_roots(&mut budget)?;
+                &computed
+            }
+            None => &[],
+        };
         Ok(super::admission::digest(
             self.module,
             self.hosts,
             self.format,
+            var_roots,
         ))
     }
 

@@ -21,9 +21,10 @@ const WORK: u64 = 200_000_000;
 const MEMORY: u64 = 128_000_000;
 const CODECS: [Objective; 3] = [Objective::Raw, Objective::Gzip, Objective::Brotli];
 const STYLES: [Style; 3] = [Style::Global, Style::Scoped, Style::Source];
-// `+2-1` rather than `+1`: this spelling keeps a real codec crossover (the
-// scoped naming wins gzip, the global one Brotli), which these tests need.
-const BYTE: &str = "export int byte(int value){return(value&255)+1;}";
+// The local `lowByte` and `1+lowByte` are spelled so the output keeps a real codec
+// crossover (the scoped naming wins gzip, the global one Brotli), which these
+// tests need. Re-tune the spelling when printing changes the bytes.
+const BYTE: &str = "export int byte(int value){int lowByte=value&255;return 1+lowByte;}";
 const FACTORY: &str = include_str!("fixtures/value-placement/representation-composition.lil");
 const FACTORY_SETUP: &str =
     include_str!("fixtures/value-placement/representation-composition.setup.js");

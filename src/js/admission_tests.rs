@@ -99,13 +99,13 @@ fn a_printed_tree_is_admitted() {
     let text = printed(&module);
     assert!(text.contains("(1+2)*3"), "{text}");
     admit(
-        &digest(&module, None, crate::config::JavaScriptFormat::Bare),
+        &digest(&module, None, crate::config::JavaScriptFormat::Bare, &[]),
         &text,
         false,
     )
     .unwrap();
     admit(
-        &digest(&module, None, crate::config::JavaScriptFormat::Bare),
+        &digest(&module, None, crate::config::JavaScriptFormat::Bare, &[]),
         &text,
         true,
     )
@@ -117,7 +117,7 @@ fn private_frame_is_part_of_independently_admitted_structure() {
     let module = program(2);
     let bare = printed(&module);
     let wrapped = format!("(()=>{{{bare}}})();");
-    let expected = digest(&module, None, crate::config::JavaScriptFormat::Iife);
+    let expected = digest(&module, None, crate::config::JavaScriptFormat::Iife, &[]);
     admit(&expected, &wrapped, false).unwrap();
     assert!(admit(&expected, &bare, false).is_err());
     // Replacing the arrow changes lexical this/arguments semantics.
@@ -133,7 +133,7 @@ fn private_frame_is_part_of_independently_admitted_structure() {
 #[test]
 fn a_misprinted_tree_is_refused() {
     let module = program(2);
-    let expected = digest(&module, None, crate::config::JavaScriptFormat::Bare);
+    let expected = digest(&module, None, crate::config::JavaScriptFormat::Bare, &[]);
     // Another structure printed: the second statement left the `if`.
     let moved = printed(&program(1));
     let refusal = admit(&expected, &moved, false).unwrap_err();
@@ -163,7 +163,7 @@ fn every_module_the_printer_spells_differently_is_one_structure() {
         })
         .unwrap();
     admit(
-        &digest(&module, None, crate::config::JavaScriptFormat::Bare),
+        &digest(&module, None, crate::config::JavaScriptFormat::Bare, &[]),
         &text,
         false,
     )
@@ -173,11 +173,11 @@ fn every_module_the_printer_spells_differently_is_one_structure() {
 #[test]
 fn d1_each_planned_file_refuses_a_different_statement_partition() {
     let module = program(2);
-    let first = planned_core_digest(&module, &[0, 1], &[], &[], false, false, false, false);
+    let first = planned_core_digest(&module, &[0, 1], &[], &[], false, false, false, false, &[]);
     admit(&first, "f();if(c){g();h();}", true).unwrap();
     assert!(admit(&first, "f();if(c){g()}h();", true).is_err());
     assert!(admit(&first, "f();", true).is_err());
-    let second = planned_core_digest(&module, &[2], &[], &[], false, false, false, false);
+    let second = planned_core_digest(&module, &[2], &[], &[], false, false, false, false, &[]);
     admit(&second, "k((1+2)*3,true,void 0);", true).unwrap();
     assert!(admit(&second, "k(1+2*3,true,void 0);", true).is_err());
 }

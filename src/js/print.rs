@@ -172,6 +172,7 @@ pub(super) fn render_with_literals_admitted(
         inline: None,
         inline_module: None,
         local_names: &[],
+        var_roots: private_root(format),
     };
     let wrapped = format == crate::config::JavaScriptFormat::Iife;
     if wrapped {
@@ -216,6 +217,14 @@ pub(super) fn render_with_literals_admitted(
     drop(forms);
     phase.finish_retained().map_err(PrintError::Admission)?;
     Ok(text)
+}
+
+/// Whether the container gives the root statements a scope of their own:
+/// an ES module, or a CommonJS, IIFE or UMD function frame. Unwrapped code
+/// may run as a classic script, whose root `var` would be a global property.
+pub(super) fn private_root(format: crate::config::JavaScriptFormat) -> bool {
+    use crate::config::JavaScriptFormat::*;
+    matches!(format, Esm | Cjs | Iife | Umd)
 }
 
 /// Whether an import's source is a host module the output carries.
@@ -435,6 +444,10 @@ struct Printer<'a, 'budget, 'ledger> {
     /// The first link of the optional chain being printed (`forms.optional`):
     /// that member prints `?.` instead of `.`.
     optional_link: Option<ExprId>,
+    /// The root scope is private to this program (a module or a function
+    /// frame, never a classic script's global scope): a root `let` that
+    /// never meets its temporal dead zone prints as `var`.
+    var_roots: bool,
 }
 
 /// Host property names a generated private spelling never takes: protocol
@@ -2122,16 +2135,19 @@ impl<'a> Printer<'a, '_, '_> {
             }
             let last = index + 1 == statements.len();
             if let Statement::Let { binding, value } = statement {
-                self.text(if declaring { "," } else { "let " });
+                let root = id == self.module.root;
+                let keyword = self.declaration_keyword(*binding, root);
+                self.text(if declaring { "," } else { keyword });
                 self.text(self.local(*binding));
                 if let Some(value) = value {
                     self.text("=");
-                    if id == self.module.root {
+                    if root {
                         self.root_call_annotation(index, *value);
                     }
                     self.expression_with_name(*value, 2, InferredName::Known(self.local(*binding)));
                 }
-                declaring = matches!(statements.get(index + 1), Some(Statement::Let { .. }));
+                declaring = matches!(statements.get(index + 1), Some(Statement::Let { binding: next, .. })
+                    if self.declaration_keyword(*next, root) == keyword);
                 if !declaring && !(last && closing) {
                     self.text(";");
                 }
@@ -2161,7 +2177,8 @@ impl<'a> Printer<'a, '_, '_> {
                 continue;
             }
             if let Statement::Let { binding, value } = &statements[index] {
-                self.text(if declaring { "," } else { "let " });
+                let keyword = self.declaration_keyword(*binding, true);
+                self.text(if declaring { "," } else { keyword });
                 self.text(self.local(*binding));
                 if let Some(value) = value {
                     self.text("=");
@@ -2169,7 +2186,8 @@ impl<'a> Printer<'a, '_, '_> {
                     self.expression_with_name(*value, 2, InferredName::Known(self.local(*binding)));
                 }
                 declaring = order.peek().is_some_and(|&next| {
-                    matches!(statements[next], Statement::Let { .. })
+                    matches!(statements[next], Statement::Let { binding: next, .. }
+                        if self.declaration_keyword(next, true) == keyword)
                         && !(self.inline_module.is_some()
                             && inline::hoisted(self.module, &statements[next]).is_some())
                 });
@@ -2182,6 +2200,22 @@ impl<'a> Printer<'a, '_, '_> {
             self.statement(&statements[index], false);
         }
         self.output.mark(None);
+    }
+
+    /// The keyword opening a declaration list at `binding`: `var` for a
+    /// root binding that never meets its temporal dead zone in a private
+    /// root scope (V8 checks a module `let` for its hole on every access
+    /// from a closure; a `var` has none), `let` otherwise.
+    fn declaration_keyword(&self, binding: BindingId, root: bool) -> &'static str {
+        if root
+            && self.var_roots
+            && self.inline_module.is_none()
+            && self.forms.var_roots.get(binding.index()).copied().unwrap_or(false)
+        {
+            "var "
+        } else {
+            "let "
+        }
     }
 
     /// One statement; with `closing`, a following `}` implies its `;`.

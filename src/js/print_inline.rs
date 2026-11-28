@@ -250,6 +250,11 @@ fn core_statements(
         printer.container.is_some_and(|view| view.strict),
         printer.inline.is_some(),
         source.is_some(),
+        if printer.var_roots {
+            &printer.forms.var_roots
+        } else {
+            &[]
+        },
     );
     let part = files::StructurePart {
         start,

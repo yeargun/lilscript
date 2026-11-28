@@ -2325,7 +2325,7 @@ fn g3_optional_member_preserves_value_calls_and_outer_delete_references() {
     let text = module.render(PrintPolicy::default()).unwrap();
     assert!(text.contains("?."), "{text}");
     assert_eq!(execute(&module,"globalThis.input={method:function(){return this===undefined;}};input.method.leaf=7;globalThis.present=()=>Object.hasOwn(input,'method')&&!Object.hasOwn(input.method,'leaf');",PrintPolicy::default()),"[true,true,true]");
-    let digest = super::admission::digest(&module, None, crate::config::JavaScriptFormat::Bare);
+    let digest = super::admission::digest(&module, None, crate::config::JavaScriptFormat::Bare, &[]);
     let (parsed, _) = crate::admission_parse::parse_canonical(&text, true).unwrap();
     assert_eq!(crate::admission_parse::digest(&parsed), digest);
     let structure = super::verify::verify(&module).unwrap();

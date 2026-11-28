@@ -36,6 +36,9 @@ pub(crate) struct PrintForms {
     pub logical_assignments: Vec<Option<Logical>>,
     /// `Object.assign({},a,…,{k:v})` printed as the spread `{...a,…,k:v}`.
     pub spread: Vec<bool>,
+    /// By binding: a root `let` that never meets its temporal dead zone,
+    /// which a container with a private root scope declares with `var`.
+    pub var_roots: Vec<bool>,
 }
 impl PrintForms {
     pub(super) fn clone_in(
@@ -57,6 +60,7 @@ impl PrintForms {
             optional: budget.copy_slice(Retained, &self.optional)?,
             logical_assignments: budget.copy_slice(Retained, &self.logical_assignments)?,
             spread: budget.copy_slice(Retained, &self.spread)?,
+            var_roots: budget.copy_slice(Retained, &self.var_roots)?,
         })
     }
 
@@ -69,6 +73,7 @@ impl PrintForms {
             + self.logical_assignments.len() * std::mem::size_of::<Option<Logical>>()
             + self.quotes.len()
             + self.spread.len()
+            + self.var_roots.len()
             + self.defaults.len() * std::mem::size_of::<Defaults>()
             + self
                 .defaults
@@ -95,7 +100,11 @@ impl PrintForms {
             optional: budget.filled(class, module.expressions.len(), None)?,
             logical_assignments: budget.filled(class, module.regions.len(), None)?,
             spread: budget.filled(class, module.expressions.len(), false)?,
+            var_roots: Vec::new(),
         };
+        let free = module.dead_zone_free_roots(budget)?;
+        result.var_roots = budget.copy_slice(class, &free)?;
+        drop(free);
         result
             .defaults
             .resize_with(module.functions.len(), Defaults::default);

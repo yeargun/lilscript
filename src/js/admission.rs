@@ -15,8 +15,14 @@ pub(crate) fn digest(
     module: &Module,
     hosts: Option<(&crate::host_modules::HostDelivery, bool)>,
     format: crate::config::JavaScriptFormat,
+    var_roots: &[bool],
 ) -> StructureDigest {
-    let body = program(module, hosts);
+    let var_roots = if super::print::private_root(format) {
+        var_roots
+    } else {
+        &[]
+    };
+    let body = program(module, hosts, var_roots);
     if format == crate::config::JavaScriptFormat::Iife {
         let function = CanonFunction {
             arrow: true,
@@ -48,6 +54,7 @@ fn hosted(hosts: Option<&crate::host_modules::HostDelivery>, import: &Import) ->
 pub(crate) fn program(
     module: &Module,
     hosts: Option<(&crate::host_modules::HostDelivery, bool)>,
+    var_roots: &[bool],
 ) -> Vec<Canon> {
     let hosts = hosts.map(|(hosts, _)| hosts);
     let mut out = Vec::new();
@@ -84,6 +91,9 @@ pub(crate) fn program(
         inline_loads: false,
     };
     for statement in &module.regions[module.root.index()].statements {
+        if declares_var(var_roots, statement) {
+            out.push(Canon::Other("var-or-const"));
+        }
         out.push(walk.statement(statement));
     }
     if !module.exports.is_empty() {
@@ -103,6 +113,15 @@ struct Walk<'a> {
     inline_loads: bool,
 }
 
+/// Whether the printer declares this root statement with `var`: `var_roots`
+/// is the printer's column (`PrintForms::var_roots`), empty where the root
+/// scope is not private. The parse reads a `var` declarator as a kind marker
+/// before its `let` form.
+fn declares_var(var_roots: &[bool], statement: &Statement) -> bool {
+    matches!(statement, Statement::Let { binding, .. }
+        if var_roots.get(binding.index()).copied().unwrap_or(false))
+}
+
 /// A planned file's source-owned statements, independently of wrapper text.
 /// Import reads and lazy links are part of its explicit delivery recipe.
 pub(super) fn planned_core_digest(
@@ -114,6 +133,7 @@ pub(super) fn planned_core_digest(
     module_root: bool,
     inline_loads: bool,
     hoist: bool,
+    var_roots: &[bool],
 ) -> StructureDigest {
     let walk = Walk {
         module,
@@ -128,25 +148,34 @@ pub(super) fn planned_core_digest(
     admission_parse::digest(&admission_parse::statement_list(
         statements
             .iter()
-            .map(|&index| {
+            .flat_map(|&index| {
                 let statement = &root[index as usize];
-                if hoist {
-                    if let Statement::Let {
-                        binding,
-                        value: Some(value),
-                    } = *statement
-                    {
-                        if module.settled.get(binding.index()).copied().flatten() == Some(0) {
-                            if let Expr::Function(function) = module.expressions[value.index()] {
-                                return walk.statement(&Statement::Function { binding, function });
-                            }
-                        }
-                    }
-                }
-                walk.statement(statement)
+                // Activations (`hoist`) never declare `var` (`var_roots`).
+                let marker = (!hoist && declares_var(var_roots, statement))
+                    .then_some(Canon::Other("var-or-const"));
+                marker.into_iter().chain(std::iter::once(planned_statement(
+                    &walk, module, statement, hoist,
+                )))
             })
             .collect(),
     ))
+}
+
+fn planned_statement(walk: &Walk<'_>, module: &Module, statement: &Statement, hoist: bool) -> Canon {
+    if hoist {
+        if let Statement::Let {
+            binding,
+            value: Some(value),
+        } = *statement
+        {
+            if module.settled.get(binding.index()).copied().flatten() == Some(0) {
+                if let Expr::Function(function) = module.expressions[value.index()] {
+                    return walk.statement(&Statement::Function { binding, function });
+                }
+            }
+        }
+    }
+    walk.statement(statement)
 }
 
 fn unary(op: Unary) -> &'static str {
