@@ -216,7 +216,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut config = parsed.config;
     if let Some(level) = args.level {
-        config.javascript.optimization_level = level;
+        config.effort.level = level;
     }
     let options = ServiceOptions {
         target: if args.mode == Mode::Native {
