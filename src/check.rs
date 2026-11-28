@@ -37,8 +37,8 @@ pub(crate) mod type_payload;
 pub(crate) mod type_relation;
 pub(crate) mod type_substitution;
 pub use modules::{
-    analyze_modules, CheckedModules, InterfaceTarget, ModuleCheckError, ModuleExport, ModuleImport,
-    ModuleInterface,
+    analyze_modules, collect_module_diagnostics, CheckedModules, InterfaceTarget, ModuleCheckError,
+    ModuleExport, ModuleImport, ModuleInterface,
 };
 pub(crate) use modules::{analyze_modules_cached, AdmittedModuleCheckError, ElaborationCache};
 pub(crate) use modules::{with_analyzed_modules, with_analyzed_modules_with_contract};
@@ -504,7 +504,9 @@ impl fmt::Display for Type<'_> {
             Self::Null => f.write_str("null"),
             Self::Void => f.write_str("void"),
             Self::Array(element) => match element.as_ref() {
-                Self::Union(_) | Self::Intersection(_) => write!(f, "({element})[]"),
+                Self::Union(_) | Self::Intersection(_) | Self::Function(_) => {
+                    write!(f, "({element})[]")
+                }
                 _ => write!(f, "{element}[]"),
             },
             Self::Record(value) => write!(f, "Record<{value}>"),
@@ -818,7 +820,7 @@ impl NominalId {
     }
 
     /// The index in this identity's own registry.
-    pub(crate) fn index(self) -> usize {
+    pub fn index(self) -> usize {
         ((self.0.get() - 1) / 4) as usize
     }
     pub fn kind(self) -> NominalKind {
@@ -2764,6 +2766,78 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         let result = self.analyze_module_items(program);
         self.leave_body();
         result
+    }
+
+    /// Analyze every item in `program`, recording semantic errors and restoring
+    /// stack state after each failing item so multi-error diagnostics report
+    /// all independent errors in one pass instead of halting at the first.
+    fn analyze_items_collecting(
+        &mut self,
+        program: &Program<'ast, 'src>,
+        errors: &mut Vec<CheckError>,
+    ) -> Result<(), AllocationError> {
+        if let Err(err) = self.enter_body(assignments::Assigned::module(program)) {
+            match err {
+                AdmittedCheckError::Semantic(e) => {
+                    errors.push(e);
+                    return Ok(());
+                }
+                AdmittedCheckError::Resources(r) => return Err(r),
+            }
+        }
+        let saved_scopes = self.scopes.len();
+        let saved_narrowings = self.narrowings.len();
+        let saved_returns = self.return_contexts.len();
+        let saved_type_params = self.type_parameter_scopes.len();
+        let saved_bodies = self.bodies.len();
+        let saved_narrowing_bases = self.narrowing_bases.len();
+        let saved_unassigned = self.unassigned.len();
+        let saved_init_symbols = self.initializing_symbols.len();
+        let saved_loop = self.loop_depth;
+        let saved_async = self.async_depth;
+        let saved_callable = self.callable_depth;
+        let saved_cond = self.conditional_assignments;
+        let saved_defaults = self.parameter_defaults;
+
+        for item in program.items {
+            let outcome = match item {
+                Item::Enum(_) | Item::Struct(_) | Item::ExternGlobal(_) => Ok(()),
+                Item::Class(class) => self.analyze_class(class),
+                Item::ExternClass(class) => self.analyze_extern_class_defaults(class),
+                Item::Function(function) => self.analyze_function(function, None),
+                Item::Extern(extern_decl) => self.analyze_extern_defaults(extern_decl),
+                Item::Stmt(statement) => self.analyze_stmt(statement),
+            };
+            if let Err(err) = outcome {
+                match err {
+                    AdmittedCheckError::Semantic(e) => {
+                        errors.push(e);
+                        self.scopes.truncate(saved_scopes);
+                        self.narrowings.truncate(saved_narrowings);
+                        self.return_contexts.truncate(saved_returns);
+                        self.type_parameter_scopes.truncate(saved_type_params);
+                        self.bodies.truncate(saved_bodies);
+                        self.narrowing_bases.truncate(saved_narrowing_bases);
+                        self.unassigned.truncate(saved_unassigned);
+                        self.initializing_symbols.truncate(saved_init_symbols);
+                        self.loop_depth = saved_loop;
+                        self.async_depth = saved_async;
+                        self.callable_depth = saved_callable;
+                        self.conditional_assignments = saved_cond;
+                        self.parameter_defaults = saved_defaults;
+                        self.initializing = None;
+                        self.pending_references = false;
+                        self.current_reference_formals = false;
+                    }
+                    AdmittedCheckError::Resources(r) => {
+                        self.leave_body();
+                        return Err(r);
+                    }
+                }
+            }
+        }
+        self.leave_body();
+        Ok(())
     }
 
     fn analyze_module_items(

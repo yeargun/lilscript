@@ -146,6 +146,23 @@ impl<'a> GraphClient<'a> {
                     }
                 }
                 Err(error) => {
+                    // Collect multi-error semantic diagnostics when available so
+                    // open editors see every independent error in one pass.
+                    let multi = self
+                        .session
+                        .check_diagnostics(&entries, &overrides, &loaded.config)
+                        .ok()
+                        .filter(|list| !list.is_empty());
+                    let mut by_path = BTreeMap::<PathBuf, Vec<Value>>::new();
+                    if let Some(errors) = multi {
+                        for err in errors {
+                            let canonical = PathBuf::from(&err.path)
+                                .canonicalize()
+                                .unwrap_or_else(|_| PathBuf::from(&err.path));
+                            let diag = error_diagnostic(&err.source, err.span, err.message);
+                            by_path.entry(canonical).or_default().push(diag);
+                        }
+                    }
                     // Report on each open document belonging to this configured
                     // graph, so a dependency's error cannot leave stale success.
                     for (other_uri, other) in documents {
@@ -160,12 +177,15 @@ impl<'a> GraphClient<'a> {
                             },
                         );
                         if same {
-                            publish(
-                                connection,
-                                other_uri,
-                                other,
-                                vec![compiler_diagnostic(Some(&other_path), &other.text, &error)],
-                            )?;
+                            let canonical = other_path
+                                .canonicalize()
+                                .unwrap_or_else(|_| other_path.clone());
+                            let list = if !by_path.is_empty() {
+                                by_path.get(&canonical).cloned().unwrap_or_default()
+                            } else {
+                                vec![compiler_diagnostic(Some(&other_path), &other.text, &error)]
+                            };
+                            publish(connection, other_uri, other, list)?;
                         }
                     }
                 }
@@ -243,6 +263,199 @@ impl<'a> GraphClient<'a> {
         } else {
             hover_result(params, documents)
         }
+    }
+
+    pub fn definition(&mut self, params: &Value, documents: &HashMap<String, Document>) -> Value {
+        let Some((document, line, character)) = document_position(params, documents) else {
+            return Value::Null;
+        };
+        let Some((word, span)) = byte_offset(&document.text, line, character)
+            .and_then(|offset| word_at(&document.text, offset))
+        else {
+            return Value::Null;
+        };
+        let open_uris = document_uris(documents);
+        self.inspect(
+            request_uri(params).unwrap_or(""),
+            documents,
+            |checked, module| {
+                let target = if let Some(symbol_id) = symbol_at(checked, module, span) {
+                    let symbol = &checked.semantics.symbols()[symbol_id.0 as usize];
+                    let owner = checked.semantics.symbol_module(symbol_id).unwrap_or(module);
+                    Some((owner, symbol.span))
+                } else {
+                    let view = checked.semantics.view(module)?;
+                    let nominal = view.type_binding(word)?;
+                    let owner = checked.semantics.nominal_module(nominal).unwrap_or(module);
+                    let decl_span = match nominal.kind() {
+                        lilscript::check::NominalKind::Class => {
+                            checked.semantics.classes()[nominal.index()].span
+                        }
+                        lilscript::check::NominalKind::Struct => {
+                            checked.semantics.structs()[nominal.index()].span
+                        }
+                        lilscript::check::NominalKind::Enum => {
+                            checked.semantics.enums()[nominal.index()].span
+                        }
+                    };
+                    Some((owner, decl_span))
+                }?;
+                let input = &checked.modules.modules[target.0];
+                let uri = open_uris
+                    .get(&input.path)
+                    .map(|uri| (*uri).to_owned())
+                    .unwrap_or_else(|| path_uri(&input.path));
+                Some(json!({
+                    "uri": uri,
+                    "range": span_range(input.source, target.1)
+                }))
+            },
+        )
+        .ok()
+        .flatten()
+        .flatten()
+        .unwrap_or(Value::Null)
+    }
+
+    pub fn signature_help(
+        &mut self,
+        params: &Value,
+        documents: &HashMap<String, Document>,
+    ) -> Value {
+        let Some((document, line, character)) = document_position(params, documents) else {
+            return Value::Null;
+        };
+        let Some(offset) = byte_offset(&document.text, line, character) else {
+            return Value::Null;
+        };
+        let Some((callee_span, active_param)) = enclosing_call_callee(&document.text, offset)
+        else {
+            return Value::Null;
+        };
+        self.inspect(
+            request_uri(params).unwrap_or(""),
+            documents,
+            |checked, module| {
+                let view = checked.semantics.view(module)?;
+                let mut ty = None;
+                lilscript::ast_walk::each_identifier(&checked.syntax[module], &mut |ident| {
+                    if ident.span == callee_span {
+                        ty = view
+                            .binding_type(ident.id)
+                            .or_else(|| {
+                                view.identifier_symbol(ident.id)
+                                    .map(|s| &checked.semantics.symbols()[s.0 as usize].ty)
+                            })
+                            .or(ty);
+                    }
+                });
+                let lilscript::Type::Function(func) = ty? else {
+                    return None;
+                };
+                let callee = &document.text[callee_span.start..callee_span.end];
+                let param_labels: Vec<String> = func
+                    .params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let rest = if p.rest { "..." } else { "" };
+                        let opt = if p.optional { "?" } else { "" };
+                        format!("{rest}{} p{i}{opt}", p.ty)
+                    })
+                    .collect();
+                let label = format!(
+                    "{callee}({}) -> {}",
+                    param_labels.join(", "),
+                    func.return_type
+                );
+                let parameters: Vec<Value> =
+                    param_labels.iter().map(|p| json!({ "label": p })).collect();
+                let active = if parameters.is_empty() {
+                    0
+                } else {
+                    active_param.min(parameters.len() - 1)
+                };
+                Some(json!({
+                    "signatures": [{
+                        "label": label,
+                        "parameters": parameters,
+                    }],
+                    "activeSignature": 0,
+                    "activeParameter": active,
+                }))
+            },
+        )
+        .ok()
+        .flatten()
+        .flatten()
+        .unwrap_or(Value::Null)
+    }
+
+    pub fn workspace_symbols(
+        &mut self,
+        params: &Value,
+        documents: &HashMap<String, Document>,
+    ) -> Value {
+        let query = params
+            .get("query")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let Some(anchor_uri) = documents.keys().min().cloned() else {
+            return json!([]);
+        };
+        let open_uris = document_uris(documents);
+        self.inspect(&anchor_uri, documents, |checked, _| {
+            let mut results = Vec::new();
+            let mut push = |name: &str, kind: u32, module_id: usize, span: Span| {
+                if !query.is_empty() && !name.to_ascii_lowercase().contains(&query) {
+                    return;
+                }
+                let Some(input) = checked.modules.modules.get(module_id) else {
+                    return;
+                };
+                let uri = open_uris
+                    .get(&input.path)
+                    .map(|uri| (*uri).to_owned())
+                    .unwrap_or_else(|| path_uri(&input.path));
+                results.push(json!({
+                    "name": name,
+                    "kind": kind,
+                    "location": {
+                        "uri": uri,
+                        "range": span_range(input.source, span),
+                    }
+                }));
+            };
+            for sym in checked.semantics.symbols() {
+                if let Some(owner) = checked.semantics.symbol_module(sym.id) {
+                    let kind = match &sym.ty {
+                        lilscript::Type::Function(_) => 12, // Function
+                        _ => 13,                            // Variable
+                    };
+                    push(sym.name, kind, owner, sym.span);
+                }
+            }
+            for cls in checked.semantics.classes() {
+                if let Some(owner) = cls.module {
+                    push(cls.name, 5, owner, cls.span); // Class
+                }
+            }
+            for st in checked.semantics.structs() {
+                if let Some(owner) = st.module {
+                    push(st.declaration.name, 23, owner, st.span); // Struct
+                }
+            }
+            for en in checked.semantics.enums() {
+                if let Some(owner) = en.module {
+                    push(en.name, 10, owner, en.span); // Enum
+                }
+            }
+            Value::Array(results)
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| json!([]))
     }
 
     pub fn references(&mut self, params: &Value, documents: &HashMap<String, Document>) -> Value {
@@ -390,6 +603,46 @@ fn symbol_at(
         }
     });
     result
+}
+
+/// Scan backwards from `offset` to find the enclosing `callee(...)` call and
+/// zero-based comma count (`activeParameter`) for `textDocument/signatureHelp`.
+fn enclosing_call_callee(source: &str, offset: usize) -> Option<(Span, usize)> {
+    let bytes = source.as_bytes();
+    let mut i = offset.min(bytes.len());
+    let mut depth = 0usize;
+    let mut commas = 0usize;
+    while i > 0 {
+        i -= 1;
+        match bytes[i] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' => {
+                if depth == 0 {
+                    let mut end = i;
+                    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+                        end -= 1;
+                    }
+                    let mut start = end;
+                    while start > 0
+                        && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_')
+                    {
+                        start -= 1;
+                    }
+                    if start < end {
+                        return Some((Span::new(start, end), commas));
+                    }
+                    return None;
+                }
+                depth -= 1;
+            }
+            b'[' | b'{' => {
+                depth = depth.saturating_sub(1);
+            }
+            b',' if depth == 0 => commas += 1,
+            _ => {}
+        }
+    }
+    None
 }
 fn path_uri(path: &Path) -> String {
     let mut uri = String::from("file://");
@@ -599,5 +852,65 @@ mod tests {
             .unwrap();
         let restored = client.receiver.try_iter().collect::<Vec<_>>();
         assert!(restored.iter().any(|message|matches!(message,Message::Notification(note) if note.params["uri"]==work.root && note.params["diagnostics"].as_array().unwrap().is_empty())),"{restored:?}");
+    }
+
+    #[test]
+    fn d5_definition_signature_help_workspace_symbols_and_multi_error_diagnostics() {
+        let mut work = Work::new("d5-nav");
+        let arena = Bump::new();
+        let mut graph = GraphClient::new(&arena);
+
+        // Cross-file go-to-definition from imported alias `added` -> `helper.lil`
+        let def_params = work.params(&work.root, "added");
+        let def = graph.definition(&def_params, &work.documents);
+        assert_eq!(def["uri"], work.helper, "{def}");
+
+        // Signature help inside `added(3)`
+        let call_offset =
+            work.documents[&work.root].text.find("added(3)").unwrap() + "added(".len();
+        let sig_params = json!({
+            "textDocument": { "uri": work.root },
+            "position": position_at(&work.documents[&work.root].text, call_offset),
+        });
+        let sig = graph.signature_help(&sig_params, &work.documents);
+        assert!(
+            sig["signatures"][0]["label"]
+                .as_str()
+                .unwrap()
+                .contains("added(int p0) -> int"),
+            "{sig}"
+        );
+        assert_eq!(sig["activeParameter"], 0);
+
+        // Workspace symbols search across modules
+        let syms = graph.workspace_symbols(&json!({ "query": "plus" }), &work.documents);
+        let syms = syms.as_array().unwrap();
+        assert!(
+            syms.iter()
+                .any(|s| s["name"] == "plus" && s["location"]["uri"] == work.helper),
+            "{syms:?}"
+        );
+
+        // Multi-error diagnostics publish ALL independent semantic errors in one pass
+        work.documents.get_mut(&work.root).unwrap().text =
+            "import {plus as added} from \"./helper\";\nexport int bad1(){return \"no\";}\nexport string bad2(){return 123;}\n"
+                .into();
+        let (server, client) = Connection::memory();
+        graph.publish(&server, &work.documents, &work.root).unwrap();
+        let notes = client.receiver.try_iter().collect::<Vec<_>>();
+        let root_diags = notes
+            .iter()
+            .find_map(|msg| match msg {
+                Message::Notification(n) if n.params["uri"] == work.root => {
+                    n.params["diagnostics"].as_array().cloned()
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            root_diags.len(),
+            2,
+            "expected both independent errors published together: {root_diags:?}"
+        );
     }
 }

@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
+import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const options = parseArguments(process.argv.slice(2));
@@ -75,10 +76,16 @@ function lilscriptPlugin(options) {
   const ownerDependencies = new Map();
   const entryUrl = `/${path.relative(options.root, options.entry).split(path.sep).join("/")}`;
   const entryRequest = options.command === "dev" ? `${entryUrl}?import` : entryUrl;
+  const worker = options.command === "dev" ? createCompilerWorker(options) : null;
 
   return {
     name: "lilpack:lilscript",
     enforce: "pre",
+
+    configureServer(server) {
+      if (!worker) return;
+      server.httpServer?.once("close", () => worker.close());
+    },
 
     transformIndexHtml: {
       order: "pre",
@@ -102,16 +109,25 @@ function lilscriptPlugin(options) {
       },
     },
 
-    transform(_source, id) {
+    async transform(_source, id) {
       const file = cleanModuleId(id);
       if (path.extname(file) !== ".lil") return null;
+
+      if (worker) {
+        const compiled = await worker.compileDev(file);
+        const dependencies = compiled.dependencies.map(normalizeFile);
+        trackDependencies(file, dependencies, ownerDependencies, dependencyOwners);
+        for (const dependency of dependencies) this.addWatchFile(dependency);
+        let { code, map } = extractInlineSourceMap(compiled.code);
+        code = addHotBoundary(code);
+        return { code, map };
+      }
 
       const dependencies = compilerDependencies(file, options);
       trackDependencies(file, dependencies, ownerDependencies, dependencyOwners);
       for (const dependency of dependencies) this.addWatchFile(dependency);
 
       let { code, map } = compileLilscript(file, options);
-      if (options.command === "dev") code = addHotBoundary(code);
       return { code, map };
     },
 
@@ -137,6 +153,109 @@ function lilscriptPlugin(options) {
       }
       return [...affected];
     },
+  };
+}
+
+function createCompilerWorker(options) {
+  let child = null;
+  let rl = null;
+  let nextId = 1;
+  let closed = false;
+  const pending = new Map();
+
+  function rejectAll(error) {
+    for (const { reject } of pending.values()) reject(error);
+    pending.clear();
+  }
+
+  function ensureRunning() {
+    if (child && !child.killed) return;
+    child = spawn(options.compiler, ["--server"], {
+      cwd: options.root,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+    rl.on("line", (line) => {
+      if (!line.trim()) return;
+      let response;
+      try {
+        response = JSON.parse(line);
+      } catch {
+        return;
+      }
+      const entry = pending.get(response.id);
+      if (!entry) return;
+      pending.delete(response.id);
+      if (response.ok) {
+        entry.resolve(response);
+      } else {
+        entry.reject(new Error((response.error || "Lilscript compilation failed").trim()));
+      }
+    });
+    child.on("error", (error) => {
+      child = null;
+      rl?.close();
+      rl = null;
+      rejectAll(new Error(`failed to run Lilscript server: ${error.message}`));
+    });
+    child.on("exit", (code) => {
+      child = null;
+      rl?.close();
+      rl = null;
+      if (!closed && pending.size > 0) {
+        rejectAll(
+          new Error(
+            (stderr || `Lilscript server exited unexpectedly with status ${code}`).trim(),
+          ),
+        );
+      }
+    });
+  }
+
+  function close() {
+    closed = true;
+    if (!child) return;
+    const proc = child;
+    child = null;
+    rl?.close();
+    rl = null;
+    try {
+      proc.stdin.end('{"op":"shutdown"}\n');
+    } catch {
+      // ignore broken pipe on shutdown
+    }
+    proc.kill("SIGTERM");
+  }
+
+  process.once("exit", close);
+
+  return {
+    compileDev(file) {
+      ensureRunning();
+      const id = nextId++;
+      const payload = JSON.stringify({
+        id,
+        op: "compile_dev",
+        path: file,
+        config: options.config ?? null,
+        source_maps: true,
+      });
+      return new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+        child.stdin.write(`${payload}\n`, (error) => {
+          if (error) {
+            pending.delete(id);
+            reject(error);
+          }
+        });
+      });
+    },
+    close,
   };
 }
 

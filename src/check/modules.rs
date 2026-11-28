@@ -95,6 +95,15 @@ impl<'ast, 'src> CheckedModules<'ast, 'src> {
     pub fn symbols(&self) -> &[Symbol<'src>] {
         &self.declarations.symbols
     }
+    pub fn structs(&self) -> &[StructInfo<'src>] {
+        &self.declarations.structs
+    }
+    pub fn classes(&self) -> &[ClassInfo<'src>] {
+        &self.declarations.classes
+    }
+    pub fn enums(&self) -> &[EnumInfo<'src>] {
+        &self.declarations.enums
+    }
     pub fn symbol_module(&self, symbol: SymbolId) -> Option<ModuleId> {
         self.declarations
             .symbol_modules
@@ -138,6 +147,108 @@ fn error(module: ModuleId, span: Span, message: impl Into<String>) -> ModuleChec
         module,
         error: CheckError::new(span, message),
     }
+}
+
+/// Collect all semantic diagnostics across every module in `modules`,
+/// continuing past per-item body errors so IDEs and coding agents see every
+/// independent error in one pass.
+pub fn collect_module_diagnostics<'ast, 'src, S>(
+    programs: &[Program<'ast, 'src>],
+    modules: &ModuleSet<S>,
+    contract: crate::config::LanguageConfig,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<Vec<ModuleCheckError>, AllocationError> {
+    let mut graph = match graph_phase(programs, modules, budget) {
+        Ok(graph) => graph,
+        Err(AdmittedModuleCheckError {
+            module,
+            error: AdmittedCheckError::Semantic(error),
+        }) => return Ok(vec![ModuleCheckError { module, error }]),
+        Err(AdmittedModuleCheckError {
+            error: AdmittedCheckError::Resources(error),
+            ..
+        }) => return Err(error),
+    };
+    graph.checked.declarations.source_contract = contract;
+    let declared = match declaration_phase(programs, graph, budget) {
+        Ok(declared) => declared,
+        Err(AdmittedModuleCheckError {
+            module,
+            error: AdmittedCheckError::Semantic(error),
+        }) => return Ok(vec![ModuleCheckError { module, error }]),
+        Err(AdmittedModuleCheckError {
+            error: AdmittedCheckError::Resources(error),
+            ..
+        }) => return Err(error),
+    };
+    let schemas = match schema_phase(programs, declared, budget) {
+        Ok(schemas) => schemas,
+        Err(AdmittedModuleCheckError {
+            module,
+            error: AdmittedCheckError::Semantic(error),
+        }) => return Ok(vec![ModuleCheckError { module, error }]),
+        Err(AdmittedModuleCheckError {
+            error: AdmittedCheckError::Resources(error),
+            ..
+        }) => return Err(error),
+    };
+    let signatures = match signature_phase(programs, modules, schemas, budget) {
+        Ok(signatures) => signatures,
+        Err(AdmittedModuleCheckError {
+            module,
+            error: AdmittedCheckError::Semantic(error),
+        }) => return Ok(vec![ModuleCheckError { module, error }]),
+        Err(AdmittedModuleCheckError {
+            error: AdmittedCheckError::Resources(error),
+            ..
+        }) => return Err(error),
+    };
+    let SignaturePhase {
+        mut checked,
+        mut initialization,
+        mut scopes,
+        ..
+    } = signatures;
+    let mut all_errors = Vec::new();
+    for index in 0..checked.initialization_order.len() {
+        let module = checked.initialization_order[index];
+        let program = &programs[module];
+        let mut analyzer = Analyzer::new(
+            &mut checked.facts[module],
+            &mut checked.declarations,
+            &mut initialization,
+            Some(module),
+            budget,
+        )?;
+        analyzer.scopes[0] = std::mem::take(&mut scopes[module]);
+        for import in program.foreign_imports {
+            for specifier in import.specifiers {
+                if let Some(&symbol) = analyzer.scopes[0].get(specifier.local.name) {
+                    analyzer.record_identifier(specifier.local.id, symbol);
+                    analyzer
+                        .facts
+                        .binding_types
+                        .insert(specifier.local.id, BindingType::Symbol(symbol));
+                }
+            }
+        }
+        for item in program.items {
+            if let Item::Stmt(Stmt::VarDecl(decl, ..)) = item {
+                if !decl.ty.is_auto() {
+                    let symbol = analyzer.facts.identifier_symbols[&decl.name.id];
+                    analyzer
+                        .module_binding_declarations
+                        .insert(decl.name.id, symbol);
+                }
+            }
+        }
+        let mut module_errors = Vec::new();
+        analyzer.analyze_items_collecting(program, &mut module_errors)?;
+        for err in module_errors {
+            all_errors.push(ModuleCheckError { module, error: err });
+        }
+    }
+    Ok(all_errors)
 }
 
 /// Checks original ASTs aligned with canonical discovery identities. Declaration

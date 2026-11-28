@@ -14,6 +14,7 @@ mod compilation_policy_evidence_tests;
 pub mod compression;
 pub mod config;
 pub mod diagnostics;
+pub mod dts;
 pub mod formatter;
 mod host_modules;
 mod identifier_names;

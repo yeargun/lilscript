@@ -3,6 +3,8 @@ use std::io::Write;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
+mod server;
+
 use clap::{Parser, ValueEnum};
 use serde_json::{json, Value};
 
@@ -84,6 +86,12 @@ enum ExplainFormat {
     Json,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum DiagnosticsFormat {
+    Human,
+    Json,
+}
+
 #[derive(Debug, Parser)]
 #[command(name = "lilscript")]
 #[command(version)]
@@ -138,6 +146,18 @@ struct Args {
     /// Check the requested target without searching, writing files or running a C compiler.
     #[arg(long = "check")]
     check_only: bool,
+
+    /// Format for `--check` diagnostics (`human` or `json`).
+    #[arg(long, value_enum, default_value_t = DiagnosticsFormat::Human)]
+    diagnostics: DiagnosticsFormat,
+
+    /// Emit TypeScript `.d.ts` declarations for the entry exports.
+    #[arg(long)]
+    emit_types: bool,
+
+    /// Run a persistent warm stdio JSON-Lines type, navigation, and fast-dev server.
+    #[arg(long)]
+    server: bool,
 
     /// Link caller-owned C with the configured native toolchain, without LilScript checking.
     #[arg(long, requires = "input", conflicts_with_all = ["check_only", "print_dependencies", "entries", "out_dir", "write_choices", "choices", "write_lock"])]
@@ -224,7 +244,9 @@ struct Args {
 fn main() {
     let started = std::time::Instant::now();
     if let Err(error) = run() {
-        eprintln!("{error}");
+        if !error.is_empty() {
+            eprintln!("{error}");
+        }
         std::process::exit(1);
     }
     if let Some(report) = lilscript::timing::report(started.elapsed().as_nanos()) {
@@ -238,6 +260,9 @@ fn run() -> Result<(), String> {
         return Err(
             "error: --backend was removed: there is one compiler; remove the flag".to_string(),
         );
+    }
+    if args.server {
+        return server::run_server();
     }
     if args.codec_jobs.is_some() {
         eprintln!(
@@ -486,8 +511,7 @@ fn run() -> Result<(), String> {
         return print_policy(&args, &loaded, options);
     }
     if args.check_only {
-        return lilscript::check_entries_for_target(&entries, &loaded.config, options)
-            .map_err(|error| render_service_error(&error));
+        return run_check_only(&args, &entries, &loaded.config, options);
     }
     build(&args, &entries, &loaded.config, options)
 }
@@ -670,22 +694,27 @@ fn build(
     match args.target {
         Target::Js | Target::JsModule => {
             if multiple {
-                return write_objective_deliveries(args, entries, config, &result, requested);
-            }
-            let selected = javascript()?;
-            if (selected.layout().is_none()
-                || (args.delegate_bundling && selected.files().len() == 1))
-                && args.out_dir.is_none()
-            {
-                let code = if selected.files().len() == 1 {
-                    selected.files()[0].code.as_str()
-                } else {
-                    selected.javascript()
-                };
-                write_or_print(args.output.as_deref(), code)
+                write_objective_deliveries(args, entries, config, &result, requested)?;
             } else {
-                write_delivery(args, entries, config, &result, selected, primary)
+                let selected = javascript()?;
+                if (selected.layout().is_none()
+                    || (args.delegate_bundling && selected.files().len() == 1))
+                    && args.out_dir.is_none()
+                {
+                    let code = if selected.files().len() == 1 {
+                        selected.files()[0].code.as_str()
+                    } else {
+                        selected.javascript()
+                    };
+                    write_or_print(args.output.as_deref(), code)?;
+                } else {
+                    write_delivery(args, entries, config, &result, selected, primary)?;
+                }
             }
+            if args.emit_types {
+                emit_types_for_entries(args, entries, config, false)?;
+            }
+            Ok(())
         }
         Target::C => {
             if result.native_header().is_some() && args.output.is_none() {
@@ -1657,6 +1686,138 @@ fn print_dependencies(
     Ok(())
 }
 
+fn run_check_only(
+    args: &Args,
+    entries: &[EntrySource],
+    config: &ProjectConfig,
+    options: ServiceOptions,
+) -> Result<(), String> {
+    let arena = bumpalo::Bump::new();
+    let mut session = lilscript::GraphSession::new(&arena);
+    let semantic_result = session.check_diagnostics(entries, &[], config);
+    match args.diagnostics {
+        DiagnosticsFormat::Json => {
+            let diagnostics: Vec<Value> = match semantic_result {
+                Err(error) => vec![server::service_error_diagnostic_json(&error)],
+                Ok(errors) if !errors.is_empty() => errors
+                    .iter()
+                    .map(server::module_error_diagnostic_json)
+                    .collect(),
+                Ok(_) => match lilscript::check_entries_for_target(entries, config, options) {
+                    Ok(()) => Vec::new(),
+                    Err(error) => vec![server::service_error_diagnostic_json(&error)],
+                },
+            };
+            let ok = diagnostics.is_empty();
+            let payload = json!({
+                "ok": ok,
+                "diagnostics": diagnostics,
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?
+            );
+            if !ok {
+                return Err(String::new());
+            }
+            if args.emit_types {
+                emit_types_for_entries(args, entries, config, false)?;
+            }
+            Ok(())
+        }
+        DiagnosticsFormat::Human => {
+            match semantic_result {
+                Err(error) => return Err(render_service_error(&error)),
+                Ok(errors) if !errors.is_empty() => {
+                    let rendered = errors
+                        .iter()
+                        .map(lilscript::render_module_diagnostic)
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    return Err(rendered);
+                }
+                Ok(_) => {}
+            }
+            lilscript::check_entries_for_target(entries, config, options)
+                .map_err(|error| render_service_error(&error))?;
+            if args.emit_types {
+                emit_types_for_entries(args, entries, config, true)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn emit_types_for_entries(
+    args: &Args,
+    entries: &[EntrySource],
+    config: &ProjectConfig,
+    allow_stdout: bool,
+) -> Result<(), String> {
+    let declarations: Vec<(String, String)> =
+        lilscript::with_checked_graph(entries, &[], config, |checked| {
+            checked
+                .modules
+                .root_names
+                .iter()
+                .zip(&checked.modules.roots)
+                .map(|(name, &root_id)| {
+                    (
+                        name.clone(),
+                        lilscript::dts::emit_dts(checked.semantics, root_id),
+                    )
+                })
+                .collect()
+        })
+        .map_err(|error| render_service_error(&error))?;
+
+    if let Some(out_dir) = &args.out_dir {
+        let base = out_dir.join(
+            config
+                .delivery
+                .directory
+                .as_deref()
+                .unwrap_or(Path::new("")),
+        );
+        for (name, dts) in &declarations {
+            let path = base.join(format!("{name}.d.ts"));
+            ensure_parent(&path)?;
+            fs::write(&path, dts)
+                .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+        }
+        return Ok(());
+    }
+    if let Some(output) = &args.output {
+        if declarations.len() != 1 {
+            return Err("--emit-types with multiple entries requires --out-dir DIR".to_string());
+        }
+        let dts_path = if output
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with(".d.ts"))
+        {
+            output.clone()
+        } else {
+            output.with_extension("d.ts")
+        };
+        ensure_parent(&dts_path)?;
+        return fs::write(&dts_path, &declarations[0].1)
+            .map_err(|error| format!("failed to write {}: {error}", dts_path.display()));
+    }
+    if allow_stdout {
+        let combined = declarations
+            .iter()
+            .map(|(_, dts)| dts.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        return write_or_print(None, &combined);
+    }
+    Err(
+        "--emit-types requires -o FILE or --out-dir DIR when compiling (or use --check --emit-types to print to stdout)"
+            .to_string(),
+    )
+}
+
 fn write_or_print(output: Option<&Path>, contents: &str) -> Result<(), String> {
     if let Some(output) = output {
         ensure_parent(output)?;
@@ -2014,6 +2175,134 @@ mod tests {
         assert!(matches!(args.objective, Some(ObjectiveArg::Gzip)));
         assert_eq!(args.effort, Some(12));
         assert!(matches!(args.source_maps, Some(SourceMapsArg::Inline)));
+    }
+
+    #[test]
+    fn cli_diagnostics_json_emit_types_and_server_roundtrip() {
+        let args = Args::try_parse_from([
+            "lilscript",
+            "input.lil",
+            "--check",
+            "--diagnostics",
+            "json",
+            "--emit-types",
+        ])
+        .unwrap();
+        assert!(args.check_only);
+        assert!(matches!(args.diagnostics, DiagnosticsFormat::Json));
+        assert!(args.emit_types);
+        assert!(
+            Args::try_parse_from(["lilscript", "--server"])
+                .unwrap()
+                .server
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("lilscript-server-roundtrip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let helper = dir.join("helper.lil");
+        let main = dir.join("main.lil");
+        fs::write(&helper, "export int plus(int a, int b) { return a + b; }\n").unwrap();
+        fs::write(
+            &main,
+            "import { plus } from \"./helper\";\nexport struct Point { int x; int y; }\nexport int run(Point p) { return plus(p.x, p.y); }\n",
+        )
+        .unwrap();
+
+        let arena = bumpalo::Bump::new();
+        let mut session = lilscript::GraphSession::new(&arena);
+
+        let (ping, _, quit) = server::handle_line(&mut session, r#"{"id":1,"op":"ping"}"#);
+        assert_eq!(ping["ok"], true);
+        assert_eq!(ping["id"], 1);
+        assert!(!quit);
+
+        let main_str = main.to_string_lossy();
+        let (check_ok, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 2, "op": "check", "path": main_str}).to_string(),
+        );
+        assert_eq!(check_ok["ok"], true, "{check_ok}");
+
+        // Multi-error check via unsaved override (two independent errors in two functions).
+        let broken = "export int a() { return \"bad\"; }\nexport string b() { return 42; }\n";
+        let (check_err, _, _) = server::handle_line(
+            &mut session,
+            &json!({
+                "id": 3,
+                "op": "check",
+                "path": main_str,
+                "overrides": { main_str.as_ref(): broken }
+            })
+            .to_string(),
+        );
+        assert_eq!(check_err["ok"], false, "{check_err}");
+        let diags = check_err["diagnostics"].as_array().unwrap();
+        assert_eq!(
+            diags.len(),
+            2,
+            "expected 2 independent diagnostics: {check_err}"
+        );
+
+        // Exports + .d.ts generation
+        let (exports, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 4, "op": "exports", "path": main_str}).to_string(),
+        );
+        assert_eq!(exports["ok"], true, "{exports}");
+        let dts = exports["dts"].as_str().unwrap();
+        assert!(dts.contains("export interface Point"), "{dts}");
+        assert!(
+            dts.contains("export declare function run(p0: Point): number;"),
+            "{dts}"
+        );
+
+        // Hover & cross-file definition on `plus` at line 3
+        let (hover, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 5, "op": "hover", "path": main_str, "line": 3, "column": 35}).to_string(),
+        );
+        assert_eq!(hover["found"], true, "{hover}");
+        assert_eq!(hover["symbol"], "plus");
+
+        let (def, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 6, "op": "definition", "path": main_str, "line": 3, "column": 35})
+                .to_string(),
+        );
+        assert_eq!(def["found"], true, "{def}");
+        assert!(
+            def["path"].as_str().unwrap().ends_with("helper.lil"),
+            "{def}"
+        );
+
+        // Symbols query
+        let (syms, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 7, "op": "symbols", "path": main_str, "query": "Point"}).to_string(),
+        );
+        assert_eq!(syms["ok"], true, "{syms}");
+        assert!(syms["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "Point" && s["kind"] == "struct"));
+
+        // Warm compile_dev returns both ESM code + source map AND dependencies
+        let (dev, _, _) = server::handle_line(
+            &mut session,
+            &json!({"id": 8, "op": "compile_dev", "path": main_str, "source_maps": true})
+                .to_string(),
+        );
+        assert_eq!(dev["ok"], true, "{dev}");
+        assert!(dev["code"].as_str().unwrap().contains("sourceMappingURL="));
+        assert!(dev["dependencies"].as_array().unwrap().len() >= 2);
+
+        let (_, _, quit) = server::handle_line(&mut session, r#"{"id":9,"op":"shutdown"}"#);
+        assert!(quit);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

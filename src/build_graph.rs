@@ -40,6 +40,58 @@ impl<'a> GraphSession<'a> {
         self.stats.requests_in_epoch >= 64
             || self.arena.allocated_bytes() as u64 >= config.cache.frontend_cache_bytes
     }
+    /// Collect all semantic diagnostics across the graph without halting at the
+    /// first error. Discovery/parse errors still return via `Err(ServiceError)`.
+    pub fn check_diagnostics(
+        &mut self,
+        entries: &[EntrySource],
+        overrides: &[SourceOverride<'_>],
+        config: &ProjectConfig,
+    ) -> Result<Vec<ModuleError>, ServiceError> {
+        let entries = sorted_entries(entries)?;
+        let mut frontend = Frontend::new(config, check_options())?;
+        let source_contract = frontend.source_contract();
+        let mut budget = AllocationBudget::new(Some((&mut frontend.ledger, WorkDomain::Baseline)));
+        self.stats.requests_in_epoch += 1;
+        let (modules, syntax) = self
+            .syntax
+            .discover(&entries, overrides, config, &mut budget)
+            .map_err(|error| match error {
+                ModuleDiscoveryError::Module(error) => ServiceError::module("discovery", error),
+                ModuleDiscoveryError::Resources(error) => {
+                    ServiceError::resources("discovery resources", error)
+                }
+            })?;
+        self.stats.parsed_modules = self.syntax.parsed;
+        self.stats.reused_syntax_modules = self.syntax.reused;
+        self.stats.source_syntax_arena_bytes = self.arena.allocated_bytes();
+        budget
+            .retain(
+                crate::output_budget::AllocationClass::Scratch,
+                self.arena.allocated_bytes() as u64,
+            )
+            .map_err(|error| ServiceError::resources("session syntax resources", error))?;
+        let errors = crate::check::collect_module_diagnostics(
+            &syntax,
+            &modules,
+            source_contract,
+            &mut budget,
+        )
+        .map_err(|error| ServiceError::resources("check resources", error))?;
+        Ok(errors
+            .into_iter()
+            .map(|err| {
+                let source = &modules.modules[err.module];
+                ModuleError {
+                    path: source.path.clone(),
+                    source: source.source.to_string(),
+                    span: err.error.span,
+                    message: err.error.message,
+                }
+            })
+            .collect())
+    }
+
     pub fn inspect<R>(
         &mut self,
         entries: &[EntrySource],

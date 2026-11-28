@@ -45,13 +45,18 @@ fn run() -> Result<(), Box<dyn Error + Send + Sync>> {
         json!({
             "capabilities": {
                 "positionEncoding": "utf-16",
-                "textDocumentSync": { "openClose": true, "change": 1 },
+                "textDocumentSync": { "openClose": true, "change": 2 },
                 "completionProvider": {
                     "resolveProvider": false,
                     "triggerCharacters": ["."]
                 },
                 "hoverProvider": true,
+                "definitionProvider": true,
+                "signatureHelpProvider": {
+                    "triggerCharacters": ["(", ","]
+                },
                 "documentSymbolProvider": true,
+                "workspaceSymbolProvider": true,
                 "documentFormattingProvider": true,
                 "referencesProvider": true,
                 "renameProvider": true,
@@ -131,24 +136,52 @@ fn handle_notification(
             let Some(uri) = string_at(&notification.params, "/textDocument/uri") else {
                 return Ok(());
             };
-            let Some(text) = notification
+            let Some(changes) = notification
                 .params
                 .pointer("/contentChanges")
                 .and_then(Value::as_array)
-                .and_then(|changes| changes.last())
-                .and_then(|change| change.get("text"))
-                .and_then(Value::as_str)
             else {
                 return Ok(());
             };
             let version = integer_at(&notification.params, "/textDocument/version");
-            documents.insert(
-                uri.to_string(),
-                Document {
-                    text: text.to_string(),
-                    version,
-                },
-            );
+            let mut text = documents
+                .get(uri)
+                .map(|doc| doc.text.clone())
+                .unwrap_or_default();
+            for change in changes {
+                let Some(replacement) = change.get("text").and_then(Value::as_str) else {
+                    continue;
+                };
+                if let Some(range) = change.get("range") {
+                    let start = range
+                        .pointer("/start")
+                        .and_then(|pos| {
+                            Some((
+                                pos.get("line")?.as_u64()? as u32,
+                                pos.get("character")?.as_u64()? as u32,
+                            ))
+                        })
+                        .and_then(|(line, ch)| byte_offset(&text, line, ch));
+                    let end = range
+                        .pointer("/end")
+                        .and_then(|pos| {
+                            Some((
+                                pos.get("line")?.as_u64()? as u32,
+                                pos.get("character")?.as_u64()? as u32,
+                            ))
+                        })
+                        .and_then(|(line, ch)| byte_offset(&text, line, ch));
+                    if let (Some(start), Some(end)) = (start, end) {
+                        if start <= end && end <= text.len() {
+                            text.replace_range(start..end, replacement);
+                        }
+                    }
+                } else {
+                    text.clear();
+                    text.push_str(replacement);
+                }
+            }
+            documents.insert(uri.to_string(), Document { text, version });
             graph.publish(connection, documents, uri)?;
         }
         "textDocument/didClose" => {
@@ -176,7 +209,10 @@ fn handle_request(
     let result = match request.method.as_str() {
         "textDocument/completion" => Ok(graph.completion(&request.params, documents)),
         "textDocument/hover" => Ok(graph.hover(&request.params, documents)),
+        "textDocument/definition" => Ok(graph.definition(&request.params, documents)),
+        "textDocument/signatureHelp" => Ok(graph.signature_help(&request.params, documents)),
         "textDocument/documentSymbol" => Ok(document_symbol_result(&request.params, documents)),
+        "workspace/symbol" => Ok(graph.workspace_symbols(&request.params, documents)),
         "textDocument/formatting" => Ok(formatting_result(&request.params, documents)),
         "textDocument/codeAction" => Ok(code_action_result(&request.params, documents)),
         "textDocument/references" => Ok(graph.references(&request.params, documents)),
