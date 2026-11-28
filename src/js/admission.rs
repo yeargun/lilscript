@@ -523,6 +523,12 @@ impl Walk<'_> {
                 Box::new(self.expression(*value)),
             ),
             Expr::Sequence(values) => Canon::sequence(self.expressions(values)),
+            // As the parser side reads it: no substitution, a literal.
+            Expr::Template(parts)
+                if !parts.iter().any(|part| matches!(part, TemplatePart::Expression(_))) =>
+            {
+                Canon::Lit
+            }
             Expr::Template(parts) => Canon::Template(
                 parts
                     .iter()

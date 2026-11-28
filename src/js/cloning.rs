@@ -393,6 +393,7 @@ impl Module {
             logical_statements: self.logical_statements,
             compound_assignments: self.compound_assignments,
             quotes: self.quotes,
+            templates: self.templates,
             int32_hints: self.int32_hints,
             choice_sites: map(&self.choice_sites, budget, |site, budget| {
                 Ok(ChoiceSite {

@@ -926,6 +926,9 @@ fn oxc_expression(expression: &Expression<'_>) -> Canon {
         | Expression::BigIntLiteral(_)
         | Expression::StringLiteral(_) => Canon::Lit,
         Expression::RegExpLiteral(_) => Canon::Regex,
+        // A template without substitutions is a string literal: the printer
+        // spells a literal that way where it is shorter.
+        Expression::TemplateLiteral(template) if template.expressions.is_empty() => Canon::Lit,
         Expression::TemplateLiteral(template) => {
             Canon::Template(template.expressions.iter().map(oxc_expression).collect())
         }

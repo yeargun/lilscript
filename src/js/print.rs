@@ -1364,14 +1364,19 @@ impl<'a> Printer<'a, '_, '_> {
                     if let Some(truthy) = self.observed_literal(id) {
                         self.text(if truthy { "1" } else { "0" });
                     } else {
-                        self.string_delimited(
-                            value,
+                        let mut quote =
                             if self.forms.quotes.get(id.index()).copied().unwrap_or(false) {
                                 '\''
                             } else {
                                 '"'
-                            },
-                        );
+                            };
+                        // The scan is charged with the contents it precedes.
+                        if self.module.templates
+                            && crate::js_string::template_shorter(value, quote)
+                        {
+                            quote = '`';
+                        }
+                        self.string_delimited(value, quote);
                     }
                 }
                 // `!0` and `!1` are the booleans, three and four bytes shorter.

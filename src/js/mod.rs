@@ -1181,6 +1181,11 @@ pub struct Module {
     /// Print a string in the quote it escapes least: the `quotes` output
     /// family, written here by formation (M8.3).
     pub quotes: bool,
+    /// Print a string literal as a template literal where that spelling is
+    /// shorter: each newline and tab is one byte there instead of two
+    /// (`\`a\nb\``). Set by formation wherever statement spellings are
+    /// permitted.
+    pub templates: bool,
     /// The `int32_hints` output family, written here by formation: an
     /// integer method's result prints its `|0` as the compiler printed it
     /// before R10 (only without pristine builtins).
@@ -4389,6 +4394,7 @@ impl Module {
             logical_statements: false,
             compound_assignments: false,
             quotes: false,
+            templates: false,
             int32_hints: false,
             choice_sites: Vec::new(),
             spelling_head: 0,

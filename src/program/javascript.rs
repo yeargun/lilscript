@@ -1213,6 +1213,7 @@ fn form_tail(
         module.logical_statements = false;
         module.compound_assignments = false;
         module.quotes = false;
+        module.templates = false;
         if !module.authored_pool.is_empty() {
             module.pool_strings(false, budget)?;
         }
@@ -1222,6 +1223,7 @@ fn form_tail(
     module.logical_statements = families.logical_statements;
     module.compound_assignments = families.compound_assignments;
     module.quotes = families.quotes;
+    module.templates = rules.statement_spellings;
     // The tail edits storage the head admitted, and can release it: it runs
     // in the scope that owns the head's charges. The artifact's families to
     // their fixed point, then repeated strings, once no other rule reads a
