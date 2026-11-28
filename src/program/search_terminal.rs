@@ -66,6 +66,11 @@ pub enum ChallengerOutcome {
     Recalled,
 }
 
+/// The optional work a walk leaves for settling its result (at most a
+/// sixteenth of what is free when it starts): comparing a kept result with
+/// the winner reads measured sizes, and promoting it inserts one entry.
+const SETTLE_RESERVE: u64 = 1 << 20;
+
 /// One declared challenger's trial, in schedule order.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChallengerTrial {
@@ -1750,27 +1755,31 @@ impl Walker<'_, '_, '_> {
             audit: None,
         });
         let mut result = start;
+        let hold = self.formations.hold_optional(SETTLE_RESERVE);
+        let walked = self.walk_phase(&mut result, phase);
+        self.formations.release_optional(hold);
+        walked?;
+        self.settle(slot, result)
+    }
+
+    fn walk_phase(&mut self, result: &mut Incumbent, phase: WalkPhase) -> Result<(), SearchError> {
         match phase {
-            WalkPhase::LocalNaming => self.polish(&mut result)?,
+            WalkPhase::LocalNaming => self.polish(result)?,
             WalkPhase::CompactAllocation => {
                 self.report.passes += 1;
-                if self.joint_moves(
-                    &mut result,
-                    self.report.passes,
-                    JointPhase::CompactAllocation,
-                )? {
-                    self.passes(&mut result)?;
+                if self.joint_moves(result, self.report.passes, JointPhase::CompactAllocation)? {
+                    self.passes(result)?;
                 }
             }
             WalkPhase::RepresentationJoints => {
                 self.report.passes += 1;
-                if self.choice_moves(&mut result, self.report.passes, true)? {
-                    self.passes(&mut result)?;
+                if self.choice_moves(result, self.report.passes, true)? {
+                    self.passes(result)?;
                 }
             }
-            _ => self.passes(&mut result)?,
+            _ => self.passes(result)?,
         }
-        self.settle(slot, result)
+        Ok(())
     }
 
     /// The same final refinements serve the selected winner and a deferred
@@ -1886,20 +1895,26 @@ impl Walker<'_, '_, '_> {
             qualified: Some(qualified),
             ..origin.clone()
         };
-        self.passes(&mut result)?;
-        if deferred
-            && self
-                .judge
-                .policy
-                .objective()
-                .expect("JavaScript objective")
-                .search
-                .deferred_naming_polish
-            && !self.stopped
-            && self.open()
-        {
-            self.polish(&mut result)?;
-        }
+        let hold = self.formations.hold_optional(SETTLE_RESERVE);
+        let walked = (|| {
+            self.passes(&mut result)?;
+            if deferred
+                && self
+                    .judge
+                    .policy
+                    .objective()
+                    .expect("JavaScript objective")
+                    .search
+                    .deferred_naming_polish
+                && !self.stopped
+                && self.open()
+            {
+                self.polish(&mut result)?;
+            }
+            Ok::<_, SearchError>(())
+        })();
+        self.formations.release_optional(hold);
+        walked?;
         self.settle(slot, result)?;
         Ok(false)
     }
