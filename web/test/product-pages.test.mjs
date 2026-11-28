@@ -47,7 +47,17 @@ test("current library evidence covers every listed port and codec", async () => 
     }
     assert.ok(home.includes(row.homepage), row.name);
     assert.ok(compare.includes(row.homepage), row.name);
+    if (row.name !== "posthoglil") {
+      assert.ok(Array.isArray(row.nativeObjectives), `${row.name}: nativeObjectives missing`);
+      assert.deepEqual(row.nativeObjectives.map(item => item.objective), ["raw", "gzip", "brotli"]);
+      for (const item of row.nativeObjectives) {
+        assert.ok(item.originalBytes > 0 && item.lilscriptBytes > 0 && item.lilscriptBuildSeconds > 0);
+        assert.match(item.lilscriptSha256, /^[a-f0-9]{64}$/);
+      }
+    }
   }
+  assert.match(home, /data-variation-toolbar/);
+  assert.match(compare, /data-variation-toolbar/);
 });
 
 test("landing cards show all raw, gzip and Brotli rates, including losses", () => {

@@ -10,15 +10,31 @@ const seconds = value => Number(value).toFixed(value < 1 ? 3 : 2);
 const codecs = ['raw', 'gzip', 'brotli'];
 const labels = {raw:'Raw', gzip:'gzip-9', brotli:'Brotli-11'};
 export const rate = (original, lilscript) => `${lilscript > original ? '+' : lilscript < original ? '−' : ''}${Math.abs((lilscript / original - 1) * 100).toFixed(1)}%`;
+const outcome = (original, lilscript) => lilscript < original ? 'win' : lilscript > original ? 'loss' : 'hold';
 function pair(row, codec) {
   const item = row.objectives.find(item => item.objective === codec);
-  const kind = item.lilscriptBytes < item.originalBytes ? 'win' : item.lilscriptBytes > item.originalBytes ? 'loss' : 'hold';
+  const kind = outcome(item.originalBytes, item.lilscriptBytes);
   return `<div class="${kind} compression-rate" data-compression-rate data-baseline="${item.originalBytes}" data-candidate="${item.lilscriptBytes}"><small>${labels[codec]}</small><b>${rate(item.originalBytes,item.lilscriptBytes)}</b><span>${number(item.originalBytes)} → ${number(item.lilscriptBytes)} B</span></div>`;
 }
-const cards = data.libraries.map(row => `<a class="lib-card" href="${escape(row.homepage)}"><span class="lib-card-kicker">${escape(row.upstream)}</span><h3>${escape(row.title)}</h3><p>${escape(row.scope)}</p><div class="lib-card-metrics compression-rates">${codecs.map(codec=>pair(row,codec)).join('')}</div></a>`).join('\n');
+function nativePair(row, codec) {
+  const item = row.nativeObjectives.find(item => item.objective === codec);
+  const kind = outcome(item.originalBytes, item.lilscriptBytes);
+  return `<div class="${kind} native-rate" data-native-rate data-baseline="${item.originalBytes}" data-candidate="${item.lilscriptBytes}"><small>${labels[codec]}</small><b>${rate(item.originalBytes,item.lilscriptBytes)}</b><span>${number(item.lilscriptBytes)} B</span></div>`;
+}
+const cards = data.libraries.map(row => {
+  const nativeSection = row.nativeObjectives
+    ? `<div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates">${codecs.map(codec=>nativePair(row,codec)).join('')}</div></div>`
+    : `<div class="lib-card-native lib-card-native-note" data-variation-native><span class="variation-tag">Submodule showcase</span><span class="variation-note">Seven standalone submodules measured against PostHog’s own build.</span></div>`;
+  return `<a class="lib-card" href="${escape(row.homepage)}"><span class="lib-card-kicker">${escape(row.upstream)}</span><h3>${escape(row.title)}</h3><p>${escape(row.scope)}</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates">${codecs.map(codec=>pair(row,codec)).join('')}</div></div>${nativeSection}</a>`;
+}).join('\n');
 const ports = data.libraries.map(row => `<tr><th scope="row"><a href="${escape(row.homepage)}">${escape(row.title)}</a><small>${escape(row.scope)}</small></th>${codecs.map(codec => {
   const item=row.objectives.find(item=>item.objective===codec);
-  return `<td><span>${number(item.originalBytes)} → ${number(item.lilscriptBytes)} B</span><small>${rate(item.originalBytes,item.lilscriptBytes)} · ${escape(item.originalTool)}</small></td>`;
+  const nat=row.nativeObjectives?.find(item=>item.objective===codec);
+  const compatHtml=`<div class="metric-compat" data-variation-compat><span>${number(item.originalBytes)} → ${number(item.lilscriptBytes)} B</span><small>${rate(item.originalBytes,item.lilscriptBytes)} · ${escape(item.originalTool)}</small></div>`;
+  const nativeHtml=nat
+    ? `<div class="metric-native" data-variation-native><span>Native: ${number(nat.lilscriptBytes)} B</span><small>${rate(nat.originalBytes,nat.lilscriptBytes)} vs original</small></div>`
+    : `<div class="metric-native metric-native-none" data-variation-native><small>7-module showcase</small></div>`;
+  return `<td>${compatHtml}${nativeHtml}</td>`;
 }).join('')}<td><a href="${escape(row.evidence)}">Files &amp; tests ↗</a><small>Measured ${escape(row.measuredAt.slice(0,10))}</small></td></tr>`).join('\n');
 const builds = data.libraries.map(row => `<tr><th scope="row"><a href="${escape(row.homepage)}">${escape(row.title)}</a></th>${codecs.map(codec=>{
   const item=row.objectives.find(item=>item.objective===codec);

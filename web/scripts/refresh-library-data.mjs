@@ -28,7 +28,7 @@ for(const [name,title,scope] of definitions){
  const special=name==='posthoglil';
  const evidence=new URL(special?'evidence.json':'comparison.json',homepage).href;
  const {data,sha256:evidenceSha256}=await json(evidence);
- let objectives,upstream,measuredAt,compilerSha256,timingScope;
+ let objectives,nativeObjectives=null,nativeEntry=null,variationBoundary=null,upstream,measuredAt,compilerSha256,timingScope;
  if(special){
   // posthoglil compares seven submodules, each on its own; the row is their totals. The original side
   // of each module is its smallest upstream build for that codec (PostHog's build, esbuild or Oxc).
@@ -44,6 +44,20 @@ for(const [name,title,scope] of definitions){
  }else{
   if(data.schemaVersion!==4)throw Error(`${name}: current objective comparison missing`);
   objectives=data.objectives.map(row=>({objective:row.objective,originalBytes:row.original.sizes[row.metric],lilscriptBytes:row.lilscript.sizes[row.metric],originalTool:row.original.tool,originalBuildSeconds:row.original.buildSeconds,lilscriptBuildSeconds:row.lilscript.buildSeconds,originalArtifact:new URL(row.original.artifact,homepage).href,lilscriptArtifact:new URL(row.lilscript.artifact,homepage).href,originalSha256:row.original.sha256,lilscriptSha256:row.lilscript.sha256}));
+  if(data.variations?.native?.objectives){
+   const nat=data.variations.native;
+   nativeEntry=nat.entry||null;
+   variationBoundary=nat.description||'LilScript-native closed-world variation keeping all library exports live without JS-compat export facade ceremony.';
+   nativeObjectives=nat.objectives.map(row=>{
+    const base=objectives.find(item=>item.objective===row.objective);
+    return {objective:row.objective,originalBytes:base.originalBytes,lilscriptBytes:row.lilscript.sizes[row.metric],originalTool:base.originalTool,lilscriptBuildSeconds:row.lilscript.buildSeconds,lilscriptArtifact:new URL(row.lilscript.artifact,homepage).href,lilscriptSha256:row.lilscript.sha256};
+   });
+   if(JSON.stringify(nativeObjectives.map(x=>x.objective))!==JSON.stringify(['raw','gzip','brotli']))throw Error(`${name}: native objective inventory mismatch`);
+   for(const row of nativeObjectives){
+    if(hash(await bytes(row.lilscriptArtifact))!==row.lilscriptSha256)throw Error(`${name}/${row.objective}: native public bytes differ`);
+    if(!(row.originalBytes>0&&row.lilscriptBytes>0&&row.lilscriptBuildSeconds>0))throw Error(`${name}: incomplete native measurement`);
+   }
+  }
   upstream=`${data.upstream.package}@${data.upstream.version}`;measuredAt=data.measuredAt;compilerSha256=data.compiler.binarySha256;
   timingScope='Original package bundling + minification / LilScript compilation. Installation, tests and final compression excluded.';
  }
@@ -55,9 +69,9 @@ for(const [name,title,scope] of definitions){
  const packageEvidence=new URL(special?'evidence.json':'package-build.json',homepage).href;
  const {data:packageBuild}=special?{data:{packageVersion:'not on npm (submodule showcase)'}}:await json(packageEvidence);
  if(!special&&!packageBuild.validation?.ok)throw Error(`${name}: package validation missing`);
- libraries.push({name,title,scope,upstream,homepage,evidence,evidenceSha256,packageEvidence,packageVersion:special?packageBuild.packageVersion:packageBuild.version,measuredAt,compilerSha256,timingScope,objectives});
- console.log(`Verified published measurements: ${name}`);
+ libraries.push({name,title,scope,upstream,homepage,evidence,evidenceSha256,packageEvidence,packageVersion:special?packageBuild.packageVersion:packageBuild.version,measuredAt,compilerSha256,timingScope,objectives,nativeObjectives,nativeEntry,variationBoundary});
+ console.log(`Verified published measurements: ${name}${nativeObjectives?' (compat + native)':''}`);
 }
-const result={schemaVersion:1,verifiedAt:new Date().toISOString(),method:'Each objective selects its own compiled artifact and the strongest recorded original baseline. All public artifact hashes were verified.',libraries};
+const result={schemaVersion:2,verifiedAt:new Date().toISOString(),method:'Each objective selects its own compiled artifact and the strongest recorded original baseline. Both Original JS API (drop-in) and LilScript-native (closed-world) public artifact hashes were verified.',libraries};
 mkdirSync(resolve(root,'src'),{recursive:true});mkdirSync(resolve(root,'public'),{recursive:true});
 const text=JSON.stringify(result,null,2)+'\n';writeFileSync(resolve(root,'src/library-releases.json'),text);writeFileSync(resolve(root,'public/library-releases.json'),text);
