@@ -3220,6 +3220,45 @@ fn class_bodies_in_a_classic_script_keep_sloppy_host_writes_out_of_the_class() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "w\ntrue\n");
 }
 
+/// A published prototype method that other LilScript code also calls is its
+/// body inside the class; those calls are member calls on the receiver, not
+/// a hoisted function behind a `m(a){return f(this,a)}` forwarder (plan M8.2
+/// A1, diagnosis C1). A body a `super.m(...)` call reaches stays shared.
+#[test]
+fn published_methods_called_internally_stay_in_the_class() {
+    let source = "export class Vec {\n\
+                    number x; number y;\n\
+                    init(number x, number y) { this.x = x; this.y = y; }\n\
+                    Vec add(Vec v) { this.x = this.x + v.x; this.y = this.y + v.y; return this; }\n\
+                    number dot(Vec v) { return this.x * v.x + this.y * v.y; }\n\
+                    Vec copy(Vec v) { this.x = v.x; this.y = v.y; return this; }\n\
+                  }\n\
+                  export class Base { init() {} int plain(int a) { return a * 2; } }\n\
+                  export class Derived extends Base {\n\
+                    init() { super(); }\n\
+                    int both(int a) { return super.plain(a) + 1; }\n\
+                  }\n\
+                  export constructor Vec;\n\
+                  export constructor Base;\n\
+                  export constructor Derived;\n\
+                  export number lenSq(Vec v) { return v.dot(v); }\n\
+                  export Vec mid(Vec a, Vec b) { return new Vec(0, 0).copy(a).add(b); }";
+    let compiled = compile_source(source, &config(""), ServiceOptions::default()).unwrap();
+    let javascript = compiled
+        .javascript(Objective::Brotli)
+        .unwrap()
+        .javascript()
+        .to_owned();
+    for call in [".dot(", ".copy(", ".add("] {
+        assert!(javascript.contains(call), "{call}\n{javascript}");
+    }
+    // Only `plain`, which `super.plain` reaches, may forward to a shared
+    // body (its forwarder and `both`'s static call); `add`, `dot` and
+    // `copy` do not.
+    assert!(javascript.matches("(this,").count() <= 2, "{javascript}");
+    assert!(javascript.contains("plain("), "{javascript}");
+}
+
 #[test]
 fn application_class_forwarders_keep_sloppy_assignment_and_delete_semantics() {
     // Y5 hides caller reflection, but a class is still strict. Moving one

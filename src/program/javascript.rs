@@ -2381,6 +2381,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     && self.private_function_cell(context, value)?.is_some())
                 || matches!(operation.kind, OperationKind::Closure(created)
                     if self.prototype_method_form(created)?.is_some())
+                || self.dispatched_load(unit, value)?.is_some()
                 || self.formal_list_value(context, value).is_some()
                 || matches!(operation.kind, OperationKind::Constant(_))
                 || self.elided_log_lookup(unit, value)?
@@ -4267,6 +4268,24 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 if invocation == Invocation::DirectEval {
                     return Err(self.error(span, "semantic JavaScript direct eval contract"));
                 }
+                // A static body formed as its class's prototype method is
+                // called on its receiver, the first argument.
+                if let Some(key) = self.dispatched_load(self.semantic(unit), callee)? {
+                    if receiver || expanded_products || arguments.is_empty() {
+                        return Err(self.error(span, "prototype method call without its receiver"));
+                    }
+                    let object = arguments.remove(0);
+                    let name = self.program.strings[key.index()]
+                        .as_unicode()
+                        .ok_or_else(|| self.error(span, "prototype method name"))?;
+                    let property = js::Property::Named(self.text(name)?);
+                    let callee = self.expression(js::Expr::Member { object, property })?;
+                    return self.expression(js::Expr::Call {
+                        callee,
+                        arguments,
+                        invocation: Invocation::Reference,
+                    });
+                }
                 let mut callee = self.value(unit, callee)?;
                 if receiver {
                     let property = js::Property::Named(self.text("call")?);
@@ -4905,6 +4924,11 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     // A rest list spelled as formals is read only through
                     // its indices (`place`).
                     if self.formal_list_value(unit, result).is_some() {
+                        return Ok(None);
+                    }
+                    // A prototype method's body is called on its receiver
+                    // (`call`); its cell has no storage to read.
+                    if self.dispatched_load(self.semantic(unit), result)?.is_some() {
                         return Ok(None);
                     }
                 }

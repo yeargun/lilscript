@@ -29,13 +29,13 @@
     },
     {
       "id": "cases/formation/class_bodies",
-      "input_digest": "d44fb213fff20a3e5fd834f15d8e828280f2c1af3009046cd81d286d4d98681c",
+      "input_digest": "e824727e5598429cdb15596a8801c0702e416a7292691e22e7ccbf1b745c5fc0",
       "category": "javascript-host",
       "reason": "unsupported native capability: native host aggregate place"
     },
     {
       "id": "cases/formation/class_bodies_script",
-      "input_digest": "d27f4c118d95d893ab4c9d5c7222e947305d1182e3ddea45009dc6e97d2031ac",
+      "input_digest": "22efdc1a0cc59d4bd285cfa0170034c02fea109bee5fb26bb8059a7c189022be",
       "category": "javascript-host",
       "reason": "unsupported native capability: native host aggregate place"
     },
@@ -1475,9 +1475,15 @@
     },
     {
       "id": "cases/formation/super_published",
-      "input_digest": "099e997495a8785755101fbd1ca05c5d563c6f56e9d2a98ee59d817c16483e20",
+      "input_digest": "baa60e0243d170d0293520c21e9bd04b230123c9a3ac865e9709e245c957540c",
       "category": "javascript-observation",
       "reason": "the probe line observes a JavaScript subclass of the published class"
+    },
+    {
+      "id": "cases/formation/internal_method_calls",
+      "input_digest": "b847b5bed4e8581c258bd7a675494e59565006887778671d8d96d27cb9c930af",
+      "category": "javascript-observation",
+      "reason": "the probe line observes the published class from JavaScript, through a JavaScript subclass"
     }
   ]
 }

@@ -1,0 +1,33 @@
+// A published class's method that other code also calls is one prototype
+// method (plan M8.2 A1, diagnosis C1): each static call of its body is a
+// member call on the receiver, so the body is printed once, inside the class,
+// with no forwarding method. A body that a subclass overrides stays shared:
+// `super.f(...)` must keep reaching it, not the override.
+export sealed class Vec {
+  number x;
+  number y;
+  init(number x, number y) { this.x = x; this.y = y; }
+  Vec add(Vec v) { this.x = this.x + v.x; this.y = this.y + v.y; return this; }
+  number dot(Vec v) { return this.x * v.x + this.y * v.y; }
+  Vec copy(Vec v) { this.x = v.x; this.y = v.y; return this; }
+  virtual number size() { return this.dot(this); }
+}
+
+export class Vec3 extends Vec {
+  number z;
+  init(number x, number y, number z) { super(x, y); this.z = z; }
+  override number size() { return super.size() + this.z * this.z; }
+}
+
+export constructor Vec;
+export constructor Vec3;
+
+export number lenSq(Vec v) { return v.dot(v); }
+export Vec mid(Vec a, Vec b) { return new Vec(0, 0).copy(a).add(b); }
+export number sizes(Vec a, Vec b) { return a.size() + b.size(); }
+
+Vec m = mid(new Vec(1, 2), new Vec(3, 4));
+print(m.x);
+print(m.y);
+print(lenSq(m));
+print(sizes(m, new Vec3(1, 2, 3)));

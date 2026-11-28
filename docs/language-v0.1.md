@@ -764,8 +764,14 @@ it. Each such construction is `new`, and each instance is a real instance, so
 reaches the prototype methods of a published class and of the classes it
 extends; they call the same statically dispatched bodies LilScript code calls,
 and apply the source's parameter defaults to omitted arguments. A prototype
-method whose body nothing else calls is that body, with its receiver as
-`this`; a body other code also calls stays shared behind a forwarding method.
+method is its body, with its receiver as `this`, also when LilScript code
+calls it: such a call is then a member call on its receiver (`v.dot(w)`), with
+no forwarding method and no second copy of the body. A body that a descendant
+overrides, or that a `super.f(...)` call reaches, stays shared behind a
+forwarding method, so that call keeps reaching it. Whether a LilScript call of a published class's method sees
+a JavaScript override or a patch of that prototype method is unspecified: a
+call the compiler inlines or calls statically does not, a member call does.
+Code that must reach a JavaScript override calls through `JS.invoke`.
 Under `--target js` (a classic script) a body moves into the class, whose code
 is strict, only when strictness cannot change what it does: it makes no host
 member, index or global write, `JS.set` or `JS.delete`, and reads no ambient
@@ -979,8 +985,8 @@ implements them with `override`. In any method or `init` of a derived class,
 reaches the method it replaces (`return super.f(a) + 1;`), also from an arrow
 inside the method. `super` is valid only as the receiver of such a call, not as
 a value, a field read or a method value. Calling a published class's method
-that way does not consult a JavaScript override of the base's prototype method,
-as static dispatch does not elsewhere; a JavaScript subclass's own `super.f`
+that way does not consult a JavaScript override of the base's prototype method
+(the overridden base body stays shared, as above); a JavaScript subclass's own `super.f`
 reaches the LilScript override through the prototype chain. Overrides preserve parameter/result types,
 default/rest/ref positions and purity; their default expressions may differ.
 Dispatch evaluates the receiver and arguments once, then executes the selected

@@ -4159,6 +4159,7 @@ fn table_bytes(
                     capacity(&class.type_params)?,
                     capacity(&class.base_arguments)?,
                     capacity(&class.prototype)?,
+                    capacity(&class.super_reached)?,
                     capacity(&class.accessors)?,
                 ])?;
             }

@@ -2514,6 +2514,7 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 value: None,
                 published: false,
                 prototype: Vec::new(),
+                super_reached: Vec::new(),
             },
         )?;
         Ok(())
@@ -2627,6 +2628,7 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 value,
                 published: prototype,
                 prototype: Vec::new(),
+                super_reached: Vec::new(),
             },
         )?;
         let receiver_type = if info.type_params.is_empty() {
@@ -5412,6 +5414,20 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                                     method_arguments,
                                     span,
                                 );
+                            }
+                            if crate::check::is_super_receiver(object) {
+                                if let Some(definition) = building_table(&mut self.program.classes)
+                                    .iter_mut()
+                                    .find(|definition| definition.identity == found.class)
+                                {
+                                    if !definition.super_reached.contains(&found.cell) {
+                                        self.budget.push(
+                                            Retained,
+                                            &mut definition.super_reached,
+                                            found.cell,
+                                        )?;
+                                    }
+                                }
                             }
                             return self.call_class_function(
                                 unit,
