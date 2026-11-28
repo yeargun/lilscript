@@ -221,7 +221,7 @@ fn q2_delivery_failed_trial_preserves_the_parent_layout() {
         let facts = Facts::collect(&module, &|_| false, &mut budget).unwrap();
         let atoms = Atoms::build(&facts, &graph, false, &mut budget).unwrap();
         let labels = labels(&module, &facts, &atoms, &graph, &mut budget).unwrap();
-        let mut layout = fallback(&facts, &atoms, &labels, &graph, &mut budget).unwrap();
+        let mut layout = fallback(&facts, &atoms, &labels, &graph, &[], &mut budget).unwrap();
         let positions = vec![vec![0, 1, NONE], vec![0, NONE, 1]];
         let context = Context {
             module: &module,

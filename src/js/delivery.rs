@@ -350,6 +350,8 @@ impl InlineModule {
 pub struct PlannedFile {
     pub role: FileRole,
     pub label: EntrySet,
+    /// Optional manual chunk group index (`DeliveryContract::groups`).
+    pub group: Option<u32>,
     /// Source modules whose statements it holds, ascending.
     pub modules: Vec<u32>,
     /// Root statements, in print order.
@@ -1450,6 +1452,7 @@ impl PlannedFile {
         Ok(Self {
             role: self.role,
             label: self.label.clone_in(budget)?,
+            group: self.group,
             modules: budget.copy_slice(Retained, &self.modules)?,
             statements: budget.copy_slice(Retained, &self.statements)?,
             initializers: super::cloning::map(&self.initializers, budget, |row, budget| {
@@ -2495,6 +2498,7 @@ fn file(role: FileRole, label: EntrySet) -> PlannedFile {
     PlannedFile {
         role,
         label,
+        group: None,
         modules: Vec::new(),
         statements: Vec::new(),
         initializers: Vec::new(),
@@ -2581,6 +2585,7 @@ fn fallback(
     atoms: &Atoms,
     labels: &[EntrySet],
     graph: &EntryGraph,
+    module_group: &[Option<u32>],
     budget: &mut AllocationBudget<'_>,
 ) -> Result<Layout, OutputError> {
     budget.retained_phase(|budget| {
@@ -2630,7 +2635,11 @@ fn fallback(
                 FileRole::Shared
             };
             let label_copy = label.clone_in(budget)?;
-            budget.push(Retained, &mut files, file(role, label_copy))?;
+            let mut planned = file(role, label_copy);
+            if group != HOST_GROUP && cycle_of_group(group).is_none() {
+                planned.group = module_group.get(group as usize).copied().flatten();
+            }
+            budget.push(Retained, &mut files, planned)?;
             group_file.push(((label, group), files.len() - 1));
         }
         let group_module: Vec<Option<u32>> = {
@@ -2723,7 +2732,7 @@ fn fallback(
         // definitions need: a group a definition needs never imports that
         // definition's file (references follow source import paths), so these
         // files close no cycle.
-        let mut definitions: Vec<((&EntrySet, usize), usize)> = Vec::new();
+        let mut definitions: Vec<((&EntrySet, usize, Option<u32>), usize)> = Vec::new();
         for statement in 0..count {
             let atom = atoms.of[statement];
             if atoms.anchored[atom] || file_of[statement] != NONE {
@@ -2731,13 +2740,34 @@ fn fallback(
             }
             needs[atom].sort_unstable();
             let label = &labels[statement];
+            let atom_group = if module_group.is_empty() {
+                None
+            } else {
+                let mut found: Option<Option<u32>> = None;
+                for &member in &atoms.members[atom] {
+                    let row = facts.rows[member];
+                    if row.origin == RowOrigin::Synthetic {
+                        continue;
+                    }
+                    let g = module_group.get(row.module as usize).copied().flatten();
+                    match found {
+                        None => found = Some(g),
+                        Some(prev) if prev == g => {}
+                        Some(_) => {
+                            found = Some(None);
+                            break;
+                        }
+                    }
+                }
+                found.flatten()
+            };
             // The latest group of its own label, when that group's module
             // reaches every group the definition depends on: joining it then
             // adds no evaluation order the source lacks.
             let latest = needs[atom]
                 .iter()
                 .copied()
-                .filter(|&group| files[group].label == *label)
+                .filter(|&group| files[group].label == *label && files[group].group == atom_group)
                 .max();
             let index = match latest.filter(|&group| {
                 needs[atom]
@@ -2747,13 +2777,22 @@ fn fallback(
                 Some(group) => group,
                 None => match definitions
                     .iter()
-                    .find(|((known, needed), _)| *known == label && needs[*needed] == needs[atom])
-                {
+                    .find(|((known, needed, known_group), _)| {
+                        *known == label
+                            && needs[*needed] == needs[atom]
+                            && *known_group == atom_group
+                    }) {
                     Some(&(_, index)) => index,
                     None => {
                         let copied = label.clone_in(budget)?;
-                        budget.push(Retained, &mut files, file(FileRole::Definitions, copied))?;
-                        budget.push(Scratch, &mut definitions, ((label, atom), files.len() - 1))?;
+                        let mut planned = file(FileRole::Definitions, copied);
+                        planned.group = atom_group;
+                        budget.push(Retained, &mut files, planned)?;
+                        budget.push(
+                            Scratch,
+                            &mut definitions,
+                            ((label, atom, atom_group), files.len() - 1),
+                        )?;
                         files.len() - 1
                     }
                 },
@@ -2824,6 +2863,15 @@ fn merge(
         if *index == from {
             *index = into;
         }
+    }
+    if from != into && layout.files[into].label != layout.files[from].label {
+        let from_label = layout.files[from].label.clone_in(budget)?;
+        layout.files[into]
+            .label
+            .union_in(&from_label, Retained, budget)?;
+        let bytes = vector_bytes(&from_label.0)?;
+        drop(from_label);
+        budget.release(Retained, bytes)?;
     }
     settle(facts, layout, budget)?;
     if layout.files[into].role == FileRole::Definitions && layout.files[into].anchored {
@@ -2921,10 +2969,12 @@ fn coalesce(
             && !layout.files[index].statements.is_empty()
         {
             let label = &layout.files[index].label;
+            let group = layout.files[index].group;
             let target = (0..layout.files.len())
                 .filter(|&other| {
                     other != index
                         && layout.files[other].label == *label
+                        && layout.files[other].group == group
                         && matches!(layout.files[other].role, FileRole::Shared | FileRole::Host)
                         && layout.files[other]
                             .links
@@ -2939,7 +2989,7 @@ fn coalesce(
         }
         index += 1;
     }
-    // 2. Each label's files into the previous one of that label.
+    // 2. Each label's files into the previous one of that label (respecting manual groups).
     let mut order = collect_in(
         (0..layout.files.len())
             .filter(|&file| {
@@ -2958,10 +3008,10 @@ fn coalesce(
         if layout.files[file].statements.is_empty() {
             continue;
         }
-        match previous
-            .iter_mut()
-            .find(|last| layout.files[**last].label == layout.files[file].label)
-        {
+        match previous.iter_mut().find(|last| {
+            layout.files[**last].label == layout.files[file].label
+                && layout.files[**last].group == layout.files[file].group
+        }) {
             Some(last) => {
                 if try_merge(context, layout, reference, file, *last, budget)? {
                     continue;
@@ -2971,7 +3021,7 @@ fn coalesce(
             None => budget.push(Scratch, &mut previous, file)?,
         }
     }
-    // 3 and 4. Files one entry alone loads into its facade.
+    // 3 and 4. Files one entry alone loads into its facade (never fold manual groups).
     for facade in 0..layout.files.len() {
         if export_placement == crate::config::ExportPlacement::Facade
             && matches!(layout.files[facade].role, FileRole::Entry(_))
@@ -2991,6 +3041,7 @@ fn coalesce(
             (0..layout.files.len())
                 .filter(|&file| {
                     file != facade
+                        && layout.files[file].group.is_none()
                         && layout.files[file].label.bits().eq(std::iter::once(bit))
                         && !layout.files[file].statements.is_empty()
                         && matches!(
@@ -4144,10 +4195,27 @@ fn plan_graph(
         let context = input.context(module, &input.facts, graph, preserve);
         let mut layout = match contract.mode {
             DeliveryMode::Split if !preserve => {
-                let mut layout =
-                    fallback(&input.facts, &input.atoms, &input.labels, graph, budget)?;
+                let module_group = resolve_manual_groups(graph, &contract.groups, budget)?;
+                let mut layout = fallback(
+                    &input.facts,
+                    &input.atoms,
+                    &input.labels,
+                    graph,
+                    &module_group,
+                    budget,
+                )?;
+                release_vec(module_group, Scratch, budget)?;
                 link(&context, &mut layout, budget)?;
                 simulate(&context, &layout, &input.reference, budget)?;
+                if !contract.groups.is_empty() {
+                    merge_manual_groups(
+                        &context,
+                        &mut layout,
+                        &input.reference,
+                        contract.groups.len(),
+                        budget,
+                    )?;
+                }
                 coalesce(
                     &context,
                     &mut layout,
@@ -4181,7 +4249,14 @@ fn plan_graph(
             }
             DeliveryMode::Single => {
                 let layout = if graph.foreign.is_empty() {
-                    fallback(&input.facts, &input.atoms, &input.labels, graph, budget)?
+                    fallback(
+                        &input.facts,
+                        &input.atoms,
+                        &input.labels,
+                        graph,
+                        &[],
+                        budget,
+                    )?
                 } else {
                     preserve_layout(
                         module,
@@ -4320,6 +4395,7 @@ fn file_naming(
         _ => false,
     };
     let mut chunks = 0;
+    let mut group_counts = budget.filled(Scratch, contract.groups.len(), 0usize)?;
     let mut naming = budget.vector(Retained, layout.files.len())?;
     for (index, file) in layout.files.iter().enumerate() {
         let first = file.modules.first().copied();
@@ -4353,12 +4429,32 @@ fn file_naming(
                     _ => match first { Some(module) => path_of(module, budget)?, None => budget.string(Retained, "chunk")? },
                 };
                 chunks += 1;
-                FileName {
-                    template: budget.string(Retained, contract.chunk_names())?,
-                    name: budget.string(Retained, path.rsplit('/').next().unwrap_or(&path))?,
-                    index: chunks - 1,
-                    path,
-                    ext: budget.string(Retained, ext)?,
+                if let Some(group_index) = file.group {
+                    let g = group_index as usize;
+                    let base = &contract.groups[g].name;
+                    let seen = group_counts[g];
+                    group_counts[g] += 1;
+                    let name = if seen == 0 {
+                        budget.string(Retained, base)?
+                    } else {
+                        budget.format(Retained, format_args!("{base}-{seen}"))?
+                    };
+                    let template = contract.chunk_names.as_deref().unwrap_or("[name].[ext]");
+                    FileName {
+                        template: budget.string(Retained, template)?,
+                        name,
+                        index: chunks - 1,
+                        path,
+                        ext: budget.string(Retained, ext)?,
+                    }
+                } else {
+                    FileName {
+                        template: budget.string(Retained, contract.chunk_names())?,
+                        name: budget.string(Retained, path.rsplit('/').next().unwrap_or(&path))?,
+                        index: chunks - 1,
+                        path,
+                        ext: budget.string(Retained, ext)?,
+                    }
                 }
             }
         };
@@ -4741,3 +4837,139 @@ fn estimated_function_body_bytes(module: &Module, function: FunctionId) -> usize
 #[cfg(test)]
 #[path = "delivery_admission_tests.rs"]
 mod admission_tests;
+
+/// Resolve each non-entry, non-lazy source module to its highest-priority
+/// matching `[[delivery.groups]]` entry (ties break by declaration order).
+fn resolve_manual_groups(
+    graph: &EntryGraph,
+    groups: &[crate::config::ChunkGroupConfig],
+    budget: &mut AllocationBudget<'_>,
+) -> Result<Vec<Option<u32>>, AllocationError> {
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut order = budget.vector(Scratch, groups.len())?;
+    for index in 0..groups.len() {
+        order.push(index);
+    }
+    order.sort_by(|&a, &b| {
+        groups[b]
+            .priority
+            .cmp(&groups[a].priority)
+            .then_with(|| a.cmp(&b))
+    });
+    let mut resolved = budget.filled(Scratch, graph.paths.len(), None)?;
+    for (module, raw_path) in graph.paths.iter().enumerate() {
+        budget.work(WorkKind::Analysis, groups.len() as u64)?;
+        let id = module as u32;
+        if graph.entries.iter().any(|(_, root)| *root == id) || graph.dynamic.contains(&id) {
+            continue;
+        }
+        let normalized = normalize_module_path(raw_path);
+        let basename = normalized.rsplit('/').next().unwrap_or(normalized.as_str());
+        for &group_index in &order {
+            if groups[group_index].patterns.iter().any(|pattern| {
+                let pat = normalize_module_path(pattern);
+                if pat.contains('/') {
+                    glob_matches(&pat, &normalized)
+                } else {
+                    glob_matches(&pat, &normalized) || glob_matches(&pat, basename)
+                }
+            }) {
+                resolved[module] = Some(group_index as u32);
+                break;
+            }
+        }
+    }
+    release_vec(order, Scratch, budget)?;
+    Ok(resolved)
+}
+
+fn normalize_module_path(raw: &str) -> String {
+    let trimmed = raw.trim().replace('\\', "/");
+    let trimmed = trimmed.strip_prefix("./").unwrap_or(&trimmed);
+    let trimmed = trimmed.strip_suffix(".lil").unwrap_or(trimmed);
+    trimmed.to_string()
+}
+
+/// Glob matcher supporting `**` (any path segments), `*` (within one segment),
+/// and `?` (single non-`/` character).
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    fn rec(p: &[u8], t: &[u8]) -> bool {
+        if p.is_empty() {
+            return t.is_empty();
+        }
+        if p.starts_with(b"**") {
+            let rest = if p.len() > 2 && p[2] == b'/' {
+                &p[3..]
+            } else {
+                &p[2..]
+            };
+            if rec(rest, t) {
+                return true;
+            }
+            if !t.is_empty() {
+                if t[0] == b'/' && rec(p, &t[1..]) {
+                    return true;
+                }
+                return rec(p, &t[1..]);
+            }
+            return false;
+        }
+        match p[0] {
+            b'*' => {
+                if rec(&p[1..], t) {
+                    return true;
+                }
+                !t.is_empty() && t[0] != b'/' && rec(p, &t[1..])
+            }
+            b'?' => !t.is_empty() && t[0] != b'/' && rec(&p[1..], &t[1..]),
+            ch => !t.is_empty() && t[0] == ch && rec(&p[1..], &t[1..]),
+        }
+    }
+    rec(pattern.as_bytes(), text.as_bytes())
+}
+
+/// Merge files belonging to the same manual chunk group whenever the DL1-DL10
+/// evaluation-order and acyclicity simulator accepts the merge.
+fn merge_manual_groups(
+    context: &Context<'_>,
+    layout: &mut Layout,
+    reference: &[Vec<usize>],
+    group_count: usize,
+    budget: &mut AllocationBudget<'_>,
+) -> Result<(), OutputError> {
+    for group in 0..group_count {
+        let mut members = collect_in(
+            (0..layout.files.len())
+                .filter(|&file| {
+                    layout.files[file].group == Some(group as u32)
+                        && !layout.files[file].statements.is_empty()
+                        && matches!(
+                            layout.files[file].role,
+                            FileRole::Shared | FileRole::Definitions
+                        )
+                })
+                .map(|file| (context.first_point(&layout.files[file]), file)),
+            Scratch,
+            budget,
+        )?;
+        members.sort_unstable();
+        let mut target: Option<usize> = None;
+        for &(_, file) in &members {
+            if layout.files[file].statements.is_empty() {
+                continue;
+            }
+            match target {
+                Some(into) => {
+                    if !try_merge(context, layout, reference, file, into, budget)? {
+                        target = Some(file);
+                    }
+                }
+                None => target = Some(file),
+            }
+        }
+        release_vec(members, Scratch, budget)?;
+    }
+    Ok(())
+}

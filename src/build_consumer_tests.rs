@@ -1337,3 +1337,131 @@ fn d2_lazy_functions_min_bytes_keeps_small_arrows_and_defers_large_bodies() {
         "expected min_bytes = 0 to convert all root handlers, got:\n{all_js}"
     );
 }
+
+#[test]
+fn d4_manual_chunk_groups_split_single_and_multi_entry_graphs_with_order_safety() {
+    // 1. Single-entry app: pull `tables.lil` into its own `tables.js` manual chunk
+    //    while ungrouped `helper.lil` stays folded in `main.js`.
+    let work = Workspace::new("manual-chunks-single");
+    work.source(
+        "tables",
+        "export int lookup(int i) { int[] t = [10, 20, 30, 40]; return t[i]; }",
+    );
+    work.source("helper", "export int bump(int x) { return x + 1; }");
+    let main = work.source(
+        "main",
+        "import {lookup} from \"./tables\";\nimport {bump} from \"./helper\";\nexport int run(int i) { return bump(lookup(i)); }",
+    );
+    let mut cfg = config("split", "esm", 0);
+    cfg.optimization.inlining = Some(false);
+    cfg.delivery.groups = vec![crate::config::ChunkGroupConfig {
+        name: "tables".into(),
+        patterns: vec!["tables".into()],
+        priority: 10,
+    }];
+    let built = compile_entries(&[main], &cfg, ServiceOptions::default()).unwrap();
+    let names: Vec<&str> = built
+        .javascript(Objective::Raw)
+        .unwrap()
+        .files()
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(
+        names.contains(&"main.js") && names.contains(&"tables.js"),
+        "expected manual chunk `tables.js` alongside `main.js`, got {names:?}"
+    );
+    assert!(
+        !names.contains(&"helper.js"),
+        "ungrouped `helper.lil` should stay folded into `main.js`, got {names:?}"
+    );
+    work.execute(
+        &built,
+        "import {run} from './main.js'; if (run(2) !== 31) throw Error('bad ' + run(2)); console.log('ok');",
+    );
+
+    // 2. Multi-entry app with priority globs: merge `core/math.lil` and `core/fmt.lil`
+    //    into one shared `core.js` manual chunk across two entries.
+    let multi = Workspace::new("manual-chunks-multi");
+    fs::create_dir_all(multi.0.join("core")).unwrap();
+    fs::write(
+        multi.0.join("core/math.lil"),
+        "export int mul(int a, int b) { return a * b; }",
+    )
+    .unwrap();
+    fs::write(
+        multi.0.join("core/fmt.lil"),
+        "export string label(int v) { return \"v=\" + v; }",
+    )
+    .unwrap();
+    let a = multi.source(
+        "app_a",
+        "import {mul} from \"./core/math\";\nimport {label} from \"./core/fmt\";\nexport string go() { return label(mul(6, 7)); }",
+    );
+    let b = multi.source(
+        "app_b",
+        "import {mul} from \"./core/math\";\nexport int calc() { return mul(3, 9); }",
+    );
+    let mut cfg2 = config("split", "esm", 0);
+    cfg2.optimization.inlining = Some(false);
+    cfg2.delivery.groups = vec![
+        crate::config::ChunkGroupConfig {
+            name: "fallback".into(),
+            patterns: vec!["**".into()],
+            priority: 1,
+        },
+        crate::config::ChunkGroupConfig {
+            name: "core".into(),
+            patterns: vec!["core/**".into()],
+            priority: 20,
+        },
+    ];
+    let built2 = compile_entries(&[a, b], &cfg2, ServiceOptions::default()).unwrap();
+    let names2: Vec<&str> = built2
+        .javascript(Objective::Raw)
+        .unwrap()
+        .files()
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert!(
+        names2.contains(&"app_a.js") && names2.contains(&"app_b.js") && names2.contains(&"core.js"),
+        "expected shared `core.js` chunk via priority glob, got {names2:?}"
+    );
+    multi.execute(
+        &built2,
+        "import {go} from './app_a.js'; import {calc} from './app_b.js'; if (go() !== 'v=42' || calc() !== 27) throw Error(go() + ':' + calc()); console.log('ok');",
+    );
+
+    // 3. Order-safety DL2 check: interleaved side effect prevents unsafe merge
+    //    and preserves exact module evaluation order.
+    let order = Workspace::new("manual-chunks-order");
+    order.source(
+        "first",
+        "extern void log(string s); log(\"1\"); export int a() { return 1; }",
+    );
+    order.source(
+        "mid",
+        "extern void log(string s); log(\"2\"); export int b() { return 2; }",
+    );
+    order.source(
+        "last",
+        "extern void log(string s); log(\"3\"); export int c() { return 3; }",
+    );
+    let entry = order.source(
+        "entry",
+        "import {a} from \"./first\";\nimport {b} from \"./mid\";\nimport {c} from \"./last\";\nexport int sum() { return a() + b() + c(); }",
+    );
+    let mut cfg3 = config("split", "esm", 0);
+    cfg3.optimization.inlining = Some(false);
+    cfg3.delivery.groups = vec![crate::config::ChunkGroupConfig {
+        name: "ends".into(),
+        patterns: vec!["first".into(), "last".into()],
+        priority: 10,
+    }];
+    let built3 = compile_entries(&[entry], &cfg3, ServiceOptions::default()).unwrap();
+    order.execute(
+        &built3,
+        "const out=[]; globalThis.log=s=>out.push(s); const m=await import('./entry.js'); if (out.join(',')!=='1,2,3' || m.sum()!==6) throw Error(out.join(',')+':'+m.sum()); console.log('ok');",
+    );
+}

@@ -1423,6 +1423,38 @@ impl ProjectConfig {
                 delivery.mode.name()
             ));
         }
+        if !delivery.groups.is_empty() {
+            if delivery.mode != DeliveryMode::Split {
+                return Err("`[[delivery.groups]]` requires `delivery.mode = \"split\"`".into());
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for group in &delivery.groups {
+                if !valid_entry_name(&group.name) {
+                    return Err(format!(
+                        "`delivery.groups` chunk name `{}` must be a plain path segment",
+                        group.name
+                    ));
+                }
+                if !seen.insert(group.name.as_str()) {
+                    return Err(format!(
+                        "duplicate `delivery.groups` chunk name `{}`",
+                        group.name
+                    ));
+                }
+                if delivery.entries.contains_key(&group.name) {
+                    return Err(format!(
+                        "`delivery.groups` chunk name `{}` conflicts with entry `{}`",
+                        group.name, group.name
+                    ));
+                }
+                if group.patterns.is_empty() || group.patterns.iter().any(|p| p.trim().is_empty()) {
+                    return Err(format!(
+                        "`delivery.groups` chunk `{}` requires at least one non-empty `match` pattern",
+                        group.name
+                    ));
+                }
+            }
+        }
         Ok(crate::compilation_policy::DeliveryContract {
             select: {
                 let mut selected = delivery.select.clone();
@@ -1444,6 +1476,7 @@ impl ProjectConfig {
             request_bytes: delivery.request_bytes,
             depth_bytes: delivery.depth_bytes,
             host_modules: delivery.host_modules,
+            groups: delivery.groups.clone(),
             container: crate::compilation_policy::ContainerContract {
                 global: delivery.global.clone(),
                 globals: delivery
@@ -2493,6 +2526,21 @@ pub enum ExportPlacement {
 
 /// `[delivery]` (architecture §14): how the one program is placed in files
 /// and named. Entries are the program's roots; every other key is contract.
+/// Declarative manual chunk group (`[[delivery.groups]]`). Modules whose
+/// relative source path or stem matches any glob pattern (`*`, `**`, `?`) are
+/// placed into a dedicated chunk verified by the DL1-DL10 order simulator.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChunkGroupConfig {
+    /// Chunk name (plain path segment; becomes `<name>.[ext]` or fills `[name]` in `chunk_names`).
+    pub name: String,
+    /// Glob patterns matched against module paths/stems (supports `*`, `**`, `?`).
+    #[serde(rename = "match")]
+    pub patterns: Vec<String>,
+    /// Higher priority wins when a module matches multiple groups (ties break by order).
+    pub priority: i32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeliveryConfig {
@@ -2556,6 +2604,8 @@ pub struct DeliveryConfig {
     /// Declared deployment cost (L12): bytes per static import level of an
     /// entry beyond the first.
     pub depth_bytes: u64,
+    /// Manual chunk groups (`[[delivery.groups]]`) for `delivery.mode = "split"`.
+    pub groups: Vec<ChunkGroupConfig>,
 }
 
 impl Default for DeliveryConfig {
@@ -2587,6 +2637,7 @@ impl Default for DeliveryConfig {
             host_modules: HostModules::External,
             request_bytes: 0,
             depth_bytes: 0,
+            groups: Vec::new(),
         }
     }
 }
@@ -2626,6 +2677,7 @@ pub struct AdditionalOutput {
     pub sources_content: Option<bool>,
     pub source_root: Option<String>,
     pub preload: Option<PreloadPolicy>,
+    pub groups: Option<Vec<ChunkGroupConfig>>,
 }
 
 impl AdditionalOutput {
@@ -2661,7 +2713,8 @@ impl AdditionalOutput {
             export_placement,
             source_maps,
             sources_content,
-            preload
+            preload,
+            groups
         );
         inherit_optional!(
             entry_names,

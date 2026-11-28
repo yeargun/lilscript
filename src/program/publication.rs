@@ -3526,6 +3526,33 @@ fn copy_javascript_contract(
         copied.push_str(name);
         selected.push(copied);
     }
+    let mut groups = Vec::new();
+    groups
+        .try_reserve_exact(delivery.groups.len())
+        .map_err(|_| CandidateError::AllocationFailed)?;
+    for group in &delivery.groups {
+        let mut name = String::new();
+        name.try_reserve_exact(group.name.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        name.push_str(&group.name);
+        let mut patterns = Vec::new();
+        patterns
+            .try_reserve_exact(group.patterns.len())
+            .map_err(|_| CandidateError::AllocationFailed)?;
+        for pattern in &group.patterns {
+            let mut copied = String::new();
+            copied
+                .try_reserve_exact(pattern.len())
+                .map_err(|_| CandidateError::AllocationFailed)?;
+            copied.push_str(pattern);
+            patterns.push(copied);
+        }
+        groups.push(crate::config::ChunkGroupConfig {
+            name,
+            patterns,
+            priority: group.priority,
+        });
+    }
     Ok(CompilationContract::JavaScript {
         language: *language,
         preserved_properties: names,
@@ -3534,6 +3561,7 @@ fn copy_javascript_contract(
             entry_names: copy(&delivery.entry_names)?,
             chunk_names: copy(&delivery.chunk_names)?,
             module_names: copy(&delivery.module_names)?,
+            groups,
             container: crate::compilation_policy::ContainerContract {
                 global: copy(&delivery.container.global)?,
                 source_root: copy(&delivery.container.source_root)?,

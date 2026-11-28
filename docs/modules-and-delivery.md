@@ -136,6 +136,33 @@ evaluation. Placement never recomputes these from JavaScript syntax.
   imports. An entry module another module imports keeps an internal file (named
   like a chunk) behind its entry file.
 
+### Manual chunk groups (`[[delivery.groups]]`)
+
+In `split` mode, declare explicit `[[delivery.groups]]` rules to place matched
+source modules into named chunks after whole-program optimization:
+
+```toml
+[delivery]
+mode = "split"
+
+[[delivery.groups]]
+name = "core"
+match = ["core/**"]
+priority = 20
+
+[[delivery.groups]]
+name = "tables"
+match = ["tables"]
+priority = 10
+```
+
+Each `match` pattern accepts `*`, `**`, and `?` globs against normalized module
+paths (or basenames when no `/` is given). Higher `priority` wins on overlap,
+and every manual merge is still verified by the DL1–DL10 order and acyclicity
+simulator: if an interleaved side effect makes merging unsafe, the compiler
+preserves exact source evaluation order instead of breaking module semantics.
+Grouped chunks default to `<name>.[ext]` (or fill `[name]` in `chunk_names`).
+
 A write to a binding another file declares goes through a setter that file
 exports (`let s=v=>x=v`): ES imports are read-only.
 

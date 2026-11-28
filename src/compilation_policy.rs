@@ -144,6 +144,14 @@ impl CompilationContract {
         let module_names = optional(&delivery.module_names)?;
         let global = optional(&delivery.container.global)?;
         let source_root = optional(&delivery.container.source_root)?;
+        let mut groups = budget.vector(Retained, delivery.groups.len())?;
+        for group in &delivery.groups {
+            groups.push(crate::config::ChunkGroupConfig {
+                name: budget.string(Retained, &group.name)?,
+                patterns: strings(&group.patterns, budget)?,
+                priority: group.priority,
+            });
+        }
         Ok(Self::JavaScript {
             language: *language,
             preserved_properties: strings(preserved_properties, budget)?,
@@ -152,6 +160,7 @@ impl CompilationContract {
                 entry_names,
                 chunk_names,
                 module_names,
+                groups,
                 container: ContainerContract {
                     global,
                     source_root,
@@ -192,6 +201,8 @@ pub struct DeliveryContract {
     /// Whether relative host modules travel with the output: they change
     /// the delivered files, so the contract and its fingerprint hold it.
     pub host_modules: crate::config::HostModules,
+    /// Declarative manual chunk groups (`[[delivery.groups]]`).
+    pub groups: Vec<crate::config::ChunkGroupConfig>,
 }
 
 impl DeliveryContract {
@@ -211,6 +222,7 @@ impl DeliveryContract {
             request_bytes: 0,
             depth_bytes: 0,
             host_modules: crate::config::HostModules::External,
+            groups: Vec::new(),
         }
     }
     pub fn entry_names(&self) -> &str {
@@ -233,6 +245,11 @@ impl DeliveryContract {
             .flatten()
             .chain(self.container.strings())
             .chain(self.select.iter())
+            .chain(
+                self.groups
+                    .iter()
+                    .flat_map(|group| std::iter::once(&group.name).chain(group.patterns.iter())),
+            )
     }
 }
 
@@ -1363,10 +1380,16 @@ impl ResolvedPolicy {
                 "strip_console_calls":language.effects.strip_console_calls,
                 "checks":language.checks.name(),
                 "preserved_properties":preserved_properties,
-                "delivery":{"select":delivery.select,"mode":delivery.mode.name(), "format":delivery.format.name(), "container":delivery.container,
-                    "export_placement":delivery.export_placement, "preload":delivery.preload.name(), "host_modules":delivery.host_modules.name(), "entry_names":delivery.entry_names(),
-                    "chunk_names":delivery.chunk_names(), "module_names":delivery.module_names(),
-                    "request_bytes":delivery.request_bytes, "depth_bytes":delivery.depth_bytes},
+                "delivery": ({
+                    let mut obj = json!({"select":delivery.select,"mode":delivery.mode.name(), "format":delivery.format.name(), "container":delivery.container,
+                        "export_placement":delivery.export_placement, "preload":delivery.preload.name(), "host_modules":delivery.host_modules.name(), "entry_names":delivery.entry_names(),
+                        "chunk_names":delivery.chunk_names(), "module_names":delivery.module_names(),
+                        "request_bytes":delivery.request_bytes, "depth_bytes":delivery.depth_bytes});
+                    if !delivery.groups.is_empty() {
+                        obj["groups"] = json!(delivery.groups);
+                    }
+                    obj
+                }),
             }),
         };
         let objective = self.objective.map(|o| json!({"codec":format!("{:?}",o.codec), "codec_settings":o.codec_settings, "priority":format!("{:?}",o.rank.priority), "optional_alternatives":o.optional_alternatives, "optional_codec_probes":o.optional_codec_probes, "retained_candidates":o.retained_candidates, "retained_candidate_bytes":o.retained_candidate_bytes, "beam_width":o.beam_width, "walk":o.walk.receipt(), "effort_overrides":self.effort_overrides,"search":{"version":SEARCH_SCHEDULE_VERSION,"codec_schedule":o.search.codec_schedule,"protect_effort":o.search.protect_effort,"objective_prior":o.search.objective_prior,"proxy_pruning":o.search.proxy_pruning,"deferred_naming_starts":o.search.deferred_naming_starts,"deferred_naming_starts_enabled":self.deferred_naming_starts_enabled(),"deferred_naming_polish":o.search.deferred_naming_polish,"render_batch":o.search.render_batch,"diversity_interval":o.search.diversity_interval}}));
