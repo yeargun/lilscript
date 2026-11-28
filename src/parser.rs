@@ -93,6 +93,10 @@ struct ParserCore<'arena, 'src, 'admission> {
     cursor: usize,
     source_len: usize,
     last_split_span: Option<Span>,
+    /// Parsing the type of `value is T` or `value as T`, where a `?` that
+    /// an operand follows starts a conditional expression instead of a
+    /// nullable suffix: `v is string ? 1 : 2`.
+    expression_type: bool,
 }
 
 impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
@@ -138,6 +142,7 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             cursor: 0,
             source_len: source.len() + base_offset,
             last_split_span: None,
+            expression_type: false,
         })
     }
 
@@ -892,7 +897,7 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             };
         }
 
-        if self.looks_like_typed_binding()? {
+        if self.looks_like_local_binding()? {
             let ty = self.parse_type()?;
             let name = self.expect_ident("expected variable name")?;
             return self
@@ -1556,7 +1561,7 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
 
         let initializer = if self.match_kind(|kind| matches!(kind, TokenKind::Semicolon)) {
             None
-        } else if self.looks_like_typed_binding()? {
+        } else if self.looks_like_local_binding()? {
             let ty = self.parse_type()?;
             let name = self.expect_ident("expected variable name")?;
             if self.match_kind(|kind| matches!(kind, TokenKind::In)) {
@@ -1886,9 +1891,11 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                     kind: TypeKind::Array(element),
                     span: open.merge(close.span).merge(element.span),
                 };
-            } else if self.match_kind(|kind| {
-                matches!(kind, TokenKind::Question | TokenKind::QuestionQuestion)
-            }) {
+            } else if !self.question_starts_conditional()?
+                && self.match_kind(|kind| {
+                    matches!(kind, TokenKind::Question | TokenKind::QuestionQuestion)
+                })
+            {
                 let question = self.previous_span();
                 let inner = admission::alloc(self.arena, self.admission, ty)?;
                 ty = TypeRef {
@@ -1907,8 +1914,40 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         self.parse_assignment_expression()
     }
 
+    /// The target type of `is` or `as` (see `expression_type`).
+    fn parse_expression_type(&mut self) -> Result<TypeRef<'arena, 'src>, AdmittedParseError> {
+        let outer = std::mem::replace(&mut self.expression_type, true);
+        let ty = self.parse_type();
+        self.expression_type = outer;
+        ty
+    }
+
+    /// In an expression's type, whether the `?` at the cursor is a
+    /// conditional's: an operand follows it, which no nullable type does.
+    fn question_starts_conditional(&self) -> Result<bool, AdmittedParseError> {
+        if !self.expression_type || !matches!(self.peek_kind(), Some(TokenKind::Question)) {
+            return Ok(false);
+        }
+        let next = self.cursor + 1;
+        Ok(match self.lookahead_kind(next)? {
+            // `T?[]` is an array of nullables; `c ? [] : x` a conditional.
+            Some(TokenKind::LBracket) => !matches!(
+                (self.lookahead_kind(next + 1)?, self.lookahead_kind(next + 2)?),
+                (Some(TokenKind::RBracket), Some(kind)) if !matches!(kind, TokenKind::Colon)
+            ),
+            Some(kind) => token_starts_operand(kind),
+            None => false,
+        })
+    }
+
     fn parse_assignment_expression(&mut self) -> Result<Expr<'arena, 'src>, AdmittedParseError> {
         let target = self.parse_binary_expression(0)?;
+        // `c ? a : b` is the expression `if (c) { a } else { b }`. It binds
+        // below `??` and `||` and to the right, as in JavaScript, and each
+        // branch is an assignment expression.
+        if self.match_kind(|kind| matches!(kind, TokenKind::Question)) {
+            return self.parse_conditional_after_question(target);
+        }
         let op = match self.peek_kind() {
             Some(TokenKind::Eq) => AssignmentOp::Assign,
             Some(TokenKind::QuestionQuestionEq) => AssignmentOp::Nullish,
@@ -1937,6 +1976,31 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         }))
     }
 
+    /// The branches of `target ? yes : no`, after its `?`. Kept out of
+    /// `parse_assignment_expression` so that deeply nested expressions do
+    /// not pay for this frame at every level.
+    #[inline(never)]
+    fn parse_conditional_after_question(
+        &mut self,
+        target: Expr<'arena, 'src>,
+    ) -> Result<Expr<'arena, 'src>, AdmittedParseError> {
+        let then_value = self.parse_assignment_expression()?;
+        self.expect(
+            |kind| matches!(kind, TokenKind::Colon),
+            "expected `:` in conditional expression",
+        )?;
+        let else_value = self.parse_assignment_expression()?;
+        let condition = admission::alloc(self.arena, self.admission, target)?;
+        let then_value = admission::alloc(self.arena, self.admission, then_value)?;
+        let else_value = admission::alloc(self.arena, self.admission, else_value)?;
+        Ok(self.source.expression(ExprKind::If {
+            condition,
+            then_value,
+            else_value,
+            span: condition.span().merge(else_value.span()),
+        }))
+    }
+
     fn parse_binary_expression(
         &mut self,
         min_precedence: u8,
@@ -1950,7 +2014,7 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                     break;
                 }
                 self.advance();
-                let target = self.parse_type()?;
+                let target = self.parse_expression_type()?;
                 let value = admission::alloc(self.arena, self.admission, lhs)?;
                 lhs = self.source.expression(ExprKind::TypeCheck {
                     value,
@@ -1970,7 +2034,7 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 self.advance();
                 // `as?`: the checked narrowing to `T?`.
                 let checked = self.match_kind(|kind| matches!(kind, TokenKind::Question));
-                let target = self.parse_type()?;
+                let target = self.parse_expression_type()?;
                 let value = admission::alloc(self.arena, self.admission, lhs)?;
                 lhs = self.source.expression(ExprKind::Cast {
                     value,
@@ -2020,6 +2084,22 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         Ok(lhs)
     }
 
+    /// `~x` after its `~`, as `x ^ -1` (see `parse_unary_expression`).
+    #[inline(never)]
+    fn parse_complement_after_tilde(&mut self) -> Result<Expr<'arena, 'src>, AdmittedParseError> {
+        let op_span = self.previous_span();
+        let expr = self.parse_unary_expression()?;
+        let expr_ref = admission::alloc(self.arena, self.admission, expr)?;
+        let ones = self.source.expression(ExprKind::Int(-1, op_span));
+        let ones = admission::alloc(self.arena, self.admission, ones)?;
+        Ok(self.source.expression(ExprKind::Binary {
+            op: BinaryOp::Xor,
+            lhs: expr_ref,
+            rhs: ones,
+            span: op_span.merge(expr_ref.span()),
+        }))
+    }
+
     fn parse_unary_expression(&mut self) -> Result<Expr<'arena, 'src>, AdmittedParseError> {
         if self.match_kind(|kind| matches!(kind, TokenKind::Await)) {
             let start = self.previous_span();
@@ -2059,6 +2139,13 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                 expr: expr_ref,
                 span: op_span.merge(expr_ref.span()),
             }));
+        }
+
+        // `~x` is `x ^ -1`: the same int32 for every operand, so the typed
+        // IR keeps one form of the complement and the JavaScript printer
+        // spells it `~x` again.
+        if self.match_kind(|kind| matches!(kind, TokenKind::Tilde)) {
+            return self.parse_complement_after_tilde();
         }
 
         if self.match_kind(|kind| matches!(kind, TokenKind::Minus)) {
@@ -2960,6 +3047,36 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
         )
     }
 
+    /// A local `T name` declaration. When `T` ends in `?`, the name must be
+    /// followed by what a declaration has (`=`, `;`, `,`, `in`, `of`): otherwise
+    /// `ready ? start() : stop();` is a conditional, not `ready? start`.
+    fn looks_like_local_binding(&self) -> Result<bool, AdmittedParseError> {
+        if !self.looks_like_typed_binding()? {
+            return Ok(false);
+        }
+        let Some(type_end) = self.scan_type_end(self.cursor)? else {
+            return Ok(false);
+        };
+        if type_end == 0
+            || !matches!(
+                self.lookahead_kind(type_end - 1)?,
+                Some(TokenKind::Question | TokenKind::QuestionQuestion)
+            )
+        {
+            return Ok(true);
+        }
+        Ok(matches!(
+            self.lookahead_kind(type_end + 1)?,
+            Some(
+                TokenKind::Eq
+                    | TokenKind::Semicolon
+                    | TokenKind::Comma
+                    | TokenKind::In
+                    | TokenKind::Of
+            )
+        ))
+    }
+
     fn looks_like_typed_binding(&self) -> Result<bool, AdmittedParseError> {
         // `delete v.k;` is an operator applied to an operand, not a binding
         // of type `delete`.
@@ -3794,6 +3911,96 @@ mod tests {
 
         let error = parse_source(&arena, "int choose(bool flag){return if(flag){1};}").unwrap_err();
         assert!(error.message.contains("requires `else`"), "{error}");
+    }
+
+    #[test]
+    fn parses_conditional_expressions_as_expression_if() {
+        let arena = Bump::new();
+        let program = parse_source(
+            &arena,
+            "int choose(bool a,bool b){return a||b?1:b?2:3;}",
+        )
+        .unwrap();
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        // Right-associative, below `||`.
+        assert!(matches!(
+            &function.body[0],
+            Stmt::Return {
+                value: Some(Expr {
+                    kind: ExprKind::If { condition, else_value, .. },
+                    ..
+                }),
+                ..
+            } if matches!(condition, Expr { kind: ExprKind::Binary { op: BinaryOp::Or, .. }, .. })
+                && matches!(else_value, Expr { kind: ExprKind::If { .. }, .. })
+        ));
+
+        // After `is T`, a `?` that an operand follows is the conditional's.
+        let program =
+            parse_source(&arena, "int t(JsValue v){return v is string ? 1 : 2;}").unwrap();
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        assert!(matches!(
+            &function.body[0],
+            Stmt::Return {
+                value: Some(Expr {
+                    kind: ExprKind::If { condition, .. },
+                    ..
+                }),
+                ..
+            } if matches!(condition, Expr { kind: ExprKind::TypeCheck { .. }, .. })
+        ));
+
+        // A statement `c ? f() : g();` is an expression, while `T? x = …`
+        // stays a declaration.
+        let program = parse_source(
+            &arena,
+            "void s(bool ready){ready ? start() : stop(); int? x = ready ? 1 : null;}",
+        )
+        .unwrap();
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        assert!(matches!(
+            &function.body[0],
+            Stmt::Expr(Expr { kind: ExprKind::If { .. }, .. }, _)
+        ));
+        assert!(matches!(&function.body[1], Stmt::VarDecl(..)));
+
+        let error = parse_source(&arena, "int t(bool c){return c ? 1;}").unwrap_err();
+        assert!(error.message.contains("expected `:`"), "{error}");
+    }
+
+    #[test]
+    fn parses_complement_as_xor_with_all_ones() {
+        let arena = Bump::new();
+        let program = parse_source(&arena, "int c(int m,int b){return m&~(1<<b);}").unwrap();
+        let Item::Function(function) = &program.items[0] else {
+            panic!("expected function");
+        };
+        assert!(matches!(
+            &function.body[0],
+            Stmt::Return {
+                value: Some(Expr {
+                    kind: ExprKind::Binary { op: BinaryOp::BitAnd, rhs, .. },
+                    ..
+                }),
+                ..
+            } if matches!(
+                rhs,
+                Expr {
+                    kind: ExprKind::Binary {
+                        op: BinaryOp::Xor,
+                        rhs: Expr { kind: ExprKind::Int(-1, _), .. },
+                        ..
+                    },
+                    ..
+                }
+            )
+        ));
     }
 
     #[test]
@@ -4680,4 +4887,36 @@ int result=from(3);"#,
         );
         assert!(matches!(&entries[1], RecordElement::Entry(entry) if entry.key.name == "async"));
     }
+}
+
+/// Whether `kind` can begin an operand (a conditional's branch).
+fn token_starts_operand(kind: &TokenKind<'_>) -> bool {
+    matches!(
+        kind,
+        TokenKind::Ident(_)
+            | TokenKind::IntLiteral(_)
+            | TokenKind::FloatLiteral(_)
+            | TokenKind::StringLiteral(_)
+            | TokenKind::TemplateLiteral(_)
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::Null
+            | TokenKind::New
+            | TokenKind::Super
+            | TokenKind::If
+            | TokenKind::Match
+            | TokenKind::Await
+            | TokenKind::Int
+            | TokenKind::Float
+            | TokenKind::Number
+            | TokenKind::String
+            | TokenKind::Bool
+            | TokenKind::LParen
+            | TokenKind::LBracket
+            | TokenKind::Bang
+            | TokenKind::Tilde
+            | TokenKind::Minus
+            | TokenKind::PlusPlus
+            | TokenKind::MinusMinus
+    )
 }

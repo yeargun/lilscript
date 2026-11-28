@@ -99,6 +99,8 @@ pub enum TokenKind<'src> {
     ShiftRight,
     UnsignedShiftRight,
     Bang,
+    /// `~`: bitwise complement of an `int`.
+    Tilde,
     Less,
     Greater,
     Dot,
@@ -218,6 +220,7 @@ enum RawToken<'src> {
     #[token(">>", |_| TokenKind::ShiftRight)]
     #[token(">>>", |_| TokenKind::UnsignedShiftRight)]
     #[token("!", |_| TokenKind::Bang)]
+    #[token("~", |_| TokenKind::Tilde)]
     #[token("<", |_| TokenKind::Less)]
     #[token(">", |_| TokenKind::Greater)]
     #[token(".", |_| TokenKind::Dot)]

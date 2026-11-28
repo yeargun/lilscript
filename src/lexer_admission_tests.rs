@@ -276,6 +276,7 @@ fn public_logos_and_admitted_driver_preserve_every_fixed_token() {
         (">>", TokenKind::ShiftRight),
         (">>>", TokenKind::UnsignedShiftRight),
         ("!", TokenKind::Bang),
+        ("~", TokenKind::Tilde),
         ("<", TokenKind::Less),
         (">", TokenKind::Greater),
         (".", TokenKind::Dot),

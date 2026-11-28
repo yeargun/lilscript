@@ -5272,6 +5272,30 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 if op == BinaryOp::Nullish {
                     return self.save_nullish(unit, &operation, left, right);
                 }
+                // `x ^ -1` on an int is `~x`: both are ToInt32(x) with every
+                // bit flipped, and the operand is a number.
+                if op == BinaryOp::Xor {
+                    let ones = |id: js::ExprId| {
+                        matches!(
+                            self.module.expressions[id.index()],
+                            js::Expr::Literal(js::Literal::Number(n)) if n == -1.0
+                        )
+                    };
+                    let complemented = if ones(right) {
+                        Some(left)
+                    } else if ones(left) {
+                        Some(right)
+                    } else {
+                        None
+                    };
+                    if let Some(value) = complemented {
+                        let value = self.expression(js::Expr::Unary {
+                            op: js::Unary::BitNot,
+                            value,
+                        })?;
+                        return self.save(unit, &operation, value);
+                    }
+                }
                 // Equality on a `JsValue` is JavaScript's `==`: a dynamic
                 // equality conversion (the language contract; `JS.strictEqual`
                 // is the strict form). A typed nullable value is `T` or `null`,

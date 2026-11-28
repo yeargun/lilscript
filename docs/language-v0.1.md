@@ -1234,6 +1234,16 @@ applies inside each arm, and the arm types must have a common type. Lowering
 creates a source conditional phi; JavaScript may emit either `?:` or structured
 control according to the scored representation choice.
 
+The conditional operator `condition ? yes : no` is the same expression:
+`a > 0 ? a : -a` is `if (a > 0) { a } else { -a }`. It binds below `??`, `||`
+and `&&`, groups to the right (`a ? 1 : b ? 2 : 3`), and each branch is an
+assignment expression, as in JavaScript. After `is T` or `as T`, a `?`
+followed by an operand starts the conditional (`v is string ? 1 : 2`), while
+`v is string?` with nothing after it stays the nullable type. At the start of a
+statement, `name ? other = value : …` reads as the declaration `name? other =
+value`; parenthesize such a branch (`ready ? (x = 1) : (y = 2);`). A statement
+`ready ? start() : stop();` is an expression statement.
+
 Assignments support `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`,
 `<<=`, `>>=`, and `>>>=`. Numeric assignable locations support prefix and
 postfix updates: `++value`, `--value`, `value++`, and `value--`. Prefix updates
@@ -1241,7 +1251,8 @@ evaluate to the new value; postfix updates evaluate to the old value. Members
 and array elements are valid update targets, while literals and computed
 expressions are not.
 
-Prefix `!` and `-`, postfix calls/member/index access, and the standard
+Prefix `!`, `-` and `~` (the bitwise complement of an `int`, the same
+value as `x ^ -1`), postfix calls/member/index access, and the standard
 arithmetic, comparison, equality, bitwise, shift, and short-circuit logical
 operators are supported. Assignment is an expression and evaluates to the
 assigned value.
