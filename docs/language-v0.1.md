@@ -973,7 +973,15 @@ values may upcast through the full base chain, and internal/extern inheritance
 chains remain separate. A derived `init` must put `super(...)` first and call it
 exactly once when the base declares a constructor. Inherited member shadowing
 is rejected. A `sealed class` may introduce `virtual` methods, and a descendant
-implements them with `override`. Overrides preserve parameter/result types,
+implements them with `override`. In any method or `init` of a derived class,
+`super.name(...)` calls the base class's implementation of method `name` on
+`this`, found from the direct base up its chain, without dispatch: an override
+reaches the method it replaces (`return super.f(a) + 1;`), also from an arrow
+inside the method. `super` is valid only as the receiver of such a call, not as
+a value, a field read or a method value. Calling a published class's method
+that way does not consult a JavaScript override of the base's prototype method,
+as static dispatch does not elsewhere; a JavaScript subclass's own `super.f`
+reaches the LilScript override through the prototype chain. Overrides preserve parameter/result types,
 default/rest/ref positions and purity; their default expressions may differ.
 Dispatch evaluates the receiver and arguments once, then executes the selected
 implementation and its defaults. Later subclass declarations need not have run

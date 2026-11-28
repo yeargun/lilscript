@@ -1562,6 +1562,19 @@ impl<'program, 'ast, 'src> ReferenceInterpreter<'program, 'ast, 'src> {
         // Resolve the callee before evaluating arguments, which may replace a
         // callable field. Class methods are looked up on the dynamic class.
         if let Value::Instance(instance) = &receiver {
+            // `super.m(...)` starts the lookup at the checked base class.
+            if crate::check::is_super_receiver(object) {
+                let base = match self.semantics.expression_type(object.id) {
+                    Some(Type::Class(declaration))
+                    | Some(Type::ClassInstance { declaration, .. }) => declaration.name,
+                    _ => return Err(InterpretError::new(span, "`super` has no base class")),
+                };
+                let function = self
+                    .class_method(base, method)
+                    .ok_or_else(|| InterpretError::new(span, "unknown base class method"))?;
+                let values = self.evaluate_arguments(args)?;
+                return self.invoke_method(instance.clone(), function, values, span);
+            }
             let field = instance.fields.borrow().get(method).cloned();
             let function = self.class_method(&instance.name, method);
             let values = self.evaluate_arguments(args)?;
@@ -2921,6 +2934,11 @@ mod tests {
     #[test]
     fn inherited_dispatch_super_and_generic_calls_are_independent() {
         assert_eq!(run("class Base{int x;init(int x){this.x=x;}int get(){return this.x;}}class Child extends Base{int y=4;init(int x){super(x);}int total(){return this.get()+this.y;}}T identity<T>(T x){return x;}Child a=new Child(3);print(identity(a).total());"), "7\n");
+    }
+
+    #[test]
+    fn super_method_calls_select_the_base_implementation() {
+        assert_eq!(run("sealed class B{int k;init(){this.k=1;}virtual int f(int a){return a+this.k;}int p(int a){return a*2;}}class M extends B{init(){super();}}class D extends M{init(){super();}override int f(int a){return super.f(a)*10+1;}int both(int a){return super.p(a)+super.f(a);}}int via(B b,int a){return b.f(a);}D d=new D();print(via(d,2));print(d.both(3));"), "31\n10\n");
     }
 
     #[test]

@@ -1472,6 +1472,12 @@
       "input_digest": "3a98152410062d7f614f8f95a4c1e226e78da1a48acf6f47ec4306cacbcec7fa",
       "category": "javascript-host",
       "reason": "native extern globals require a function provider; declare getter/setter functions"
+    },
+    {
+      "id": "cases/formation/super_published",
+      "input_digest": "099e997495a8785755101fbd1ca05c5d563c6f56e9d2a98ee59d817c16483e20",
+      "category": "javascript-observation",
+      "reason": "the probe line observes a JavaScript subclass of the published class"
     }
   ]
 }

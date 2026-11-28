@@ -806,7 +806,12 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
             });
         }
 
-        if self.match_kind(|kind| matches!(kind, TokenKind::Super)) {
+        // `super.method(...)` is an expression statement; `super(...)` is the
+        // constructor call.
+        if self.check(|kind| matches!(kind, TokenKind::Super))
+            && !matches!(self.lookahead_kind(self.cursor + 1)?, Some(TokenKind::Dot))
+            && self.match_kind(|kind| matches!(kind, TokenKind::Super))
+        {
             let start = self.previous_span();
             self.expect(
                 |kind| matches!(kind, TokenKind::LParen),
@@ -2389,6 +2394,11 @@ impl<'arena, 'src, 'admission> ParserCore<'arena, 'src, 'admission> {
                     span: token.span.merge(close_span),
                 }))
             }
+            // `super.method(...)`: the base class's implementation called on
+            // `this`. The checker admits `super` only as such a receiver.
+            TokenKind::Super if self.check(|kind| matches!(kind, TokenKind::Dot)) => Ok(self
+                .source
+                .expression(ExprKind::Ident(self.source.ident("super", token.span)))),
             TokenKind::Ident(name) => {
                 let ident = self.source.ident(name, token.span);
                 if self.match_kind(|kind| matches!(kind, TokenKind::LBrace)) {

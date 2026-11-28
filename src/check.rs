@@ -2425,6 +2425,9 @@ struct Analyzer<'check, 'budget, 'ast, 'src> {
     module_binding_declarations: AHashMap<SourceNodeId, SymbolId>,
     constructor_classes: Vec<Option<NominalId>>,
     generator_contexts: Vec<Option<Type<'src>>>,
+    /// The `super` of the `super.method(...)` call being analyzed: the only
+    /// place a `super` expression is admitted.
+    super_receiver: Option<SourceNodeId>,
 }
 
 enum BinaryContinuation<'ast, 'src> {
@@ -2643,6 +2646,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             module_binding_declarations: AHashMap::default(),
             constructor_classes: Vec::new(),
             generator_contexts: Vec::new(),
+            super_receiver: None,
         };
         analyzer.scopes = analyzer.budget.vector(AllocationClass::Scratch, 1)?;
         analyzer.narrowings = analyzer.budget.vector(AllocationClass::Scratch, 1)?;
@@ -4538,6 +4542,38 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         }
     }
 
+    /// `super` in `super.method(...)`: `this`, viewed as the enclosing
+    /// class's base, so the call selects the base's implementation statically.
+    fn analyze_super_receiver(
+        &mut self,
+        ident: &Ident<'src>,
+        node: SourceNodeId,
+    ) -> Result<Type<'src>, AdmittedCheckError> {
+        const MISPLACED: &str =
+            "`super` is only valid as the receiver of a base method call, `super.method(...)`, in a derived class";
+        if self.super_receiver != Some(node) {
+            return Err(AdmittedCheckError::new(ident.span, MISPLACED));
+        }
+        let this = Ident {
+            name: "this",
+            ..*ident
+        };
+        if self.resolve(&this).is_err() {
+            return Err(AdmittedCheckError::new(ident.span, MISPLACED));
+        }
+        let (id, ty) = self.analyze_binding_read(&this, node)?;
+        self.facts.source_info[node.index()].resolution = ExpressionResolution::Binding(id);
+        let Some((declaration, args)) = class_type_parts(&ty) else {
+            return Err(AdmittedCheckError::new(ident.span, MISPLACED));
+        };
+        let class = &self.declarations.classes[declaration.identity.index()];
+        let Some(base) = class.base.as_ref() else {
+            return Err(AdmittedCheckError::new(ident.span, MISPLACED));
+        };
+        let substitutions = substitutions_for(&class.type_params, args);
+        Ok(substitute_type(base, &substitutions))
+    }
+
     fn analyze_super_call(
         &mut self,
         args: &'ast [Argument<'ast, 'src>],
@@ -4924,6 +4960,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     Type::Dynamic
                 }
             }
+            Expr {
+                kind: ExprKind::Ident(ident),
+                ..
+            } if ident.name == "super" => self.analyze_super_receiver(ident, expr.id)?,
             Expr {
                 kind: ExprKind::Ident(ident),
                 ..
@@ -7419,13 +7459,50 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         span: Span,
         expected: Option<&Type<'src>>,
     ) -> Result<Type<'src>, AdmittedCheckError> {
-        use crate::primitive::{Intrinsic, ResolvedIntrinsic};
         self.facts.source_info[member.id.index()] = SourceInfo {
             expression: Some(member),
             resolution: ExpressionResolution::None,
             absent_default_argument: false,
         };
+        let super_receiver = is_super_receiver(object);
+        if super_receiver {
+            self.super_receiver = Some(object.id);
+        }
         let receiver = self.analyze_expr(object, None)?;
+        if super_receiver {
+            self.super_receiver = None;
+            let result = self.analyze_receiver_call_after(
+                call_node, member, object, property, args, span, expected, receiver,
+            )?;
+            if !matches!(
+                self.view().resolved_member(member.id),
+                Some(NominalMember::Method { .. })
+            ) {
+                return Err(AdmittedCheckError::new(
+                    property.span,
+                    format!("`super.{}(...)` requires a method of the base class", property.name),
+                ));
+            }
+            return Ok(result);
+        }
+        self.analyze_receiver_call_after(
+            call_node, member, object, property, args, span, expected, receiver,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn analyze_receiver_call_after(
+        &mut self,
+        call_node: SourceNodeId,
+        member: &'ast Expr<'ast, 'src>,
+        object: &'ast Expr<'ast, 'src>,
+        property: Ident<'src>,
+        args: &'ast [Argument<'ast, 'src>],
+        span: Span,
+        expected: Option<&Type<'src>>,
+        receiver: Type<'src>,
+    ) -> Result<Type<'src>, AdmittedCheckError> {
+        use crate::primitive::{Intrinsic, ResolvedIntrinsic};
         if let Type::Function(signature) = &receiver {
             if signature.has_receiver() && property.name == "call" {
                 let mut explicit = signature.clone();
@@ -10825,6 +10902,12 @@ fn class_type_identity(ty: &Type<'_>) -> Option<NominalId> {
     class_type_parts(ty).map(|(declaration, _)| declaration.identity)
 }
 
+/// The `super` of `super.method(...)`; the parser admits `super` nowhere else
+/// as an expression.
+pub(crate) fn is_super_receiver(expression: &Expr<'_, '_>) -> bool {
+    matches!(&expression.kind, ExprKind::Ident(Ident { name: "super", .. }))
+}
+
 fn class_type_parts<'ty, 'src>(
     ty: &'ty Type<'src>,
 ) -> Option<(NominalType<'src>, &'ty [Type<'src>])> {
@@ -11877,6 +11960,30 @@ mod tests {
         let arena = Bump::new();
         let program = parse_source(&arena, source).unwrap();
         analyze(&program).map(|_| ())
+    }
+
+    #[test]
+    fn super_is_only_a_base_method_call_receiver() {
+        let base = "sealed class B{int k;init(){this.k=1;}virtual int f(){return this.k;}}";
+        check(&format!(
+            "{base}class D extends B{{init(){{super();}}override int f(){{return super.f()+1;}}}}"
+        ))
+        .unwrap();
+        for (body, message) in [
+            ("int g(){return super.k;}", "only valid as the receiver"),
+            ("func()->int g(){return super.f;}", "only valid as the receiver"),
+            ("int g(){return super.missing();}", "missing"),
+        ] {
+            let source = format!("{base}class D extends B{{init(){{super();}}{body}}}");
+            let error = check(&source).unwrap_err();
+            assert!(error.message.contains(message), "{body}: {}", error.message);
+        }
+        let arena = Bump::new();
+        assert!(parse_source(&arena, &format!("{base}class D extends B{{B g(){{return super;}}}}")).is_err());
+        let error = check("class A{int f(){return super.f();}}").unwrap_err();
+        assert!(error.message.contains("only valid as the receiver"), "{}", error.message);
+        let error = check("int f(){return super.f();}").unwrap_err();
+        assert!(error.message.contains("only valid as the receiver"), "{}", error.message);
     }
 
     #[test]

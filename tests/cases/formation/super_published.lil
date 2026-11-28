@@ -1,0 +1,30 @@
+// `super.m(...)` in a published class is the base implementation, called
+// statically on `this`; a JavaScript subclass's own `super.m` still reaches
+// the LilScript override through the prototype chain.
+export sealed class Base {
+  int k;
+  init(int k) { this.k = k; }
+  virtual int f(int a) { return a + this.k; }
+  int plain(int a) { return a * 2; }
+}
+
+export class Middle extends Base {
+  init(int k) { super(k); }
+}
+
+export class Derived extends Middle {
+  init(int k) { super(k); }
+  override int f(int a) { return super.f(a) * 10 + 1; }
+  int both(int a) { return super.plain(a) + super.f(a); }
+}
+
+export constructor Base;
+export constructor Middle;
+export constructor Derived;
+
+export int viaBase(Base b, int a) { return b.f(a); }
+
+Derived d = new Derived(1);
+print(d.f(2));
+print(viaBase(d, 2));
+print(d.both(3));

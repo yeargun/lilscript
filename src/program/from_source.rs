@@ -4919,6 +4919,24 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 let specifier = self.string(source)?;
                 (OperationKind::LoadModule { module, specifier }, vec![])
             }
+            ExprKind::Ident(name) if name.name == "super" => {
+                // `super.m(...)`'s receiver: `this` at its own type; the call
+                // passes it to the base implementation as an inherited call does.
+                let place = self.place(unit, region, expr)?;
+                let Place::Cell(cell) = self.units[unit.index()].places[place.index()] else {
+                    unreachable!("`super` is the `this` cell")
+                };
+                let ty = self.program.cells[cell.index()].ty;
+                return self.value(
+                    unit,
+                    region,
+                    OperationKind::Load(place),
+                    &[],
+                    ty,
+                    origin,
+                    span,
+                );
+            }
             ExprKind::Ident(name) if self.class_value(*name)?.is_some() => {
                 // A kept class's constructor, typed as its cell: its
                 // constructor unit, which takes the instance first.
@@ -5380,7 +5398,10 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                             let method_arguments = semantics
                                 .call_instantiation(expr.id)
                                 .map_or(&[][..], |call| &call.type_arguments);
-                            if method.dispatch != ast::MethodDispatch::Static {
+                            // `super.m(...)` selects the base implementation.
+                            if method.dispatch != ast::MethodDispatch::Static
+                                && !crate::check::is_super_receiver(object)
+                            {
                                 return self.virtual_call(
                                     unit,
                                     region,
