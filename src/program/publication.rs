@@ -1423,6 +1423,15 @@ impl Formations<'_, '_> {
 
     /// The retained artifact arena and the formation contract its artifacts
     /// are qualified against, under this stage's budget domain.
+    /// See `BudgetLedger::hold_optional`.
+    pub(super) fn hold_optional(&mut self, units: u64) -> crate::compilation_policy::OptionalHold {
+        self.ledger.hold_optional(units)
+    }
+
+    pub(super) fn release_optional(&mut self, hold: crate::compilation_policy::OptionalHold) {
+        self.ledger.release_optional(hold);
+    }
+
     pub(super) fn with_arena<R>(
         &mut self,
         inspect: impl FnOnce(&mut ArtifactArena, &CompilationContract, &mut AllocationBudget<'_>) -> R,
