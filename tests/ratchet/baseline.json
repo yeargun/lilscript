@@ -1,10 +1,10 @@
 {
  "schema": 1,
  "about": "Accepted state of the generic corpus ratchet (scripts/ratchet.mjs, plan task M2.13): each item's artifact size per objective lane, or its failure state. Loss counts and losses are derived against bars.json (barsSha256). Written only by --update-baseline, which refuses while anything regresses; see docs/testing.md.",
- "recorded": "2026-11-27",
+ "recorded": "2026-11-28",
  "compiler": {
   "source": "/Users/yeargun/lilscript/target/release/lilscript",
-  "sha256": "13dfc3e2958cdb964090194dde91611da7547e780b3a933edc827eafb7fb24b2",
+  "sha256": "53867299fb54d3d46cfeea0889b202050dac90f85224ed821031d048285465a1",
   "version": "lilscript 0.1.0",
   "label": null
  },
@@ -45,7 +45,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
+    "fingerprint": "49430764d8073b8fcaad8f6d7e373b42531e071f31d4e3f6c71286d8c2444068",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -135,7 +135,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -1386,7 +1386,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
+    "fingerprint": "c19b909d9efde825eaf712f1036d04380c5e74ebe54a6e754008a2e2c0a98a0a",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -1476,7 +1476,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -2727,7 +2727,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
+    "fingerprint": "f61393ca8feb608c81d0ab1a4487c93626bf1b2f0d9df026e263b84d2ed3e698",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -2817,10 +2817,10 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
-       "margin": 150,
+       "margin": 32,
        "passes": null,
        "starts": true
       },
@@ -4068,7 +4068,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
+    "fingerprint": "49430764d8073b8fcaad8f6d7e373b42531e071f31d4e3f6c71286d8c2444068",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -4158,7 +4158,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -5409,7 +5409,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
+    "fingerprint": "c19b909d9efde825eaf712f1036d04380c5e74ebe54a6e754008a2e2c0a98a0a",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -5499,7 +5499,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -6750,7 +6750,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
+    "fingerprint": "f61393ca8feb608c81d0ab1a4487c93626bf1b2f0d9df026e263b84d2ed3e698",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -6840,10 +6840,10 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
-       "margin": 150,
+       "margin": 32,
        "passes": null,
        "starts": true
       },
@@ -8091,7 +8091,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "2a7e35ab40f053175a33a59751a8104d883589670b4b8470978a8b3146b4e63b",
+    "fingerprint": "49430764d8073b8fcaad8f6d7e373b42531e071f31d4e3f6c71286d8c2444068",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -8181,7 +8181,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -9432,7 +9432,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c452b97aed3c1d740c3aab0a9110b1b19b81e6e85d55eb2ea7f8dd419f96401b",
+    "fingerprint": "c19b909d9efde825eaf712f1036d04380c5e74ebe54a6e754008a2e2c0a98a0a",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -9522,7 +9522,7 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
        "margin": 0,
@@ -10773,7 +10773,7 @@
      "mode": "Production",
      "target": "Js"
     },
-    "fingerprint": "c042d09778896f424f0b57ac82ad7f05d6de13207e31d5414284688ecc7a5381",
+    "fingerprint": "f61393ca8feb608c81d0ab1a4487c93626bf1b2f0d9df026e263b84d2ed3e698",
     "policy": {
      "schema": 3,
      "algorithm": 94,
@@ -10863,10 +10863,10 @@
       "retained_candidate_bytes": 16777216,
       "beam_width": 24,
       "walk": {
-       "version": 12,
+       "version": 13,
        "prefix": null,
        "exact": null,
-       "margin": 150,
+       "margin": 32,
        "passes": null,
        "starts": true
       },
@@ -12085,77 +12085,7 @@
  ],
  "configurationOverride": null,
  "barsSha256": "770649437963ff5bd6955ea79195cf37c13a84d96fb6c83e7327db9a0085f45b",
- "baselineAcceptance": {
-  "allowed": true,
-  "reason": null,
-  "corpus": [
-   {
-    "set": "cases",
-    "metric": "raw",
-    "before": 52124,
-    "now": 51659,
-    "delta": -465
-   },
-   {
-    "set": "cases",
-    "metric": "gzip9",
-    "before": 49470,
-    "now": 49094,
-    "delta": -376
-   },
-   {
-    "set": "cases",
-    "metric": "brotli11",
-    "before": 39634,
-    "now": 39311,
-    "delta": -323
-   },
-   {
-    "set": "apps",
-    "metric": "raw",
-    "before": 811,
-    "now": 804,
-    "delta": -7
-   },
-   {
-    "set": "apps",
-    "metric": "gzip9",
-    "before": 707,
-    "now": 700,
-    "delta": -7
-   },
-   {
-    "set": "apps",
-    "metric": "brotli11",
-    "before": 557,
-    "now": 548,
-    "delta": -9
-   },
-   {
-    "set": "algorithms",
-    "metric": "raw",
-    "before": 4565,
-    "now": 4565,
-    "delta": 0
-   },
-   {
-    "set": "algorithms",
-    "metric": "gzip9",
-    "before": 2957,
-    "now": 2957,
-    "delta": 0
-   },
-   {
-    "set": "algorithms",
-    "metric": "brotli11",
-    "before": 2661,
-    "now": 2661,
-    "delta": 0
-   }
-  ],
-  "objectives": {},
-  "refusing": []
- },
+ "baselineAcceptance": null,
  "counts": {
   "cases": {
    "raw": {
@@ -12214,36 +12144,36 @@
    "raw": {
     "competitor": {
      "items": 624,
-     "ours": 51659,
+     "ours": 51654,
      "bar": 60614
     },
     "old": {
      "items": 624,
-     "ours": 51659,
+     "ours": 51654,
      "bar": 45935
     }
    },
    "gzip9": {
     "competitor": {
      "items": 624,
-     "ours": 49094,
+     "ours": 49091,
      "bar": 56410
     },
     "old": {
      "items": 622,
-     "ours": 48918,
+     "ours": 48915,
      "bar": 46478
     }
    },
    "brotli11": {
     "competitor": {
      "items": 624,
-     "ours": 39311,
+     "ours": 39306,
      "bar": 44919
     },
     "old": {
      "items": 623,
-     "ours": 39262,
+     "ours": 39257,
      "bar": 34677
     }
    }
@@ -14725,15 +14655,15 @@
   "cases/catalog/collection/frontier-array-spread-order": {
    "raw": {
     "state": "pass",
-    "size": 78
+    "size": 73
    },
    "gzip9": {
     "state": "pass",
-    "size": 83
+    "size": 80
    },
    "brotli11": {
     "state": "pass",
-    "size": 82
+    "size": 77
    }
   },
   "cases/catalog/collection/minmax-scan-0-1-0-2-0-3-0-4": {

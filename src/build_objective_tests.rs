@@ -408,7 +408,7 @@ fn objective_override_resolves_the_requested_codec_and_encoder_settings() {
             assert_eq!(
                 policy.objective().unwrap().walk.margin,
                 if requested == CompressionCostModel::Brotli {
-                    150
+                    32
                 } else {
                     0
                 }
