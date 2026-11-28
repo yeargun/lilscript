@@ -169,7 +169,7 @@ Typed forms should remove avoidable representation and runtime costs, and declar
   LilScript function values are never constructible. An export keeps `name` and `length`; a constructible export is declared (`export function`, `export constructor`).
 - **Replaces.** v0.1:410-419 (every adapter output constructible and named), D2 "Reflection"; `keep_function_names`, `keep_published_function_names`, `assume_unconstructed_callbacks`.
 - **JS.** Arrows where the body reads no `this`, `arguments`, `super` or `new.target`; named functions only where published. Property renaming never uses a name that an extern declaration or the platform catalog declares on a host prototype chain. **Native.** Names do not exist; exported symbols are declared.
-- **Status.** Target (M10.14). The reflected set itself needs no ruling; the constructibility of exported plain functions waits for Y3.
+- **Status.** Target (M10.14). The reflected set itself needs no ruling; the constructibility of exported plain functions waits for Y3. Implemented for classes: a reflected class (other than a shape) stays a JavaScript class with its chain, and its methods are on the prototype under their own names, so JavaScript reaches them on any instance it holds.
 
 ### R7 Receivers and variadics are part of function types
 

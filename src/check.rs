@@ -1247,6 +1247,19 @@ struct DeclarationTables<'src> {
     reflected: std::cell::RefCell<AHashSet<NominalId>>,
     /// A namespace erased to a host value exposes every runtime export.
     reflected_namespaces: std::cell::RefCell<AHashSet<u32>>,
+    /// The part of the reflected set whose values JavaScript code holds: a
+    /// `JsValue` view, an extern, an export or a throw hands them over. Closed
+    /// like `reflected` (`close_hosted`); such a class stays a JavaScript
+    /// class with its methods on the prototype. An argument of a generic
+    /// reaches the host only when its type parameter does
+    /// (`generic_bindings`), so a generic body that never lets `T` cross
+    /// keeps its arguments' classes dissolvable.
+    hosted: std::cell::RefCell<AHashSet<NominalId>>,
+    hosted_parameters: std::cell::RefCell<AHashSet<TypeParameterId>>,
+    /// A type parameter, and the nominals and type parameters of the type an
+    /// instantiation binds to it.
+    generic_bindings:
+        std::cell::RefCell<Vec<(TypeParameterId, Vec<NominalId>, Vec<TypeParameterId>)>>,
     nominal_members: Vec<MemberDefinition>,
     enums: Vec<EnumInfo<'src>>,
     symbol_modules: Vec<Option<crate::module::ModuleId>>,
@@ -1560,8 +1573,26 @@ impl<'src> DeclarationTables<'src> {
         Ok(())
     }
 
-    /// Seeds the reflected set with every nominal `ty` names (R6).
+    /// Seeds the reflected set with every nominal `ty` names (R6): a value
+    /// of `ty` crosses to the host, so it is hosted too, with the type
+    /// parameters `ty` names.
     fn reflect(&self, ty: &Type<'_>) {
+        namespaces_in(ty, &mut self.reflected_namespaces.borrow_mut());
+        let mut found = Vec::new();
+        let mut parameters = Vec::new();
+        crossing_parts(ty, &mut found, &mut parameters);
+        if !parameters.is_empty() {
+            self.hosted_parameters.borrow_mut().extend(parameters);
+        }
+        if !found.is_empty() {
+            self.hosted.borrow_mut().extend(found.iter().copied());
+            self.reflected.borrow_mut().extend(found);
+        }
+    }
+
+    /// Seeds the reflected set where only keys are observable (a joined
+    /// view, a shape tag): no value reaches JavaScript code.
+    fn reflect_keys(&self, ty: &Type<'_>) {
         namespaces_in(ty, &mut self.reflected_namespaces.borrow_mut());
         let mut found = Vec::new();
         nominals_in(ty, &mut found);
@@ -1570,12 +1601,70 @@ impl<'src> DeclarationTables<'src> {
         }
     }
 
+    /// An instantiation binds `ty` to `parameter`. Its keys stay reflected,
+    /// since a generic body may erase the parameter; its values reach the
+    /// host only if the parameter does (`close_hosted`).
+    fn reflect_generic(&self, parameter: TypeParameterId, ty: &Type<'_>) {
+        namespaces_in(ty, &mut self.reflected_namespaces.borrow_mut());
+        let mut found = Vec::new();
+        let mut parameters = Vec::new();
+        crossing_parts(ty, &mut found, &mut parameters);
+        if found.is_empty() && parameters.is_empty() {
+            return;
+        }
+        self.reflected.borrow_mut().extend(found.iter().copied());
+        self.generic_bindings
+            .borrow_mut()
+            .push((parameter, found, parameters));
+    }
+
     /// Closes the reflected set (R6) once every body is checked. Published
     /// classes and classes with a host ancestor are seeds; a reflected
     /// class's base and field types, a struct's field types, and the type
     /// arguments a seed names are reflected too.
     pub(super) fn close_reflected(&mut self) {
         let mut set = std::mem::take(self.reflected.get_mut());
+        self.seed_and_close(&mut set);
+        *self.reflected.get_mut() = set;
+    }
+
+    /// Closes the hosted set like the reflected one. A hosted generic class
+    /// hosts its own type parameters (its fields hold their values), and a
+    /// hosted type parameter hosts what every instantiation binds to it, to
+    /// a fixed point.
+    pub(super) fn close_hosted(&mut self) {
+        let mut set = std::mem::take(self.hosted.get_mut());
+        let mut parameters = std::mem::take(self.hosted_parameters.get_mut());
+        let bindings = std::mem::take(self.generic_bindings.get_mut());
+        loop {
+            let before = (set.len(), parameters.len());
+            self.seed_and_close(&mut set);
+            for class in &self.classes {
+                if set.contains(&class.declaration.identity) {
+                    parameters.extend(class.type_params.iter().map(|p| p.identity));
+                }
+            }
+            for info in &self.structs {
+                if set.contains(&info.declaration.identity) {
+                    parameters.extend(info.type_params.iter().map(|p| p.identity));
+                }
+            }
+            for (parameter, nominals, inner) in &bindings {
+                if parameters.contains(parameter) {
+                    set.extend(nominals.iter().copied());
+                    parameters.extend(inner.iter().copied());
+                }
+            }
+            if (set.len(), parameters.len()) == before {
+                break;
+            }
+        }
+        *self.hosted.get_mut() = set;
+        *self.hosted_parameters.get_mut() = parameters;
+        *self.generic_bindings.get_mut() = bindings;
+    }
+
+    fn seed_and_close(&self, set: &mut AHashSet<NominalId>) {
         let mut descendants = vec![Vec::new(); self.classes.len()];
         for (index, class) in self.classes.iter().enumerate() {
             if let Some(base) = class_base_index(&self.classes, index) {
@@ -1639,7 +1728,29 @@ impl<'src> DeclarationTables<'src> {
                 }
             }
         }
-        *self.reflected.get_mut() = set;
+    }
+
+    /// A hosted class's instances reach JavaScript, which may read their
+    /// prototype and call their methods by name (R6), so the class stays a
+    /// JavaScript class. Shapes stay object literals. The hosted set is
+    /// closed over bases and descendants, so whole chains are kept.
+    pub(super) fn observe_hosted_classes(&mut self) {
+        self.close_hosted();
+        let reflected = self.hosted.get_mut();
+        let mut changed = false;
+        for class in &mut self.classes {
+            if !class.external
+                && !class.shape
+                && !class.observed
+                && reflected.contains(&class.declaration.identity)
+            {
+                class.observed = true;
+                changed = true;
+            }
+        }
+        if changed {
+            observe_descendants(&mut self.classes);
+        }
     }
 
     /// Marks the classes an identity test names (R13) once every body is
@@ -1831,6 +1942,11 @@ impl<'ast, 'src> CheckedModule<'ast, 'src> {
         self.view().is_reflected(nominal)
     }
 
+    /// Whether JavaScript code holds values of a nominal (R6).
+    pub fn is_hosted(&self, nominal: NominalId) -> bool {
+        self.view().is_hosted(nominal)
+    }
+
     pub(crate) fn exports(&self) -> &[modules::ModuleExport<'src>] {
         &self.exports
     }
@@ -2011,6 +2127,12 @@ impl<'view, 'ast, 'src> CheckedView<'view, 'ast, 'src> {
     /// observable.
     pub fn is_reflected(&self, nominal: NominalId) -> bool {
         self.declarations.reflected.borrow().contains(&nominal)
+    }
+
+    /// Whether a crossing hands values of a nominal to JavaScript code, which
+    /// may then call their methods (R6).
+    pub fn is_hosted(&self, nominal: NominalId) -> bool {
+        self.declarations.hosted.borrow().contains(&nominal)
     }
 
     /// Some occurrence of the binding may run before it is initialized: the
@@ -2755,6 +2877,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             }
         }
         self.declarations.close_reflected();
+        self.declarations.observe_hosted_classes();
         if self.declarations.classes.iter().any(|class| class.shape) {
             CheckedView {
                 declarations: self.declarations,
@@ -5478,8 +5601,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                         .collect::<Result<Vec<_>, _>>()?;
                     // Inferred constructor arguments cross the same unknown
                     // generic-body boundary as explicitly written arguments.
-                    for argument in &resolved_args {
-                        self.declarations.reflect(argument);
+                    for (parameter, argument) in type_params.iter().zip(&resolved_args) {
+                        self.declarations
+                            .reflect_generic(parameter.identity, argument);
                     }
                     for (index, (arg, actual)) in args.iter().zip(&actual_args).enumerate() {
                         let mut resolved =
@@ -8887,7 +9011,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             // a type parameter may be erased to JsValue in that body. Preserve
             // every concrete nominal supplied through this unknown boundary.
             self.declarations
-                .reflect(&substitutions[&parameter.identity]);
+                .reflect_generic(parameter.identity, &substitutions[&parameter.identity]);
         }
         for (index, (arg, actual)) in args.iter().zip(&actual_args).enumerate() {
             let mut resolved = substitute_type(pattern(index, arg.spread), &substitutions);
@@ -9508,7 +9632,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 // A joined view must address the same keys through every component.
                 // Preserve this common schema until the naming owner joins its slots.
                 let result = Type::Intersection(types);
-                self.declarations.reflect(&result);
+                self.declarations.reflect_keys(&result);
                 Ok(result)
             }
             TypeKind::Union(members) => {
@@ -9592,8 +9716,27 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             .map(|argument| self.resolve_value_type(*argument, "type argument"))
             .collect::<Result<_, _>>()?;
         if self.binds_aggregate_type(name) {
-            for argument in &resolved {
-                self.declarations.reflect(argument);
+            let identity = self.facts.type_bindings.get(name).copied();
+            let parameters: Vec<TypeParameterId> = match identity {
+                Some(identity) if identity.kind() == NominalKind::Class => self
+                    .declarations
+                    .classes
+                    .get(identity.index())
+                    .map(|class| class.type_params.iter().map(|p| p.identity).collect())
+                    .unwrap_or_default(),
+                Some(identity) if identity.kind() == NominalKind::Struct => self
+                    .declarations
+                    .structs
+                    .get(identity.index())
+                    .map(|info| info.type_params.iter().map(|p| p.identity).collect())
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            for (index, argument) in resolved.iter().enumerate() {
+                match parameters.get(index) {
+                    Some(&parameter) => self.declarations.reflect_generic(parameter, argument),
+                    None => self.declarations.reflect(argument),
+                }
             }
         }
         Ok(resolved)
@@ -9679,7 +9822,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     "shape tag tests require a shape view or JsValue",
                 ));
             }
-            self.declarations.reflect(target);
+            self.declarations.reflect_keys(target);
             self.declarations.reflect(value);
             return Ok(true);
         }
@@ -10788,6 +10931,49 @@ fn contains_host_value(ty: &Type<'_>) -> bool {
 
 /// Every nominal a type names, syntactically: classes, structs and enums,
 /// their type arguments, and the types a function value's crossing carries.
+/// The nominals and type parameters a crossing of `ty` hands to the host.
+fn crossing_parts(ty: &Type<'_>, out: &mut Vec<NominalId>, parameters: &mut Vec<TypeParameterId>) {
+    match ty {
+        Type::TypeParameter(parameter) => parameters.push(parameter.identity),
+        Type::Class(declaration) | Type::Struct(declaration) => out.push(declaration.identity),
+        Type::Enum(declaration) => out.push(declaration.identity),
+        Type::ClassInstance { declaration, args } | Type::StructInstance { declaration, args } => {
+            out.push(declaration.identity);
+            for argument in args {
+                crossing_parts(argument, out, parameters);
+            }
+        }
+        Type::Array(value)
+        | Type::Record(value)
+        | Type::Set(value)
+        | Type::Task(value)
+        | Type::Generator(value) => crossing_parts(value, out, parameters),
+        Type::Nullable(value) => crossing_parts(value, out, parameters),
+        Type::Map(key, value) => {
+            crossing_parts(key, out, parameters);
+            crossing_parts(value, out, parameters);
+        }
+        Type::Union(members) | Type::Intersection(members) => {
+            for member in members {
+                crossing_parts(member, out, parameters);
+            }
+        }
+        Type::Function(signature) => {
+            for parameter in &signature.params {
+                crossing_parts(&parameter.ty, out, parameters);
+            }
+            crossing_parts(&signature.return_type, out, parameters);
+        }
+        Type::GenericFunction(function) => {
+            for parameter in &function.signature.params {
+                crossing_parts(&parameter.ty, out, parameters);
+            }
+            crossing_parts(&function.signature.return_type, out, parameters);
+        }
+        _ => {}
+    }
+}
+
 fn nominals_in(ty: &Type<'_>, out: &mut Vec<NominalId>) {
     match ty {
         Type::Class(declaration) | Type::Struct(declaration) => out.push(declaration.identity),
@@ -13486,6 +13672,26 @@ mod tests {
         assert!(model.is_reflected(class("Inner")));
         assert!(model.is_reflected(class("Thrown")));
         assert!(!model.is_reflected(class("Private")));
+    }
+
+    /// The hosted part of the reflected set: a generic argument reaches the
+    /// host only when the generic body hands its parameter over, also
+    /// through another generic; its keys stay reflected either way.
+    #[test]
+    fn generic_arguments_are_hosted_only_where_their_parameter_crosses() {
+        let arena = Bump::new();
+        let source = parse_source(
+            &arena,
+            "extern void show(JsValue value); class Kept { int x; init() { this.x = 1; } } class Compared { int y; init() { this.y = 2; } } class Field { int z; init() { this.z = 3; } } class Holder<T> { T item; init(T item) { this.item = item; } } void pass<T>(T value) { show(value as JsValue); } void relay<U>(U value) { pass(value); } bool same<T>(T a, T b) { return a == b; } Compared c = new Compared(); print(same(c, c)); relay(new Kept()); show(new Holder<Field>(new Field()) as JsValue);",
+        )
+        .unwrap();
+        let model = analyze(&source).unwrap();
+        let class = |name| model.type_binding(name).unwrap();
+        assert!(model.is_hosted(class("Kept")));
+        assert!(model.is_hosted(class("Holder")));
+        assert!(model.is_hosted(class("Field")));
+        assert!(!model.is_hosted(class("Compared")));
+        assert!(model.is_reflected(class("Compared")));
     }
 
     #[test]

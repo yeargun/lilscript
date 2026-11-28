@@ -759,8 +759,13 @@ storage is currently refused at checking; N2 owns its implementation.
 A published class's identity is observed, so it stays a JavaScript class, and
 so does every class sharing its internal inheritance chain: its bases, which
 stay named classes linked by `extends`/`super`, and every class that extends
-it. Each such construction is `new`, and each instance is a real instance, so
-`instanceof` holds for instances LilScript creates as well. A JavaScript caller
+it. A reflected class (language R6: its instances cross to JavaScript through
+`as JsValue`, an extern parameter, an export, a throw or a host callback) is
+kept the same way, with its whole chain, and its methods are prototype methods
+JavaScript calls by name, so a dynamic call on the converted value, or one a
+host makes, reaches them. Shapes stay object literals. Each such construction
+is `new`, and each instance is a real instance, so `instanceof` holds for
+instances LilScript creates as well. A JavaScript caller
 reaches the prototype methods of a published class and of the classes it
 extends; they call the same statically dispatched bodies LilScript code calls,
 and apply the source's parameter defaults to omitted arguments. A prototype

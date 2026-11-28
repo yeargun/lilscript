@@ -1,0 +1,50 @@
+// A class whose instances reach JavaScript is reflected (language R6): the
+// instance keeps its prototype and its methods, which JavaScript calls by
+// name. `as JsValue` and an extern parameter both reflect (threelil
+// animation A6: a dissolved instance lost `play`), and so does a generic
+// argument whose parameter the generic body hands to the host.
+extern JsValue hostVisit(Counter counter);
+extern void hostReplace(JsValue target);
+extern JsValue hostTwice(JsValue value);
+class Counter {
+  int count;
+  init() { this.count = 0; }
+  Counter bump() { this.count = this.count + 1; return this; }
+  int total() { return this.count; }
+}
+class Stepper extends Counter {
+  int step;
+  init(int step) { super(); this.step = step; }
+  int leap() { this.count = this.count + this.step; return this.count; }
+}
+class Cache {
+  JsValue slots;
+  init() { this.slots = JS.object(); }
+  JsValue get(JsValue key) {
+    JsValue hit = this.slots[key];
+    if (hit !== undefined) return hit;
+    Counter made = new Counter();
+    this.slots[key] = made as JsValue;
+    return made as JsValue;
+  }
+  void notify(int value) { print("notify " + value); }
+  void ping(int value) { (this as JsValue).notify(value); }
+}
+class Relayed {
+  int n;
+  init(int n) { this.n = n; }
+  int twice() { return this.n * 2; }
+}
+JsValue pass<T>(T value) { return hostTwice(value as JsValue); }
+JsValue relay<U>(U value) { return pass(value); }
+Cache cache = new Cache();
+JsValue first = cache.get("a").bump().bump();
+print(first.count);
+print(cache.get("a").total());
+print(hostVisit(new Stepper(5)));
+print(hostVisit(new Counter()));
+Cache other = new Cache();
+other.ping(1);
+hostReplace(other as JsValue);
+other.ping(2);
+print(relay(new Relayed(21)));
