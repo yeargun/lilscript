@@ -1,7 +1,5 @@
 [javascript]
 priority = "size-first"
-function_spelling = "function"
-local_name_reserve = 48
 
 [mangle]
 identifiers = true

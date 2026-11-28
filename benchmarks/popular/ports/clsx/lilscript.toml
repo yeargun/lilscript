@@ -1,6 +1,5 @@
 [javascript]
 priority = "size-first"
-local_name_reserve = 48
 
 [mangle]
 identifiers = true

@@ -238,8 +238,9 @@ export VNode Fragment(PropMap props) {
 
 StateCell allocCell(int kind) {
   StateCell cell = new StateCell(kind);
-  if (CURSOR != null) {
-    HookCursor cursor = CURSOR;
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor != null) {
+    HookCursor cursor = maybeCursor;
     Root? maybeRoot = cursor.root;
     if (maybeRoot != null) {
       cell.root = maybeRoot;
@@ -249,13 +250,14 @@ StateCell allocCell(int kind) {
 }
 
 export StateCell useIntState(int initial) {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     StateCell orphan = allocCell(0);
     orphan.num = initial;
     orphan.ready = true;
     return orphan;
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -269,7 +271,8 @@ export StateCell useIntState(int initial) {
 }
 
 export StateCell useListState(string[] initial) {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     StateCell orphan = allocCell(2);
     string[] copy = [];
     int j = 0;
@@ -281,7 +284,7 @@ export StateCell useListState(string[] initial) {
     orphan.ready = true;
     return orphan;
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -301,10 +304,11 @@ export StateCell useListState(string[] initial) {
 }
 
 export Ref useRef() {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     return new Ref();
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -330,10 +334,11 @@ export Ref useRef() {
 }
 
 export int useMemo(func()->int compute, int dep) {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     return compute();
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -354,10 +359,11 @@ export int useMemo(func()->int compute, int dep) {
 }
 
 export func()->void useCallback(func()->void fn, int dep) {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     return fn;
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -387,11 +393,12 @@ export void useLayoutEffect(func()->void setup, int dep) {
 }
 
 export void useEffect(func()->void setup, int dep) {
-  if (CURSOR == null) {
+  HookCursor? maybeCursor = CURSOR;
+  if (maybeCursor == null) {
     setup();
     return;
   }
-  HookCursor cursor = CURSOR;
+  HookCursor cursor = maybeCursor;
   int i = cursor.index;
   cursor.index = i + 1;
   if (i >= cursor.cells.length) {
@@ -514,8 +521,9 @@ VNode expand(VNode node) {
         cacheKey = "class";
       }
       Component instance = maybeCtor(props);
-      if (ACTIVE != null) {
-        Root root = ACTIVE;
+      Root? maybeActive = ACTIVE;
+      if (maybeActive != null) {
+        Root root = maybeActive;
         Component? existing = root.classes.get(cacheKey);
         if (existing != null) {
           instance = existing;

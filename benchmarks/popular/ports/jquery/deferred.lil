@@ -302,7 +302,7 @@ export JsValue Deferred(JsValue fn = null) {
   return deferred;
 }
 
-JsValue when() {
+JsValue when = JS.methodRest((JsValue _this, JsValue arguments) => {
   float remaining = arguments.length;
   float i = remaining;
   JsValue singleValue = arguments[0];
@@ -350,7 +350,7 @@ JsValue when() {
   }
 
   return JS.invoke(primary, "promise");
-}
+});
 
 JS.invoke(jQuery, "extend", DeferredStatics{
   Deferred,

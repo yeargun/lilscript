@@ -12,27 +12,19 @@ import {
 
 JsValue fn = jQuery["fn"];
 
-JsValue fnBind() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnBind = JS.methodRest((JsValue self, JsValue args) => {
   return JS.invoke(self, "on", args[0], null, args[1], args[2]);
-}
+});
 
-JsValue fnUnbind() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnUnbind = JS.methodRest((JsValue self, JsValue args) => {
   return JS.invoke(self, "off", args[0], null, args[1]);
-}
+});
 
-JsValue fnDelegate() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnDelegate = JS.methodRest((JsValue self, JsValue args) => {
   return JS.invoke(self, "on", args[1], args[0], args[2], args[3]);
-}
+});
 
-JsValue fnUndelegate() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnUndelegate = JS.methodRest((JsValue self, JsValue args) => {
   if (args.length == 1.0) {
     return JS.invoke(self, "off", args[0], "**");
   }
@@ -47,11 +39,9 @@ JsValue fnUndelegate() {
     selectorFallback = JS.string(selector);
   }
   return JS.invoke(self, "off", args[1], selectorFallback, args[2]);
-}
+});
 
-JsValue fnHover() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnHover = JS.methodRest((JsValue self, JsValue args) => {
   JsValue fnOver = args[0];
   JsValue fnOut = args[1];
   JsValue leaveHandler = fnOver;
@@ -60,7 +50,7 @@ JsValue fnHover() {
   }
   JsValue chained = JS.invoke(self, "on", "mouseenter", fnOver);
   return JS.invoke(chained, "on", "mouseleave", leaveHandler);
-}
+});
 
 fn["bind"] = fnBind;
 fn["unbind"] = fnUnbind;

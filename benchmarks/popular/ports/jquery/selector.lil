@@ -1093,12 +1093,11 @@ find["matchesSelector"] = (JsValue elem, JsValue selectorExpr) => {
   return false;
 };
 
-JsValue fnUniqueSort() {
-  JsValue self = this;
+JsValue fnUniqueSort = JS.method0((JsValue self) => {
   JsValue copy = emptyArray();
   merge(copy, self);
   return JS.invoke(self, "pushStack", uniqueSortImpl(copy));
-}
+});
 
 jQuery["find"] = find;
 jQuery["expr"] = expr;

@@ -11,8 +11,7 @@ struct LoadAjaxOptions {
   JsValue data;
 }
 
-JsValue fnLoad(JsValue urlArg, JsValue paramsArg, JsValue callbackArg) {
-  JsValue self = this;
+JsValue fnLoad = JS.method3((JsValue self, JsValue urlArg, JsValue paramsArg, JsValue callbackArg) => {
 
   string url = JS.string(urlArg);
   string selector = "";
@@ -79,7 +78,7 @@ JsValue fnLoad(JsValue urlArg, JsValue paramsArg, JsValue callbackArg) {
   }
 
   return self;
-}
+});
 
 jQuery["fn"]["load"] = fnLoad;
 

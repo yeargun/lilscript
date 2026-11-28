@@ -51,7 +51,8 @@ void setOffset(JsValue elem, JsValue optionsArg, float i) {
     elem["style"]["position"] = "relative";
   }
 
-  JsValue curOffset = JS.call(fnOffset, curElem);
+  JsValue[] emptyOffsetArgs = [];
+  JsValue curOffset = fnOffsetImpl(curElem, emptyOffsetArgs);
   string curCSSTop = cssString(css(elem, "top"));
   string curCSSLeft = cssString(css(elem, "left"));
   bool calculatePosition = false;
@@ -63,7 +64,7 @@ void setOffset(JsValue elem, JsValue optionsArg, float i) {
   float curLeft = 0.0;
 
   if (calculatePosition) {
-    JsValue curPosition = JS.call(fnPosition, curElem);
+    JsValue curPosition = fnPositionImpl(curElem);
     curTop = cssFloat(curPosition["top"]);
     curLeft = cssFloat(curPosition["left"]);
   } else {
@@ -113,9 +114,7 @@ void setOffset(JsValue elem, JsValue optionsArg, float i) {
 JsValue offsetHooks = OffsetHooks{setOffset};
 jQuery["offset"] = offsetHooks;
 
-JsValue fnOffset() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnOffsetImpl(JsValue self, JsValue args) {
   if (args.length > 0.0) {
     JsValue options = args[0];
     if (JS.isUndefined(options)) {
@@ -146,8 +145,9 @@ JsValue fnOffset() {
   };
 }
 
-JsValue fnPosition() {
-  JsValue self = this;
+JsValue fnOffset = JS.methodRest(fnOffsetImpl);
+
+JsValue fnPositionImpl(JsValue self) {
   JsValue elem = self[0];
   if (!elem.truthy()) {
     return JS.undefined();
@@ -161,7 +161,8 @@ JsValue fnPosition() {
     offset = JS.invoke(elem, "getBoundingClientRect");
   } else {
     JsValue selfWrapped = wrap(elem);
-    offset = JS.call(fnOffset, selfWrapped);
+    JsValue[] emptyOffsetArgs = [];
+    offset = fnOffsetImpl(selfWrapped, emptyOffsetArgs);
 
     JsValue doc = elem["ownerDocument"];
     JsValue offsetParent = elem["offsetParent"];
@@ -184,7 +185,7 @@ JsValue fnPosition() {
     if (offsetParent.truthy() && offsetParent != elem) {
       if (offsetParent["nodeType"] == 1.0) {
         JsValue offsetParentWrapped = wrap(offsetParent);
-        parentOffset = JS.call(fnOffset, offsetParentWrapped);
+        parentOffset = fnOffsetImpl(offsetParentWrapped, emptyOffsetArgs);
         float borderTop = cssFloat(css(offsetParent, "borderTopWidth", true));
         float borderLeft = cssFloat(css(offsetParent, "borderLeftWidth", true));
         parentOffset["top"] = cssFloat(parentOffset["top"]) + borderTop;
@@ -202,8 +203,9 @@ JsValue fnPosition() {
   };
 }
 
-JsValue fnOffsetParent() {
-  JsValue self = this;
+JsValue fnPosition = JS.method0(fnPositionImpl);
+
+JsValue fnOffsetParent = JS.method0((JsValue self) => {
   return JS.invoke(self, "map", (JsValue index, JsValue elem) => {
     JsValue offsetParent = elem["offsetParent"];
     while (offsetParent.truthy()) {
@@ -217,7 +219,7 @@ JsValue fnOffsetParent() {
     }
     return documentElement;
   });
-}
+});
 
 JsValue fn = jQuery["fn"];
 fn["offset"] = fnOffset;
@@ -246,8 +248,7 @@ jQuery["cssHooks"]["top"] = makeEdgeHook("top");
 jQuery["cssHooks"]["left"] = makeEdgeHook("left");
 
 void installScrollMethod(string method, string prop, bool isTop) {
-  fn[method] = (JsValue valArg) => {
-    JsValue self = this;
+  fn[method] = JS.method1((JsValue self, JsValue valArg) => {
     return access(self, (JsValue elem, JsValue _method, JsValue valueArg) => {
       JsValue win = null;
       if (isWindow(elem)) {
@@ -277,7 +278,7 @@ void installScrollMethod(string method, string prop, bool isTop) {
       }
       return JS.undefined();
     }, method, valArg, !JS.isUndefined(valArg), null, false);
-  };
+  });
 }
 
 installScrollMethod("scrollLeft", "pageXOffset", false);

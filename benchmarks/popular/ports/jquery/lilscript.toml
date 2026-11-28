@@ -1,52 +1,12 @@
 [javascript]
 priority = "size-first"
 assume_pristine_builtins = true
-strip_console = true
-local_name_reserve = 8
-candidate_search = "production"
-candidate_byte_budget = 16777216
-compression = [
-  "identifier-mangling",
-  "entropy-aware-mangling",
-  "quote-style-selection",
-  "property-mangling",
-  # `string-pooling` is deliberately absent. Under this port's Brotli objective
-  # it costs 35 bytes (30590 -> 30555 with it removed): pooling replaces a
-  # repeated literal, which the compressor already matched almost for free,
-  # with a fresh identifier token. It also costs 28 gzip bytes. It does save 92
-  # raw bytes, which is not this artifact's objective.
-  # See finer/hypotheses/011-string-pooling-under-compression.
-  "size-aware-inlining",
-  "compact-boolean-literals",
-  "standard-grammar-elision",
-  "structured-closure-inlining",
-  "pure-helper-inlining",
-  "dense-string-return-tables",
-  "host-alias-spelling",
-  "string-array-packing",
-  "regex-literals",
-  "unused-catch-binding-elision",
-  "compact-generator-star",
-  "callee-default-arguments",
-  "scalar-phi-copies",
-  "phi-affinity-coalescing",
-  "ir-inlining-variants",
-  "ir-closure-factory-variants",
-  "ir-phase-ordering-variants",
-  "loop-spelling-selection",
-  "mutation-spelling-selection",
-  "parameterized-function-merging",
-  "expression-superoptimization",
-  "path-sensitive-propagation",
-  "joint-representation-search",
-  "array-pipeline-fusion",
-  "partial-escape-sinking",
-]
+strip_debug = true
 
 [mangle]
 identifiers = true
 properties = true
-exports = false
+pool_strings = false
 
 [objective]
 codecs = "brotli"

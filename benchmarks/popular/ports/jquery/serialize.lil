@@ -83,8 +83,8 @@ export string param(JsValue aArg, bool traditional = false) {
 
 jQuery["param"] = param;
 
-JsValue fnSerializeArray() {
-  JsValue mapped = JS.invoke(this, "map", JS.method0((JsValue elem) => {
+JsValue fnSerializeArray = JS.method0((JsValue self) => {
+  JsValue mapped = JS.invoke(self, "map", JS.method0((JsValue elem) => {
     JsValue elementsProp = prop(elem, "elements", JS.undefined());
     if (elementsProp.truthy()) {
       return makeArray(elementsProp);
@@ -111,19 +111,19 @@ JsValue fnSerializeArray() {
     string elemName = JS.string(elem["name"]);
     if (JS.isArray(val)) {
       return map(val, (JsValue item) => {
-        return NameValue{elemName, JS.stringReplace(JS.string(item), rCRLF, "\r\n")};
+        return JS.object("name", elemName, "value", JS.stringReplace(JS.string(item), rCRLF, "\r\n"));
       });
     }
 
-    return NameValue{elemName, JS.stringReplace(JS.string(val), rCRLF, "\r\n")};
+    return JS.object("name", elemName, "value", JS.stringReplace(JS.string(val), rCRLF, "\r\n"));
   }));
 
   return JS.invoke(results, "get");
-}
+});
 
-JsValue fnSerialize() {
-  return param(JS.invoke(this, "serializeArray"), false);
-}
+JsValue fnSerialize = JS.method0((JsValue self) => {
+  return param(JS.invoke(self, "serializeArray"), false);
+});
 
 JsValue fn = jQuery["fn"];
 fn["serialize"] = fnSerialize;

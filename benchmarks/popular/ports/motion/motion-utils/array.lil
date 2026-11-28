@@ -1,13 +1,18 @@
 export void addUniqueItem<T>(T[] arr, T item) {
-  if (arr.indexOf(item) == -1) {
-    arr.push(item);
+  for (int i = 0; i < arr.length; i++) {
+    if (arr[i] == item) {
+      return;
+    }
   }
+  arr.push(item);
 }
 
 export void removeItem<T>(T[] arr, T item) {
-  int index = arr.indexOf(item);
-  if (index > -1) {
-    arr.splice(index, 1);
+  for (int i = 0; i < arr.length; i++) {
+    if (arr[i] == item) {
+      arr.splice(i, 1);
+      return;
+    }
   }
 }
 

@@ -82,7 +82,7 @@ JsValue selectGet(JsValue elem) {
     if (selectedFlag && !disabledFlag && !skip) {
       JsValue single = wrap(option);
       JsValue[] emptyValArgs = [];
-      JsValue value = JS.call(fnVal, single);
+      JsValue value = fnValImpl(single, emptyValArgs);
       if (one) {
         return value;
       }
@@ -122,7 +122,7 @@ JsValue checkableSet(JsValue elem, JsValue value) {
   if (JS.isArray(value)) {
     JsValue single = wrap(elem);
     JsValue[] emptyValArgs = [];
-    JsValue val = JS.call(fnVal, single);
+    JsValue val = fnValImpl(single, emptyValArgs);
     bool matched = inArray(val, value) > -1.0;
     elem["checked"] = matched;
     return matched;
@@ -162,9 +162,7 @@ JsValue mapToStringOrEmpty(JsValue value, JsValue _i, JsValue _arg) {
   return JS.string(value);
 }
 
-export JsValue fnVal() {
-  JsValue self = this;
-  JsValue args = arguments;
+JsValue fnValImpl(JsValue self, JsValue args) {
   if (args.length == 0.0) {
     if (self.length > 0.0) {
       JsValue elem = self[0];
@@ -200,7 +198,7 @@ export JsValue fnVal() {
     if (valueIsFunction) {
       JsValue single = wrap(el);
       JsValue[] emptyValArgs = [];
-      JsValue current = JS.call(fnVal, single);
+      JsValue current = fnValImpl(single, emptyValArgs);
       val = JS.call(value, el, i, current);
     }
 
@@ -224,6 +222,8 @@ export JsValue fnVal() {
     return null;
   });
 }
+
+export JsValue fnVal = JS.methodRest(fnValImpl);
 
 jQuery["fn"]["val"] = fnVal;
 jQuery["valHooks"] = valHooks;

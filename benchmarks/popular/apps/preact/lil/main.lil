@@ -111,12 +111,14 @@ VNode App(PropMap props) {
 }
 
 export void bump() {
-  if (INC != null) {
-    func()->void inc = INC;
+  (func()->void)? maybeInc = INC;
+  if (maybeInc != null) {
+    func()->void inc = maybeInc;
     inc();
   }
-  if (ITEMS != null) {
-    StateCell cell = ITEMS;
+  StateCell? maybeItems = ITEMS;
+  if (maybeItems != null) {
+    StateCell cell = maybeItems;
     string[] next = getList(cell);
     next.push("c");
     setList(cell, next);

@@ -22,7 +22,7 @@ float bezierTangentAngle(
 ) {
   float dx = 2.0 * (1.0 - t) * (controlX - originX) + 2.0 * t * (targetX - controlX);
   float dy = 2.0 * (1.0 - t) * (controlY - originY) + 2.0 * t * (targetY - controlY);
-  return Math.atan2(dy, dx) * (180.0 / Math.PI);
+  return dy.atan2(dx) * (180.0 / 3.141592653589793);
 }
 
 class Point2D {
