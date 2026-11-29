@@ -924,7 +924,7 @@ fn body_phase<'ast, 'src>(
             // A root's export crosses to its consumer (R6).
             checked
                 .declarations
-                .reflect(&checked.declarations.symbols[symbol.0 as usize].ty);
+                .reflect_typed(&checked.declarations.symbols[symbol.0 as usize].ty, true);
             if checked.declarations.symbols[symbol.0 as usize]
                 .ty
                 .contains_mutable_reference_parameters()
@@ -970,7 +970,7 @@ fn body_phase<'ast, 'src>(
                     if let InterfaceTarget::Value(symbol) = export.target {
                         checked
                             .declarations
-                            .reflect(&checked.declarations.symbols[symbol.0 as usize].ty);
+                            .reflect_typed(&checked.declarations.symbols[symbol.0 as usize].ty, true);
                     }
                 }
             }

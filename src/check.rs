@@ -1256,6 +1256,16 @@ struct DeclarationTables<'src> {
     /// keeps its arguments' classes dissolvable.
     hosted: std::cell::RefCell<AHashSet<NominalId>>,
     hosted_parameters: std::cell::RefCell<AHashSet<TypeParameterId>>,
+    /// The member names the program reads or calls on a `JsValue` (`v.k`,
+    /// `v?.k`, `v["k"]`): the only methods of a hosted class it can reach
+    /// dynamically.
+    dynamic_members: std::cell::RefCell<AHashSet<String>>,
+    /// The part of `hosted` a typed boundary hands to JavaScript (an
+    /// export, a host binding's parameter or result): JavaScript knows the
+    /// class there, so every method is reachable, not only those the program
+    /// names on a `JsValue`.
+    typed_hosted: std::cell::RefCell<AHashSet<NominalId>>,
+    typed_hosted_parameters: std::cell::RefCell<AHashSet<TypeParameterId>>,
     /// A type parameter, and the nominals and type parameters of the type an
     /// instantiation binds to it.
     generic_bindings:
@@ -1576,18 +1586,46 @@ impl<'src> DeclarationTables<'src> {
     /// Seeds the reflected set with every nominal `ty` names (R6): a value
     /// of `ty` crosses to the host, so it is hosted too, with the type
     /// parameters `ty` names.
+    /// Seeds an export's value (`outbound`) or a host binding's value
+    /// (inbound) at a typed boundary: what JavaScript receives there is
+    /// hosted and typed hosted.
+    fn reflect_typed(&self, ty: &Type<'_>, outbound: bool) {
+        self.cross(ty, outbound, true);
+    }
+
+    /// Records a member name read or called on a `JsValue`.
+    fn dynamic_member(&self, name: &str) {
+        let mut names = self.dynamic_members.borrow_mut();
+        if !names.contains(name) {
+            names.insert(name.to_owned());
+        }
+    }
+
     fn reflect(&self, ty: &Type<'_>) {
+        self.cross(ty, true, false);
+    }
+
+    /// A value of `ty` crosses, to JavaScript where `outbound`: every
+    /// nominal it names is reflected, and those JavaScript receives (its
+    /// outbound positions; a function's parameters flip) are hosted.
+    fn cross(&self, ty: &Type<'_>, outbound: bool, typed: bool) {
         namespaces_in(ty, &mut self.reflected_namespaces.borrow_mut());
+        let mut named = Vec::new();
+        nominals_in(ty, &mut named);
+        if !named.is_empty() {
+            self.reflected.borrow_mut().extend(named);
+        }
         let mut found = Vec::new();
         let mut parameters = Vec::new();
-        crossing_parts(ty, &mut found, &mut parameters);
-        if !parameters.is_empty() {
-            self.hosted_parameters.borrow_mut().extend(parameters);
+        crossing_parts(ty, outbound, &mut found, &mut parameters);
+        if typed {
+            self.typed_hosted.borrow_mut().extend(found.iter().copied());
+            self.typed_hosted_parameters
+                .borrow_mut()
+                .extend(parameters.iter().copied());
         }
-        if !found.is_empty() {
-            self.hosted.borrow_mut().extend(found.iter().copied());
-            self.reflected.borrow_mut().extend(found);
-        }
+        self.hosted.borrow_mut().extend(found);
+        self.hosted_parameters.borrow_mut().extend(parameters);
     }
 
     /// Seeds the reflected set where only keys are observable (a joined
@@ -1606,13 +1644,15 @@ impl<'src> DeclarationTables<'src> {
     /// host only if the parameter does (`close_hosted`).
     fn reflect_generic(&self, parameter: TypeParameterId, ty: &Type<'_>) {
         namespaces_in(ty, &mut self.reflected_namespaces.borrow_mut());
+        let mut named = Vec::new();
+        nominals_in(ty, &mut named);
+        self.reflected.borrow_mut().extend(named);
         let mut found = Vec::new();
         let mut parameters = Vec::new();
-        crossing_parts(ty, &mut found, &mut parameters);
+        crossing_parts(ty, true, &mut found, &mut parameters);
         if found.is_empty() && parameters.is_empty() {
             return;
         }
-        self.reflected.borrow_mut().extend(found.iter().copied());
         self.generic_bindings
             .borrow_mut()
             .push((parameter, found, parameters));
@@ -1633,12 +1673,36 @@ impl<'src> DeclarationTables<'src> {
     /// hosted type parameter hosts what every instantiation binds to it, to
     /// a fixed point.
     pub(super) fn close_hosted(&mut self) {
-        let mut set = std::mem::take(self.hosted.get_mut());
-        let mut parameters = std::mem::take(self.hosted_parameters.get_mut());
         let bindings = std::mem::take(self.generic_bindings.get_mut());
+        for typed in [false, true] {
+            let (set, parameters) = if typed {
+                (self.typed_hosted.get_mut(), self.typed_hosted_parameters.get_mut())
+            } else {
+                (self.hosted.get_mut(), self.hosted_parameters.get_mut())
+            };
+            let mut set = std::mem::take(set);
+            let mut parameters = std::mem::take(parameters);
+            self.close_crossing(&mut set, &mut parameters, &bindings);
+            if typed {
+                *self.typed_hosted.get_mut() = set;
+                *self.typed_hosted_parameters.get_mut() = parameters;
+            } else {
+                *self.hosted.get_mut() = set;
+                *self.hosted_parameters.get_mut() = parameters;
+            }
+        }
+        *self.generic_bindings.get_mut() = bindings;
+    }
+
+    fn close_crossing(
+        &self,
+        set: &mut AHashSet<NominalId>,
+        parameters: &mut AHashSet<TypeParameterId>,
+        bindings: &[(TypeParameterId, Vec<NominalId>, Vec<TypeParameterId>)],
+    ) {
         loop {
             let before = (set.len(), parameters.len());
-            self.seed_and_close(&mut set);
+            self.seed_and_close(set);
             for class in &self.classes {
                 if set.contains(&class.declaration.identity) {
                     parameters.extend(class.type_params.iter().map(|p| p.identity));
@@ -1649,7 +1713,7 @@ impl<'src> DeclarationTables<'src> {
                     parameters.extend(info.type_params.iter().map(|p| p.identity));
                 }
             }
-            for (parameter, nominals, inner) in &bindings {
+            for (parameter, nominals, inner) in bindings {
                 if parameters.contains(parameter) {
                     set.extend(nominals.iter().copied());
                     parameters.extend(inner.iter().copied());
@@ -1659,9 +1723,6 @@ impl<'src> DeclarationTables<'src> {
                 break;
             }
         }
-        *self.hosted.get_mut() = set;
-        *self.hosted_parameters.get_mut() = parameters;
-        *self.generic_bindings.get_mut() = bindings;
     }
 
     fn seed_and_close(&self, set: &mut AHashSet<NominalId>) {
@@ -1737,11 +1798,46 @@ impl<'src> DeclarationTables<'src> {
     pub(super) fn observe_hosted_classes(&mut self) {
         self.close_hosted();
         let reflected = self.hosted.get_mut();
+        // The program reaches a hosted instance's methods only by a member
+        // name it reads or calls on a `JsValue`. A class without such a
+        // method, in itself or in a class extending it, stays dissolvable:
+        // JavaScript sees its fields either way.
+        let dynamic = self.dynamic_members.get_mut();
+        let typed = self.typed_hosted.get_mut();
+        let mut methods: Vec<bool> = self
+            .classes
+            .iter()
+            .map(|class| {
+                if typed.contains(&class.declaration.identity) {
+                    !class.methods.is_empty()
+                } else {
+                    class.methods.keys().any(|name| dynamic.contains(*name))
+                }
+            })
+            .collect();
+        loop {
+            let mut grew = false;
+            for index in 0..self.classes.len() {
+                if !methods[index] {
+                    continue;
+                }
+                if let Some(base) = class_base_index(&self.classes, index)
+                    .filter(|&base| base < methods.len() && !methods[base])
+                {
+                    methods[base] = true;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
         let mut changed = false;
-        for class in &mut self.classes {
+        for (index, class) in self.classes.iter_mut().enumerate() {
             if !class.external
                 && !class.shape
                 && !class.observed
+                && methods[index]
                 && reflected.contains(&class.declaration.identity)
             {
                 class.observed = true;
@@ -1947,6 +2043,16 @@ impl<'ast, 'src> CheckedModule<'ast, 'src> {
         self.view().is_hosted(nominal)
     }
 
+    /// Whether the program reads or calls `name` on a `JsValue`.
+    pub fn is_dynamic_member(&self, name: &str) -> bool {
+        self.view().is_dynamic_member(name)
+    }
+
+    /// Whether a typed boundary hands values of a nominal to JavaScript.
+    pub fn is_typed_hosted(&self, nominal: NominalId) -> bool {
+        self.view().is_typed_hosted(nominal)
+    }
+
     pub(crate) fn exports(&self) -> &[modules::ModuleExport<'src>] {
         &self.exports
     }
@@ -2133,6 +2239,16 @@ impl<'view, 'ast, 'src> CheckedView<'view, 'ast, 'src> {
     /// may then call their methods (R6).
     pub fn is_hosted(&self, nominal: NominalId) -> bool {
         self.declarations.hosted.borrow().contains(&nominal)
+    }
+
+    /// Whether the program reads or calls `name` on a `JsValue`.
+    pub fn is_dynamic_member(&self, name: &str) -> bool {
+        self.declarations.dynamic_members.borrow().contains(name)
+    }
+
+    /// Whether a typed boundary hands values of a nominal to JavaScript.
+    pub fn is_typed_hosted(&self, nominal: NominalId) -> bool {
+        self.declarations.typed_hosted.borrow().contains(&nominal)
     }
 
     /// Some occurrence of the binding may run before it is initialized: the
@@ -2866,7 +2982,7 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                     self.record_identifier(export.local.id, symbol);
                     // An export's value crosses to its consumer (R6).
                     self.declarations
-                        .reflect(&self.declarations.symbols[symbol.0 as usize].ty);
+                        .reflect_typed(&self.declarations.symbols[symbol.0 as usize].ty, true);
                 }
                 Some(InterfaceTarget::Type(identity)) => {
                     if let Some(ty) = self.view().nominal_type(identity) {
@@ -5686,6 +5802,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                         ),
                     ));
                 };
+                if is_js_value(&inner) {
+                    self.declarations.dynamic_member(property.name);
+                }
                 let member =
                     self.analyze_member_type(inner.into_inner(), *property, expr.id, *span)?;
                 self.check_member_value(expr.id, *span)?;
@@ -6670,6 +6789,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         span: Span,
     ) -> Result<Type<'src>, AdmittedCheckError> {
         let object_type = self.analyze_expr(object, None)?;
+        if is_js_value(&object_type) {
+            self.declarations.dynamic_member(property.name);
+        }
         if is_js_value(&object_type) && !typed_js_member(property.name) {
             // `v.k`: a property read with JavaScript's meaning (R12).
             return Ok(Type::Dynamic);
@@ -6905,6 +7027,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         &mut self,
         index: &'ast Expr<'ast, 'src>,
     ) -> Result<Type<'src>, AdmittedCheckError> {
+        if let ExprKind::String(key, _) = index.kind {
+            self.declarations.dynamic_member(key);
+        }
         let index_type = self.analyze_expr(index, None)?;
         if !is_js_index_type(&index_type) {
             return Err(AdmittedCheckError::new(
@@ -7627,6 +7752,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
         receiver: Type<'src>,
     ) -> Result<Type<'src>, AdmittedCheckError> {
         use crate::primitive::{Intrinsic, ResolvedIntrinsic};
+        if is_js_value_or_nullable_js_value(&receiver) {
+            self.declarations.dynamic_member(property.name);
+        }
         if let Type::Function(signature) = &receiver {
             if signature.has_receiver() && property.name == "call" {
                 let mut explicit = signature.clone();
@@ -8534,8 +8662,10 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                             "`JS.assume` result cannot be `void`",
                         ));
                     }
-                    // A trusted host view uses the declared public keys.
-                    self.declarations.reflect(&result);
+                    // A trusted host view uses the declared public keys. It
+                    // brings a value in: an instance it names left through an
+                    // outbound crossing, which hosts its class.
+                    self.declarations.reflect_keys(&result);
                     (BuiltinCall::JsAssume, result, vec![js.clone()])
                 }
                 "strictEqual" => {
@@ -9852,7 +9982,8 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
                 .insert(declaration.identity);
         }
         if is_js_value_or_nullable_js_value(value) {
-            self.declarations.reflect(target);
+            // An inbound test: the keys are observed, not the methods.
+            self.declarations.reflect_keys(target);
         }
         Ok(true)
     }
@@ -10354,8 +10485,9 @@ impl<'check, 'budget, 'ast, 'src> Analyzer<'check, 'budget, 'ast, 'src> {
             return Err(AdmittedCheckError::new(ident.span,
                 "direct eval has no sealed source contract; declare a host wrapper with an explicit interface"));
         }
-        // A host binding's parameters, result or value cross (R6).
-        self.declarations.reflect(&ty);
+        // A host binding's value comes from JavaScript: the arguments a
+        // call passes it cross to JavaScript, its result comes back (R6).
+        self.declarations.reflect_typed(&ty, false);
         // A module import's local spelling does not identify a global extern.
         // Target linkage may unify equal (specifier, exported-name) requests;
         // declarations from different modules keep their own checked symbols.
@@ -10932,43 +11064,55 @@ fn contains_host_value(ty: &Type<'_>) -> bool {
 /// Every nominal a type names, syntactically: classes, structs and enums,
 /// their type arguments, and the types a function value's crossing carries.
 /// The nominals and type parameters a crossing of `ty` hands to the host.
-fn crossing_parts(ty: &Type<'_>, out: &mut Vec<NominalId>, parameters: &mut Vec<TypeParameterId>) {
+/// The nominals and type parameters in the positions of `ty` whose values
+/// travel to JavaScript when a value of `ty` does (`outbound`) or comes from
+/// it: a function's parameters travel the other way.
+fn crossing_parts(
+    ty: &Type<'_>,
+    outbound: bool,
+    out: &mut Vec<NominalId>,
+    parameters: &mut Vec<TypeParameterId>,
+) {
     match ty {
-        Type::TypeParameter(parameter) => parameters.push(parameter.identity),
-        Type::Class(declaration) | Type::Struct(declaration) => out.push(declaration.identity),
-        Type::Enum(declaration) => out.push(declaration.identity),
+        Type::TypeParameter(parameter) if outbound => parameters.push(parameter.identity),
+        Type::Class(declaration) | Type::Struct(declaration) if outbound => {
+            out.push(declaration.identity)
+        }
+        Type::Enum(declaration) if outbound => out.push(declaration.identity),
         Type::ClassInstance { declaration, args } | Type::StructInstance { declaration, args } => {
-            out.push(declaration.identity);
+            if outbound {
+                out.push(declaration.identity);
+            }
             for argument in args {
-                crossing_parts(argument, out, parameters);
+                crossing_parts(argument, outbound, out, parameters);
             }
         }
         Type::Array(value)
         | Type::Record(value)
         | Type::Set(value)
         | Type::Task(value)
-        | Type::Generator(value) => crossing_parts(value, out, parameters),
-        Type::Nullable(value) => crossing_parts(value, out, parameters),
+        | Type::Generator(value) => crossing_parts(value, outbound, out, parameters),
+        Type::Nullable(value) => crossing_parts(value, outbound, out, parameters),
         Type::Map(key, value) => {
-            crossing_parts(key, out, parameters);
-            crossing_parts(value, out, parameters);
+            crossing_parts(key, outbound, out, parameters);
+            crossing_parts(value, outbound, out, parameters);
         }
         Type::Union(members) | Type::Intersection(members) => {
             for member in members {
-                crossing_parts(member, out, parameters);
+                crossing_parts(member, outbound, out, parameters);
             }
         }
         Type::Function(signature) => {
             for parameter in &signature.params {
-                crossing_parts(&parameter.ty, out, parameters);
+                crossing_parts(&parameter.ty, !outbound, out, parameters);
             }
-            crossing_parts(&signature.return_type, out, parameters);
+            crossing_parts(&signature.return_type, outbound, out, parameters);
         }
         Type::GenericFunction(function) => {
             for parameter in &function.signature.params {
-                crossing_parts(&parameter.ty, out, parameters);
+                crossing_parts(&parameter.ty, !outbound, out, parameters);
             }
-            crossing_parts(&function.signature.return_type, out, parameters);
+            crossing_parts(&function.signature.return_type, outbound, out, parameters);
         }
         _ => {}
     }

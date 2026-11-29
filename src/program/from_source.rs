@@ -2513,6 +2513,7 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 observed: false,
                 value: None,
                 published: false,
+                bound: false,
                 prototype: Vec::new(),
                 super_reached: Vec::new(),
             },
@@ -2585,8 +2586,8 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
         // of every class it extends, on the prototype.
         // So do the methods of a hosted class, whose instances JavaScript
         // holds (R6).
-        let prototype =
-            kept && (self.semantics.is_hosted(identity) || self.published_chain(identity)?);
+        let published_chain = kept && self.published_chain(identity)?;
+        let prototype = published_chain || (kept && self.semantics.is_hosted(identity));
         let mut accessors = if info.shape {
             self.budget.vector(Retained, info.fields.len())?
         } else {
@@ -2630,6 +2631,7 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 observed: kept,
                 value,
                 published: prototype,
+                bound: prototype && !published_chain,
                 prototype: Vec::new(),
                 super_reached: Vec::new(),
             },
@@ -2742,7 +2744,23 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
             };
             self.units[unit.index()].function_name = Some(function_name);
             self.units[unit.index()].callable_type = Some(callable);
-            if prototype {
+            // A hosted class that no published class shares a chain with puts
+            // on the prototype only the methods JavaScript can name (every
+            // method where a typed boundary hands it the class, else those the
+            // program reads or calls on a `JsValue`) and that
+            // JavaScript can call as they are: value parameters and no value
+            // struct in the signature, which would need an ABI adaptation
+            // only published classes declare.
+            if prototype
+                && (published_chain
+                    || (self.semantics.is_typed_hosted(identity)
+                        || name.is_some_and(|name| self.semantics.is_dynamic_member(name)))
+                        && signature.params.iter().all(|parameter| {
+                            parameter.passing == crate::primitive::ParameterPassing::Value
+                                && !carries_value_struct(&parameter.ty)
+                        })
+                        && !carries_value_struct(&signature.return_type))
+            {
                 if let Some(name) = name {
                     let key = self.string(name)?;
                     let definition = building_table(&mut self.program.classes)
@@ -7084,6 +7102,42 @@ fn expr_is_array_mutation_free(expr: &crate::ast::Expr<'_, '_>) -> bool {
             matches!(element, ArrayElement::Value(value) if expr_is_array_mutation_free(value))
         }),
         ExprKind::StructLiteral { values, .. } => values.iter().all(expr_is_array_mutation_free),
+        _ => false,
+    }
+}
+
+/// Whether a value of `ty` holds a value struct anywhere a JavaScript caller
+/// would see or supply it.
+fn carries_value_struct(ty: &crate::check::Type<'_>) -> bool {
+    use crate::check::Type;
+    match ty {
+        Type::Struct(_) | Type::StructInstance { .. } => true,
+        Type::ClassInstance { args, .. } => args.iter().any(carries_value_struct),
+        Type::Array(value)
+        | Type::Record(value)
+        | Type::Set(value)
+        | Type::Task(value)
+        | Type::Generator(value) => carries_value_struct(value),
+        Type::Nullable(value) => carries_value_struct(value),
+        Type::Map(key, value) => carries_value_struct(key) || carries_value_struct(value),
+        Type::Union(members) | Type::Intersection(members) => {
+            members.iter().any(carries_value_struct)
+        }
+        Type::Function(signature) => {
+            signature
+                .params
+                .iter()
+                .any(|parameter| carries_value_struct(&parameter.ty))
+                || carries_value_struct(&signature.return_type)
+        }
+        Type::GenericFunction(function) => {
+            function
+                .signature
+                .params
+                .iter()
+                .any(|parameter| carries_value_struct(&parameter.ty))
+                || carries_value_struct(&function.signature.return_type)
+        }
         _ => false,
     }
 }

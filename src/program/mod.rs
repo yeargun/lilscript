@@ -665,6 +665,11 @@ pub struct ClassDefinition {
     /// or descendant. Its constructor and prototype
     /// methods are entry points with unknown callers.
     pub published: bool,
+    /// Published only because JavaScript holds its instances (R6 hosted), not
+    /// through a published class: JavaScript may reshape an instance, so a
+    /// LilScript call of its method stays bound to the body, never a member
+    /// call through the instance's prototype.
+    pub bound: bool,
     /// The methods a JavaScript caller reaches on the prototype: every method
     /// the class declares at that shared public boundary.
     /// Each is the spelling and the cell of its (static) method unit.

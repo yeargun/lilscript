@@ -1487,7 +1487,7 @@
     },
     {
       "id": "cases/formation/reflected_methods",
-      "input_digest": "4df8c597ddc9cacdf69d91fd009754dd8e796596ffd73e506afc00dbbd5a33a0",
+      "input_digest": "c3d84a911d5ebd2a47840259b28ba7a5d20994a26d82a092a537b8ddf11568a6",
       "category": "provider-setup",
       "reason": "extern `hostVisit` needs an explicit [host.native] provider for the native target"
     }

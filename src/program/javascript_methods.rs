@@ -896,6 +896,10 @@ impl Formation<'_, '_, '_, '_, '_> {
         cell: CellId,
     ) -> Result<bool, FormationError> {
         let program = self.program;
+        // A hosted class's instance may have been reshaped by JavaScript.
+        if program.class(owner).is_none_or(|class| class.bound) {
+            return Ok(false);
+        }
         for class in program.classes.iter() {
             self.work(1 + class.super_reached.len())?;
             if class.super_reached.contains(&cell) {
@@ -918,6 +922,7 @@ impl Formation<'_, '_, '_, '_, '_> {
                 continue;
             }
             if !class.published
+                || class.bound
                 || !class.observed
                 || class
                     .prototype
