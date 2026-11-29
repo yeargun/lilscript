@@ -498,7 +498,11 @@ impl Module {
                 budget.work(Analysis, 1)?;
                 if let Statement::Evaluate(store) = statements[at] {
                     if let Some((name, value)) = self.this_store(store) {
-                        if !self.expression_observes_this(value, budget)? {
+                        // A closure stored into the instance runs nothing
+                        // now, and only the instance holds it.
+                        if self.closure_value(value)
+                            || !self.expression_observes_this(value, budget)?
+                        {
                             if let Some(k) = defaults.iter().position(|(_, field)| *field == name) {
                                 first[k].get_or_insert(at);
                             }
@@ -529,7 +533,10 @@ impl Module {
             // A default the body stores a parameter over (`this.f=null;…;
             // this.f=p`) takes the parameter in place when nothing between
             // writes it: the field is created at the same point, holding its
-            // final value, which nothing could read in between.
+            // final value, which nothing could read in between. A closure
+            // (`this.f=null;…;this.f=a=>g(this,a)`) takes its place too: its
+            // creation runs nothing and its captures are by reference, so it
+            // is the same closure created earlier.
             let parameters = &self.functions[constructor.index()].parameters;
             let mut moved: Vec<(usize, usize, ExprId)> = Vec::new();
             for (k, &(at, _)) in defaults[..keep].iter().enumerate() {
@@ -543,11 +550,12 @@ impl Module {
                     continue;
                 };
                 let parameter = match self.expressions[value.index()] {
-                    Expr::Binding(binding) if parameters.contains(&binding) => binding,
+                    Expr::Binding(binding) if parameters.contains(&binding) => Some(binding),
+                    Expr::Function(_) => None,
                     _ => continue,
                 };
                 let mut written = false;
-                for between in at + 1..position {
+                for between in (at + 1..position).filter(|_| parameter.is_some()) {
                     let statement = &self.regions[body.index()].statements[between];
                     let mut roots: Vec<ExprId> = Vec::new();
                     let mut regions: Vec<RegionId> = Vec::new();
@@ -563,7 +571,7 @@ impl Module {
                         budget.work(Analysis, 1)?;
                         let expression = &self.expressions[id.index()];
                         if matches!(expression, Expr::Assign { target, .. }
-                            if matches!(self.expressions[target.index()], Expr::Binding(found) if found == parameter))
+                            if matches!(self.expressions[target.index()], Expr::Binding(found) if Some(found) == parameter))
                         {
                             written = true;
                         }
@@ -686,6 +694,12 @@ impl Module {
         Ok(None)
     }
 
+    /// A function or arrow expression: evaluating it creates a closure and
+    /// runs none of its body.
+    fn closure_value(&self, value: ExprId) -> bool {
+        matches!(self.expressions[value.index()], Expr::Function(_))
+    }
+
     /// `this.name=value`: a named store into the instance.
     fn this_store(&self, store: ExprId) -> Option<(&str, ExprId)> {
         let Expr::Assign { target, value } = self.expressions[store.index()] else {
@@ -703,13 +717,16 @@ impl Module {
     }
 
     /// A default whose evaluation does nothing: a literal, or an array or
-    /// object of them (`inert_value` without its functions, which close over
-    /// `this` in an arrow).
+    /// object of them, or a closure (`this.f=a=>{}`), whose creation runs
+    /// none of its body.
     fn placeholder_value(
         &self,
         value: ExprId,
         budget: &mut AllocationBudget<'_>,
     ) -> Result<bool, AllocationError> {
+        if self.closure_value(value) {
+            return Ok(true);
+        }
         if self.expression_observes_this(value, budget)? {
             return Ok(false);
         }

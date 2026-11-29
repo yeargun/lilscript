@@ -779,6 +779,10 @@ Code that must reach a JavaScript override calls through `JS.invoke`.
 A constructor creates its class's own fields with their defaults, at its entry
 for a root class and once `super(...)` returns for a derived one; a default the
 constructor stores over before anything can see the instance is not stored.
+Storing a closure into the instance (`this.onKey = (e) => handle(this, e)`)
+lets no one see it, since creating a closure runs none of its body. Such a
+field holds the closure from its default's place on, so the instance's keys
+keep their declared order.
 For a derived class, "nothing can see it" relies on the declared base chain,
 whose constructors hand `this` to no one: if JavaScript code replaces a
 published class's base (`Object.setPrototypeOf`), whether code that base runs

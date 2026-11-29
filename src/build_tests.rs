@@ -3285,6 +3285,62 @@ fn derived_constructors_skip_defaults_a_quiet_base_cannot_expose() {
     );
 }
 
+/// A field the constructor later stores a closure into (`this.f=a=>g(this,a)`)
+/// takes the closure in its default's place: creating it runs nothing, so the
+/// keys keep their order and the default store goes. A store of anything that
+/// may run code first keeps its default.
+#[test]
+fn closure_stores_take_their_defaults_place() {
+    let source = "extern JsValue globalThis;\n\
+                  void handle(Keys k, JsValue e) { k.count = k.count + 1; }\n\
+                  JsValue made(Keys k) { return globalThis.make(); }\n\
+                  export class Keys {\n\
+                    func(JsValue)->void onDown = (JsValue e) => {};\n\
+                    func(JsValue)->void onUp = (JsValue e) => {};\n\
+                    JsValue other = null;\n\
+                    int count = 0;\n\
+                    init() {\n\
+                      this.count = 0;\n\
+                      this.onDown = (JsValue e) => handle(this, e);\n\
+                      this.onUp = (JsValue e) => handle(this, e);\n\
+                      this.other = made(this);\n\
+                    }\n\
+                  }\n\
+                  export constructor Keys;";
+    let compiled = compile_source(source, &config(""), ServiceOptions::default()).unwrap();
+    let javascript = compiled
+        .javascript(Objective::Brotli)
+        .unwrap()
+        .javascript()
+        .to_owned();
+    // One store per closure field: the default `ignore` is gone.
+    assert_eq!(javascript.matches("onDown=").count(), 1, "{javascript}");
+    assert_eq!(javascript.matches("onUp=").count(), 1, "{javascript}");
+    let scratch = Scratch::new();
+    let module = scratch.0.join("closures.mjs");
+    std::fs::write(&module, &javascript).unwrap();
+    let probe = format!(
+        "import {{Keys}} from {:?};\
+         globalThis.make=()=>7;\
+         let k=new Keys();k.onDown(1);k.onUp(2);\
+         console.log(Object.keys(k).join(), k.count, k.other);",
+        module.to_str().unwrap()
+    );
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", &probe])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{javascript}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "onDown,onUp,other,count 2 7\n"
+    );
+}
+
 /// A published prototype method that other LilScript code also calls is its
 /// body inside the class; those calls are member calls on the receiver, not
 /// a hoisted function behind a `m(a){return f(this,a)}` forwarder (plan M8.2
