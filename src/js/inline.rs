@@ -1027,6 +1027,7 @@ impl Module {
             | Expr::Function(_)
             | Expr::Class { .. }
             | Expr::SuperCall { .. }
+            | Expr::SuperMember { .. }
             | Expr::Await(_)
             | Expr::Yield { .. }
             | Expr::LoadModule { .. } => false,

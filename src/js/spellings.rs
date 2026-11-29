@@ -701,7 +701,7 @@ impl Module {
                 let expression = &self.expressions[id.index()];
                 match expression {
                     Expr::This => reads.push(id),
-                    Expr::SuperCall { .. } => unsafe_entry = true,
+                    Expr::SuperCall { .. } | Expr::SuperMember { .. } => unsafe_entry = true,
                     Expr::Host(host) if host.kind == crate::catalog::HostKind::Eval => {
                         unsafe_entry = true
                     }

@@ -1484,6 +1484,12 @@
       "input_digest": "b847b5bed4e8581c258bd7a675494e59565006887778671d8d96d27cb9c930af",
       "category": "javascript-observation",
       "reason": "the probe line observes the published class from JavaScript, through a JavaScript subclass"
+    },
+    {
+      "id": "cases/formation/super_member",
+      "input_digest": "b2fe525faf151d4efabcebc67c42b50936d3d8d7a8cbefbb10bcb4fcf11881dd",
+      "category": "javascript-observation",
+      "reason": "the probe line observes a JavaScript subclass of the published class"
     }
   ]
 }

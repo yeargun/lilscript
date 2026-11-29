@@ -625,6 +625,7 @@ impl Module {
                 match expression {
                     Expr::This
                     | Expr::SuperCall { .. }
+                    | Expr::SuperMember { .. }
                     | Expr::Function(_)
                     | Expr::Class { .. } => return Ok(true),
                     Expr::Call {

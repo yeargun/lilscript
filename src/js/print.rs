@@ -77,6 +77,7 @@ pub(super) fn precedence(expression: &Expr) -> u8 {
         | Expr::Construct { .. }
         | Expr::ConstructIntrinsic { .. }
         | Expr::SuperCall { .. }
+        | Expr::SuperMember { .. }
         | Expr::LoadModule { .. } => 17,
         Expr::Member { .. } => 18,
         _ => 19,
@@ -540,6 +541,8 @@ pub(super) fn private_map(module: &Module) -> Option<std::collections::HashMap<S
                     }
                 }
             }
+            // `super.name(…)` spells its key as the method it reaches does.
+            Expr::SuperMember { name, .. } => keys.push(name),
             Expr::Class {
                 methods, members, ..
             } => {
@@ -1790,6 +1793,12 @@ impl<'a> Printer<'a, '_, '_> {
             }
             Expr::SuperCall { arguments } => {
                 self.text("super");
+                self.arguments(arguments);
+            }
+            Expr::SuperMember { name, arguments } => {
+                self.text("super.");
+                let name = self.property_spelling(name);
+                self.text(name);
                 self.arguments(arguments);
             }
         }

@@ -4272,7 +4272,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 }
                 // A static body formed as its class's prototype method is
                 // called on its receiver, the first argument.
-                if let Some(key) = self.dispatched_load(self.semantic(unit), callee)? {
+                if let Some((key, by_super)) = self.dispatched_load(self.semantic(unit), callee)? {
                     if receiver || expanded_products || arguments.is_empty() {
                         return Err(self.error(span, "prototype method call without its receiver"));
                     }
@@ -4280,6 +4280,18 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     let name = self.program.strings[key.index()]
                         .as_unicode()
                         .ok_or_else(|| self.error(span, "prototype method name"))?;
+                    // The receiver is the calling method's own `this`
+                    // (`super_call_read`), which `super.key(…)` passes. Its
+                    // expression still runs first when it is more than
+                    // `this`: it may carry the later arguments' temporaries.
+                    if by_super {
+                        let name = self.text(name)?;
+                        let call = self.expression(js::Expr::SuperMember { name, arguments })?;
+                        if matches!(self.module.expressions[object.index()], js::Expr::This) {
+                            return Ok(call);
+                        }
+                        return self.expression(js::Expr::Sequence(vec![object, call]));
+                    }
                     let property = js::Property::Named(self.text(name)?);
                     let callee = self.expression(js::Expr::Member { object, property })?;
                     return self.expression(js::Expr::Call {

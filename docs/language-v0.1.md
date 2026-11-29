@@ -767,8 +767,12 @@ and apply the source's parameter defaults to omitted arguments. A prototype
 method is its body, with its receiver as `this`, also when LilScript code
 calls it: such a call is then a member call on its receiver (`v.dot(w)`), with
 no forwarding method and no second copy of the body. A body that a descendant
-overrides, or that a `super.f(...)` call reaches, stays shared behind a
-forwarding method, so that call keeps reaching it. Whether a LilScript call of a published class's method sees
+overrides stays shared behind a forwarding method, so a static call keeps
+reaching it. A body that `super.f(...)` calls reach is in its class too when
+each of its static calls is such a call from a prototype method of a published
+class below it: that call is then JavaScript's own `super.f(...)`. Otherwise
+(a `super.f(...)` call in `init`, or another static call of an overridden body)
+it stays shared behind a forwarding method. Whether a LilScript call of a published class's method sees
 a JavaScript override or a patch of that prototype method is unspecified: a
 call the compiler inlines or calls statically does not, a member call does.
 Code that must reach a JavaScript override calls through `JS.invoke`.
@@ -985,8 +989,9 @@ implements them with `override`. In any method or `init` of a derived class,
 reaches the method it replaces (`return super.f(a) + 1;`), also from an arrow
 inside the method. `super` is valid only as the receiver of such a call, not as
 a value, a field read or a method value. Calling a published class's method
-that way does not consult a JavaScript override of the base's prototype method
-(the overridden base body stays shared, as above); a JavaScript subclass's own `super.f`
+that way does not consult a JavaScript subclass's override of that method (the
+call is a static call of the base body or JavaScript's own `super.f(...)`, as
+above); a JavaScript subclass's own `super.f`
 reaches the LilScript override through the prototype chain. Overrides preserve parameter/result types,
 default/rest/ref positions and purity; their default expressions may differ.
 Dispatch evaluates the receiver and arguments once, then executes the selected

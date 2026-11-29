@@ -572,6 +572,10 @@ impl Walk<'_> {
             Expr::SuperCall { arguments } => {
                 Canon::Call(Box::new(Canon::Super), self.expressions(arguments))
             }
+            Expr::SuperMember { arguments, .. } => Canon::Call(
+                Box::new(Canon::member(Canon::Super, None)),
+                self.expressions(arguments),
+            ),
             Expr::Await(value) => Canon::Await(Box::new(self.expression(*value))),
             Expr::Yield { value, delegate } => {
                 Canon::Yield(*delegate, Some(Box::new(self.expression(*value))))

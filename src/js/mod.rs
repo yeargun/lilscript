@@ -322,6 +322,13 @@ pub enum Expr {
     SuperCall {
         arguments: Vec<ExprId>,
     },
+    /// `super.name(arguments)`, only in a class's prototype method: the
+    /// nearest base class's prototype method `name`, called on `this`. It
+    /// reads the method's own frame, so it never leaves that method.
+    SuperMember {
+        name: String,
+        arguments: Vec<ExprId>,
+    },
     /// `...value`, only as an array-literal element: the value is iterated
     /// through its (possibly patched) iterator protocol.
     Spread(ExprId),
@@ -432,7 +439,7 @@ impl Expr {
                     *base = map(*base);
                 }
             }
-            Self::SuperCall { arguments } => {
+            Self::SuperCall { arguments } | Self::SuperMember { arguments, .. } => {
                 for value in arguments {
                     *value = map(*value);
                 }
@@ -534,7 +541,7 @@ impl Expr {
                     visit(*base)?;
                 }
             }
-            Self::SuperCall { arguments } => {
+            Self::SuperCall { arguments } | Self::SuperMember { arguments, .. } => {
                 for argument in arguments {
                     visit(*argument)?;
                 }
@@ -2977,7 +2984,7 @@ impl Module {
     /// creates, which share its frame. Called, such a function is its body.
     pub(crate) fn frame_free(&self, function: FunctionId) -> bool {
         !self.frame_reads(function, |expression| match expression {
-            Expr::This | Expr::SuperCall { .. } => true,
+            Expr::This | Expr::SuperCall { .. } | Expr::SuperMember { .. } => true,
             Expr::Host(host) => matches!(
                 host.kind,
                 crate::catalog::HostKind::Arguments | crate::catalog::HostKind::Eval

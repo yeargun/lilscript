@@ -1,0 +1,29 @@
+// A published method that only `super.m(...)` calls reach is its body inside
+// its class: each call prints as JavaScript's own `super.m(...)` in the
+// calling method, found through an intermediate class, and reaches the base
+// body whatever a JavaScript subclass overrides.
+export sealed class Node {
+  number x;
+  init(number x) { this.x = x; }
+  virtual number update(number by) { this.x = this.x + by; return this.x; }
+  number twice(number by) { return by * 2; }
+}
+
+export class Group extends Node {
+  init(number x) { super(x); }
+}
+
+export class Light extends Group {
+  init(number x) { super(x); }
+  override number update(number by) { return super.update(by) + 100; }
+  number both(number by) { return super.twice(by) + super.update(by); }
+}
+
+export constructor Node;
+export constructor Group;
+export constructor Light;
+
+Light l = new Light(1);
+print(l.update(2));
+print(l.both(3));
+print(l.x);

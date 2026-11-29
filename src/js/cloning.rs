@@ -64,6 +64,10 @@ impl Expr {
             | Self::SuperCall { arguments }
             | Self::Sequence(arguments)
             | Self::Array(arguments) => bytes = vector_bytes(arguments)?,
+            Self::SuperMember { name, arguments } => {
+                bytes = vector_bytes(arguments)?;
+                add(&mut bytes, name.capacity() as u64)?;
+            }
             Self::Template(parts) => {
                 bytes = vector_bytes(parts)?;
                 for part in parts {
@@ -245,6 +249,10 @@ impl Expr {
                 })?,
             },
             SuperCall { arguments } => SuperCall {
+                arguments: budget.copy_slice(Retained, arguments)?,
+            },
+            SuperMember { name, arguments } => SuperMember {
+                name: text(name, budget)?,
                 arguments: budget.copy_slice(Retained, arguments)?,
             },
             Spread(value) => Spread(*value),
