@@ -195,6 +195,8 @@ impl Module {
             let mut constructions: Vec<(Initialized, ExprId, Site)> = Vec::new();
             let mut callee_sites = vec![0usize; module.bindings.len()];
             let mut declared: Vec<Option<FunctionId>> = vec![None; module.bindings.len()];
+            // The classes bindings always hold, for `super(...)` to find its base.
+            let mut held: Vec<Option<ExprId>> = vec![None; module.bindings.len()];
             for &region in &reach.regions {
                 let statements = &module.regions[region.index()].statements;
                 for (index, statement) in statements.iter().enumerate() {
@@ -204,8 +206,14 @@ impl Module {
                         value: Some(value),
                     } = *statement
                     {
-                        if let Expr::Function(function) = module.expressions[value.index()] {
-                            declared[binding.index()] = Some(function);
+                        match module.expressions[value.index()] {
+                            Expr::Function(function) => declared[binding.index()] = Some(function),
+                            // An export is no write: `extends` reads the
+                            // binding once, as the class is created.
+                            Expr::Class { .. } if !reach.bindings[binding.index()].written => {
+                                held[binding.index()] = Some(value);
+                            }
+                            _ => {}
                         }
                     }
                     // `let o={…};init(o,…)`
@@ -389,9 +397,10 @@ impl Module {
                     }
                 }
             }
-            Ok::<usize, AllocationError>(dropped)
+            Ok::<_, AllocationError>((dropped, held))
         })??;
-        Ok(dropped + self.drop_constructor_placeholders(budget)?)
+        let (dropped, held) = dropped;
+        Ok(dropped + self.drop_constructor_placeholders(&held, budget)?)
     }
 
     /// A published class's constructor first stores each field's default
@@ -402,8 +411,11 @@ impl Module {
     /// does not either. Removing a suffix of the defaults whose own stores
     /// come in the same order keeps the order in which the fields are
     /// created, the key order `Object.keys` observes.
+    ///
+    /// `held` is, for each binding, the class it always holds.
     pub(crate) fn drop_constructor_placeholders(
         &mut self,
+        held: &[Option<ExprId>],
         budget: &mut AllocationBudget<'_>,
     ) -> Result<usize, AllocationError> {
         let mut dropped = 0;
@@ -419,11 +431,40 @@ impl Module {
             };
             let body = self.functions[constructor.index()].body;
             let statements = &self.regions[body.index()].statements;
-            // A derived class's defaults follow its `super(...)`.
+            // A derived class's defaults follow its `super(...)`. The base
+            // constructor creates the instance; when no constructor up the
+            // chain lets it escape, nothing but this constructor holds it
+            // after `super(...)` returns, as for a root class at its entry.
+            let base = match &self.expressions[index] {
+                Expr::Class { base, .. } => *base,
+                _ => None,
+            };
             let mut start = 0;
+            // The keys the base constructors create: stores into them are no
+            // defaults of this class's own fields.
+            let mut inherited: Vec<&str> = Vec::new();
             while start < statements.len()
                 && !matches!(statements[start], Statement::Evaluate(store) if self.this_store(store).is_some())
             {
+                if let Statement::Evaluate(call) = statements[start] {
+                    if let Expr::SuperCall { arguments } = &self.expressions[call.index()] {
+                        let mut quiet = true;
+                        for &argument in arguments {
+                            quiet = quiet && !self.expression_observes_this(argument, budget)?;
+                        }
+                        if quiet {
+                            let kept = match base {
+                                Some(base) => self.base_keeps_instance(base, held, budget)?,
+                                None => None,
+                            };
+                            if let Some(keys) = kept {
+                                inherited = keys;
+                                start += 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
                 if self.statement_observes_this(&statements[start], budget)? {
                     break;
                 }
@@ -441,6 +482,7 @@ impl Module {
                 };
                 if !self.placeholder_value(value, budget)?
                     || defaults.iter().any(|(_, seen)| *seen == name)
+                    || inherited.contains(&name)
                 {
                     break;
                 }
@@ -572,6 +614,76 @@ impl Module {
             self.renumber(budget)?;
         }
         Ok(dropped)
+    }
+
+    /// Whether constructing through `base` (a class's `extends` operand)
+    /// leaves the instance with no one but the derived constructor: every
+    /// constructor up the chain is a class this module declares, and none
+    /// mentions `this` except to store values that do not mention it.
+    /// Then the keys those stores create; otherwise `None`. JavaScript code
+    /// that replaces a published class's base (`Object.setPrototypeOf`) is
+    /// outside what this assumes.
+    fn base_keeps_instance(
+        &self,
+        base: ExprId,
+        held: &[Option<ExprId>],
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<Option<Vec<&str>>, AllocationError> {
+        let mut base = base;
+        let mut keys: Vec<&str> = Vec::new();
+        // A chain longer than this is not followed.
+        for _ in 0..64 {
+            budget.work(Analysis, 1)?;
+            let class = match self.expressions[base.index()] {
+                Expr::Class { .. } => base,
+                Expr::Binding(binding) => match held.get(binding.index()).copied().flatten() {
+                    Some(class) => class,
+                    None => return Ok(None),
+                },
+                _ => return Ok(None),
+            };
+            let Expr::Class {
+                base: next,
+                constructor,
+                ..
+            } = &self.expressions[class.index()]
+            else {
+                return Ok(None);
+            };
+            if let Some(constructor) = constructor {
+                let body = self.functions[constructor.index()].body;
+                for statement in &self.regions[body.index()].statements {
+                    budget.work(Analysis, 1)?;
+                    if let Statement::Evaluate(id) = *statement {
+                        if let Some((key, value)) = self.this_store(id) {
+                            if self.expression_observes_this(value, budget)? {
+                                return Ok(None);
+                            }
+                            if !keys.contains(&key) {
+                                keys.push(key);
+                            }
+                            continue;
+                        }
+                        if let Expr::SuperCall { arguments } = &self.expressions[id.index()] {
+                            for &argument in arguments {
+                                if self.expression_observes_this(argument, budget)? {
+                                    return Ok(None);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    if self.statement_observes_this(statement, budget)? {
+                        return Ok(None);
+                    }
+                }
+            }
+            match next {
+                Some(next) => base = *next,
+                None => return Ok(Some(keys)),
+            }
+        }
+        Ok(None)
     }
 
     /// `this.name=value`: a named store into the instance.

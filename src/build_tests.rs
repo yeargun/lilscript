@@ -3220,6 +3220,71 @@ fn class_bodies_in_a_classic_script_keep_sloppy_host_writes_out_of_the_class() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "w\ntrue\n");
 }
 
+/// A derived published class's field defaults follow its `super(...)`; a
+/// default its constructor stores again before anything can see the
+/// instance is dead, as at a root constructor's entry, when no constructor
+/// up the base chain lets the instance escape (threelil compiler issue 18,
+/// materials 1, animation A10). A store into a field the base created is no
+/// default of the derived class's own. A base that hands `this` out keeps
+/// them.
+#[test]
+fn derived_constructors_skip_defaults_a_quiet_base_cannot_expose() {
+    let source = "extern JsValue globalThis;\n\
+                  export class Base { number k; init() { this.k = 1; } }\n\
+                  export class Quiet extends Base {\n\
+                    bool isQuiet; JsValue data;\n\
+                    init(JsValue data) { super(); this.k = 3; this.isQuiet = true; this.data = data; }\n\
+                  }\n\
+                  export class Deeper extends Quiet {\n\
+                    number w;\n\
+                    init() { super(null); this.w = 2; }\n\
+                  }\n\
+                  export class Leaky { init() { globalThis.leaked = this as JsValue; } }\n\
+                  export class Seen extends Leaky {\n\
+                    bool isSeen; JsValue data;\n\
+                    init(JsValue data) { super(); globalThis.peek(); this.isSeen = true; this.data = data; }\n\
+                  }\n\
+                  export constructor Base;\n\
+                  export constructor Quiet;\n\
+                  export constructor Deeper;\n\
+                  export constructor Leaky;\n\
+                  export constructor Seen;";
+    let compiled = compile_source(source, &config(""), ServiceOptions::default()).unwrap();
+    let javascript = compiled
+        .javascript(Objective::Brotli)
+        .unwrap()
+        .javascript()
+        .to_owned();
+    assert!(!javascript.contains("isQuiet=!1"), "{javascript}");
+    assert!(!javascript.contains("w=0"), "{javascript}");
+    // `peek` can read the instance `Leaky` published: its defaults stay.
+    assert!(javascript.contains("isSeen=!1"), "{javascript}");
+    // Keys keep their creation order, and what `peek` sees is the defaults.
+    let scratch = Scratch::new();
+    let module = scratch.0.join("fields.mjs");
+    std::fs::write(&module, &javascript).unwrap();
+    let probe = format!(
+        "import {{Quiet,Deeper,Seen}} from {:?};\
+         globalThis.peek=()=>console.log(JSON.stringify(globalThis.leaked));\
+         console.log(Object.keys(new Quiet(5)).join(), Object.keys(new Deeper()).join(),\
+         new Deeper().isQuiet, Object.keys(new Seen(3)).join());",
+        module.to_str().unwrap()
+    );
+    let output = Command::new("node")
+        .args(["--input-type=module", "-e", &probe])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{javascript}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "{\"isSeen\":false,\"data\":null}\nk,isQuiet,data k,isQuiet,data,w true isSeen,data\n"
+    );
+}
+
 /// A published prototype method that other LilScript code also calls is its
 /// body inside the class; those calls are member calls on the receiver, not
 /// a hoisted function behind a `m(a){return f(this,a)}` forwarder (plan M8.2

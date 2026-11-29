@@ -776,6 +776,13 @@ it stays shared behind a forwarding method. Whether a LilScript call of a publis
 a JavaScript override or a patch of that prototype method is unspecified: a
 call the compiler inlines or calls statically does not, a member call does.
 Code that must reach a JavaScript override calls through `JS.invoke`.
+A constructor creates its class's own fields with their defaults, at its entry
+for a root class and once `super(...)` returns for a derived one; a default the
+constructor stores over before anything can see the instance is not stored.
+For a derived class, "nothing can see it" relies on the declared base chain,
+whose constructors hand `this` to no one: if JavaScript code replaces a
+published class's base (`Object.setPrototypeOf`), whether code that base runs
+sees such a field before its first store is unspecified.
 Under `--target js` (a classic script) a body moves into the class, whose code
 is strict, only when strictness cannot change what it does: it makes no host
 member, index or global write, `JS.set` or `JS.delete`, and reads no ambient
