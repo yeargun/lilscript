@@ -183,16 +183,27 @@ impl PrintForms {
                 }
             }
         }
+        // Asked per function, `published_only` scans the whole module: one
+        // table answers every function, built when the first one asks.
+        let mut published_only = None;
         for (index, function) in module.functions.iter().enumerate() {
             budget.work(Analysis, 1)?;
             let Some(length) = function.length else {
                 continue;
             };
-            if function.strict || !module.arguments_free(FunctionId::new(index)) {
+            if function.strict {
                 continue;
             }
-            budget.work(Analysis, module.expressions.len() as u64)?;
-            let published = module.published_only(FunctionId::new(index));
+            let mut visited = 0;
+            let free = module.arguments_free_counted(FunctionId::new(index), &mut visited);
+            budget.work(Analysis, visited)?;
+            if !free {
+                continue;
+            }
+            let published = match &published_only {
+                Some(table) => table,
+                None => published_only.insert(module.published_only_all(budget)?),
+            }[index];
             let defaults = &mut result.defaults[index];
             defaults.values = budget.filled(class, function.parameters.len(), None)?;
             let mut last = None;

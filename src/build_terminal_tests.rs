@@ -423,6 +423,34 @@ fn check_spellings(compiled: &ServiceCompilation, codec: &str) {
 }
 
 #[test]
+fn a_walk_cut_by_the_work_ceiling_still_delivers_what_it_kept() {
+    // A ceiling may stop a walk at any trial. What the walk already kept
+    // is qualified, so the delivered artifact is never larger than any kept
+    // trial: the walk keeps a reserve to settle its incumbent. The
+    // fixture's level-12 search needs about 1.5M units, so these ceilings
+    // cut it at every phase.
+    for step in 0..=24u64 {
+        let config: ProjectConfig =
+            toml::from_str("objective.codecs='brotli'\neffort.level=12").unwrap();
+        let compiled = compile_source(
+            PROGRAM,
+            &config,
+            ServiceOptions {
+                logical_work: 300_000 + step * 50_000,
+                ..ServiceOptions::default()
+            },
+        )
+        .unwrap();
+        let size = delivered(&compiled, "brotli") as i64;
+        for trial in trials(stage(&compiled)) {
+            if outcome(trial) == "kept" {
+                assert!(size <= trial["size"].as_i64().unwrap(), "{step}: {trial}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_stage_keeps_a_challenger_that_shrinks_the_artifact_and_rejects_one_that_grows_it() {
     // Level 15 walks the whole list.
     let compiled = compile("brotli", "effort.level=15");

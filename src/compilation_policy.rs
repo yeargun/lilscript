@@ -1536,6 +1536,14 @@ pub(crate) struct OptionalWorkShare {
     previous_origin: u64,
 }
 
+/// Optional work a terminal walk leaves for settling its result: the
+/// ceiling it lowered, restored by `release_optional`.
+#[must_use]
+#[derive(Debug)]
+pub(crate) struct OptionalHold {
+    held: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BudgetPhase {
     Fixed,
@@ -1708,6 +1716,23 @@ impl BudgetLedger {
         assert!(self.optional_work_limit <= share.previous_limit);
         self.optional_work_limit = share.previous_limit;
         self.optional_work_origin = share.previous_origin;
+    }
+
+    /// Lower the optional ceiling by a small share of the work still free:
+    /// a terminal walk that runs out keeps that share to settle what it
+    /// already kept (compare it with the winner and promote it). Without it
+    /// the walk's last kept moves are refused at the final comparison, and
+    /// lost. The share is at most `units` and a sixteenth of what is free.
+    pub(crate) fn hold_optional(&mut self, units: u64) -> OptionalHold {
+        let free = self.optional_work_limit.saturating_sub(self.work_used[1]);
+        let held = units.min(free / 16);
+        self.optional_work_limit -= held;
+        OptionalHold { held }
+    }
+
+    /// Return a held share to the ceiling. Consumed work never resets.
+    pub(crate) fn release_optional(&mut self, hold: OptionalHold) {
+        self.optional_work_limit += hold.held;
     }
 
     pub(crate) fn optional_search_work(&self) -> (u64, u64) {
