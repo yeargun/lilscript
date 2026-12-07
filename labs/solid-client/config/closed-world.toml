@@ -1,7 +1,10 @@
 # Application build: the complete consumer graph is linked before emission.
 [javascript]
 priority = "size-first"
+optimization_level = 15
+cost_model = "brotli"
 function_spelling = "arrow"
+public_aggregate_abi = "positional"
 pool_numeric_literals = true
 
 [mangle]
@@ -12,9 +15,3 @@ pool_strings = true
 
 [bundle]
 mode = "single"
-
-[objective]
-codecs = "brotli"
-
-[effort]
-level = 15

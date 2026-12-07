@@ -130,6 +130,7 @@ export JsValue reaction = JS.method3((JsValue _s, JsValue expression, JsValue ef
   JsValue effectAction = createAction(name, wrapErrorHandler(opts["onError"], effect), false, undef());
   JsValue currentValue = undef();
   JsValue firstTimeFlag = true;
+  JsValue changedFlag = false;
   JsValue r = undef();
   JsValue exprTrack = () => {
     bool prevAllow = allowStateChangesStart(false);
@@ -139,12 +140,13 @@ export JsValue reaction = JS.method3((JsValue _s, JsValue expression, JsValue ef
     } finally {
       allowStateChangesEnd(prevAllow);
     }
-    JsValue changed = true;
-    if (!firstTimeFlag.truthy()) {
-      changed = !yes(call2(equalsFn, undef(), currentValue, nextValue));
+    if (firstTimeFlag.truthy()) {
+      changedFlag = true;
+    } else {
+      changedFlag = !yes(call2(equalsFn, undef(), currentValue, nextValue));
     }
     currentValue = nextValue;
-    return changed;
+    return undef();
   };
   bool runSync = !opts["scheduler"].truthy() && !opts["delay"].truthy();
   bool isScheduled = false;
@@ -155,10 +157,11 @@ export JsValue reaction = JS.method3((JsValue _s, JsValue expression, JsValue ef
       return undef();
     }
     JsValue oldValue = currentValue;
-    JsValue changed = call1(r["track"], r, exprTrack);
+    changedFlag = false;
+    call1(r["track"], r, exprTrack);
     if (firstTimeFlag.truthy() && opts["fireImmediately"].truthy()) {
       JS.call(effectAction, undef(), currentValue, oldValue, r);
-    } else if (!firstTimeFlag.truthy() && changed.truthy()) {
+    } else if (!firstTimeFlag.truthy() && changedFlag.truthy()) {
       JS.call(effectAction, undef(), currentValue, oldValue, r);
     }
     firstTimeFlag = false;
@@ -220,7 +223,7 @@ JsValue whenEffect(JsValue predicate, JsValue effect, JsValue opts) {
   }
   JsValue effectAction = createAction("When-effect", effect, false, undef());
   if (DEV) {
-    effectAction = createAction(opts["name"] + "-effect", effect, false, undef());
+    effectAction = createAction(toStr(opts["name"]) + "-effect", effect, false, undef());
   }
   disposer = JS.call(autorun, undef(), JS.method1((JsValue _s, JsValue r) => {
     JsValue cond = JS.call(allowStateChanges, undef(), false, predicate);

@@ -1,113 +1,150 @@
 # LilScript knowledge tree
 
-Parent: [`docs/README.md`](../README.md). Read top-down. Each level answers a
-more specific question and links to detail instead of repeating it.
+This tree is the reasoning map for LilScript: why the language exists, how compilation behaves, and how `lilscript.toml` changes those behaviors.
 
-## Retrieval Order
+Read top-down. Each page is written so a later change can be judged against the same goals without reloading the whole compiler. Canonical contracts stay in sibling `docs/` files; this tree explains **perspective** and **config-driven behavior**.
 
-1. **Intent:** [mission](mission.md) explains what the user wants and refuses.
-2. **Current truth:** [`docs/current-status.md`](../current-status.md) states what
-   exists, what is green, and what is not yet a win.
-3. **Contracts:** [`language-v0.1.md`](../language-v0.1.md),
-   [`configuration.md`](../configuration.md),
-   [`modules-and-delivery.md`](../modules-and-delivery.md), and
-   [`web-platform.md`](../web-platform.md) define public behavior.
-4. **Durable rationale:** [design decisions](decisions/README.md) explain why the
-   architecture chooses contracts, proofs, exact scoring, explicit ABI, and a
-   narrow target representation.
-5. **Implementation:** [current architecture](compilation/current-architecture.md)
-   describes the one compiler as it exists now.
-6. **Architecture and plan:** the [migration plan](../migration/plan.md) owns
-   the objective, configuration contract, mechanisms and implementation steps;
-   [its checklist](../migration/index.md) owns progress. Previous plans and
-   measurements are preserved in [old-history](../old-history/README.md).
-7. **Verification tools:** [testing.md](../testing.md) (the case runner, the port
-   runner and their expected-failure ledgers); [verification](verification/README.md)
-   defines valid evidence; [evidence](evidence/README.md) links results.
-8. **History:** [history](history/README.md) describes the compiler route deleted in
-   plan M1, as prior art. [finer](../../finer/README.md) retains measurement tools
-   and old experiments; it does not coordinate the redesign.
-9. **Research:** [research](research/README.md) contains experiments and rejected
-   ideas. Load it only when the canonical pages cite a specific finding.
+## How to use this tree
 
-## Question Router
-
-| Question | Start here |
+| If you need to… | Start here |
 |---|---|
-| Is a proposal consistent with product intent? | [Mission](mission.md) |
-| What does the language guarantee? | [Language contract](../language-v0.1.md) |
-| What does a config key do? | [Configuration contract](../configuration.md) |
-| Why is a semantic rule not a codec choice? | [Contracts before objectives](decisions/contracts-before-objectives.md) |
-| Why not add a library-specific fold? | [Typed proofs, not glue](decisions/typed-proofs-not-glue.md) |
-| What pipeline exists now? | [Current architecture](compilation/current-architecture.md) |
-| What is the architecture we are building? | [Active design and plan](../migration/plan.md) |
-| How are raw/gzip/Brotli winners selected? | [Bounded search and compilation cost](../migration/plan.md#6-bounded-search-and-compilation-cost) |
-| How did the old route do something? | [History](history/README.md) |
-| Is a size number publishable? | [Verification](verification/README.md) -> [evidence](evidence/README.md) |
-| How do I check a compiler binary? | [Testing](../testing.md) |
-| What happens next? | [Migration progress](../migration/index.md); the [plan](../migration/plan.md) has the dependencies and gates |
+| Decide whether a language change is in-mission | [Mission](mission.md) → [Language](language/README.md) |
+| Decide whether a compiler change seeks a global codec win | [Global optima](compilation/global-optima.md) → [Candidate search](compilation/candidate-search.md) |
+| Change or add a TOML knob | [Config](config/README.md) → the matching child page |
+| Reason about bundling, lazy loading, or progressive enhancement | [Delivery](delivery/README.md) → [Modules in the language](language/modules-lazy.md) |
+| Judge a size regression against jQuery / Closure | [Evidence](evidence/README.md) |
+| Add or review a paired compression case | [Verification](verification/README.md) → [Paired-case contract](verification/paired-case-contract.md) |
+| Add a multi-function compression challenge | [Algorithm challenges](verification/algorithm-challenges.md) |
+| Pick the next compression milestone | [Active migration](migration/README.md) |
+| Resume work after a lost context, or brief a subagent | [Migration board](migration/board/README.md) |
+| Import an idea from Closure/Terser/Oxc | [Research](research/README.md) |
 
-## Domain Tree
+## Tree
 
-### Language
+1. [Mission](mission.md) — compression-first web language; types instead of glue; tradeoff triangle
+2. [Language](language/README.md)
+   - [Types are not glue](language/types-not-glue.md)
+   - [Numerics and value semantics](language/numerics-values.md)
+   - [Functions, closures, and generics](language/functions-closures-generics.md)
+   - [Control flow and exceptions](language/control-flow-errors.md)
+   - [Collections and typed intrinsics](language/collections-intrinsics.md)
+   - [Async, generators, and regex](language/async-generators-regex.md)
+   - [Closed world](language/closed-world.md)
+   - [Packages, exports, and ABI](language/packages-exports-abi.md)
+   - [Boundaries and escape](language/boundaries-escape.md)
+   - [Aggregates](language/aggregates.md)
+   - [Effects and purity](language/effects-purity.md)
+   - [Modules, lazy loading, progressive enhancement](language/modules-lazy.md)
+   - [JavaScript vs native](language/js-vs-native.md)
+3. [Compilation](compilation/README.md)
+   - [Global optima](compilation/global-optima.md)
+   - [Pipeline](compilation/pipeline.md)
+   - [Frontend, linking, and lowering](compilation/frontend-linking-lowering.md)
+   - [Analyses and proof invalidation](compilation/analyses.md)
+   - [IR optimizer](compilation/ir-optimizer.md)
+   - [DCE and tree shaking](compilation/dce-tree-shaking.md)
+   - [Inlining, specialization, and sharing](compilation/inlining-specialization-sharing.md)
+   - [Aggregate lowering](compilation/aggregate-lowering.md)
+   - [Compress passes](compilation/compress-passes.md)
+   - [JavaScript emission](compilation/javascript-emission.md)
+   - [Mangling, layout, and pooling](compilation/mangling-layout-pooling.md)
+   - [Candidate search](compilation/candidate-search.md)
+   - [Parsed peephole](compilation/peephole.md)
+   - [Chunk planning](compilation/chunk-planning.md)
+   - [Native backend](compilation/native-backend.md)
+   - [Correctness and fallbacks](compilation/correctness-fallbacks.md)
+4. [Config](config/README.md)
+   - [Discovery and precedence](config/discovery-precedence.md)
+   - [`[package]`, dependencies, and lockfiles](config/package-dependencies.md)
+   - [`[optimization]`](config/optimization.md)
+   - [`javascript.priority`](config/javascript-priority.md)
+   - [`javascript.compression`](config/compression-decisions.md)
+   - [`javascript.optimizations` and levels](config/javascript-optimizations.md)
+   - [Cost model and search budgets](config/cost-model.md)
+   - [`[mangle]`](config/mangle.md)
+   - [JavaScript shape and ABI](config/javascript-shape-abi.md)
+   - [Startup and performance](config/startup-performance.md)
+   - [`[bundle]`](config/bundle.md)
+   - [`[profile]`](config/profile.md)
+   - [`[native]`](config/native.md)
+   - [`[lint]` / `[format]`](config/lint-format.md)
+   - [Tradeoff matrix](config/tradeoffs.md)
+   - [Behavior matrix](config/behavior-matrix.md)
+   - [Build profiles](config/build-profiles.md)
+5. [Delivery](delivery/README.md)
+   - [Lilpack](delivery/lilpack.md)
+   - [Progressive enhancement](delivery/progressive-enhancement.md)
+   - [Reusable library vs closed app](delivery/library-vs-app.md)
+   - [Manual bundling](delivery/manual-bundling.md)
+   - [Typed lazy loading](delivery/lazy-loading.md)
+   - [Chunk cost, cache, and preload](delivery/chunk-cache-preload.md)
+6. [Evidence](evidence/README.md)
+   - [Paired web micro suite](evidence/micro-suite.md)
+   - [Structural algorithm suite](evidence/algorithm-suite.md)
+   - [Corpora and lanes](evidence/corpora-and-lanes.md)
+   - [Configuration ablations](evidence/config-ablations.md)
+   - [Negative results](evidence/negative-results.md)
+   - [Toolchain provenance](evidence/toolchain-provenance.md)
+   - [jQuery port](evidence/jquery.md)
+   - [Closure and corpus](evidence/closure-comparison.md)
+7. [Verification](verification/README.md)
+   - [Paired-case contract](verification/paired-case-contract.md)
+   - [Case layout](verification/case-layout.md)
+   - [Baseline toolchains](verification/baseline-toolchains.md)
+   - [Codec measurement](verification/codec-measurement.md)
+   - [Coverage matrix](verification/coverage-matrix.md)
+   - [Algorithm challenges](verification/algorithm-challenges.md)
+   - [Config matrix](verification/config-matrix.md)
+   - [Browser and host cases](verification/browser-host-cases.md)
+   - [Failure triage](verification/failure-triage.md)
+   - [Release gates](verification/release-gates.md)
+8. [Active migration](migration/README.md)
+   - [Board](migration/board/README.md) — live ledger, notes, journal, subagent briefs
+   - [00 — canonical folder runner](migration/00-canonical-runner.md)
+   - [01 — scalars and folding](migration/01-scalars-folding.md)
+   - [02 — control flow and functions](migration/02-control-functions.md)
+   - [03 — aggregates and typed wins](migration/03-aggregates-wins.md)
+   - [04 — collections and effects](migration/04-collections-effects.md)
+   - [05 — modules, search, compiler bugs](migration/05-modules-search.md)
+   - [06 — scale and release](migration/06-scale-release.md)
+9. [Research](research/README.md)
+   - [Closure ADVANCED](research/closure-advanced.md)
+   - [Terser, Oxc, esbuild, and Vite](research/terser-oxc-vite.md)
+   - [Gzip and Brotli](research/gzip-brotli.md)
+   - [Brotli machine](research/brotli-machine.html)
+10. [Old migration plans](old-migration/README.md) — catalog-era 00–09 and the 2026-08 compression queue
 
-[Language index](language/README.md)
+## Canonical contracts (not this tree)
 
-- Intent: [types are not glue](language/types-not-glue.md),
-  [compressor surface](language/compressor-surface.md)
-- Values and control: [numerics](language/numerics-values.md),
-  [functions](language/functions-closures-generics.md),
-  [control/errors](language/control-flow-errors.md),
-  [effects](language/effects-purity.md)
-- Data: [aggregates](language/aggregates.md),
-  [collections](language/collections-intrinsics.md),
-  [async/generators/regex](language/async-generators-regex.md)
-- Boundaries: [closed world](language/closed-world.md),
-  [packages/ABI](language/packages-exports-abi.md),
-  [escape/host](language/boundaries-escape.md),
-  [modules/lazy](language/modules-lazy.md),
-  [JavaScript vs native](language/js-vs-native.md)
+These remain the source of truth for syntax, schema, and pass lists. The knowledge tree cites them rather than replacing them.
 
-### Compilation
-
-[Compilation index](compilation/README.md)
-
-- [Current architecture](compilation/current-architecture.md)
-- [Active design and plan](../migration/plan.md)
-- [History of the deleted route](history/README.md)
-
-### Operation
-
-- [Config](config/README.md)
-- [Delivery](delivery/README.md)
-- [Verification](verification/README.md) and [testing](../testing.md)
-- [Evidence](evidence/README.md), including the
-  [library proof matrix](evidence/library-proof-matrix.md) and
-  [Motion](evidence/motion-compatibility.md), [Marked](evidence/marked.md),
-  [MobX](evidence/mobx.md), [jQuery](evidence/jquery.md)
-- [Research](research/README.md)
-
-## Source Authority Map
-
-Use the [current source map](compilation/current-architecture.md) and source
-itself for paths. The active plan moves code with its ownership changes rather
-than requiring a separate repository-layout migration.
-
-| Concern | Primary source |
+| Contract | Path |
 |---|---|
-| Grammar and AST | `src/lexer.rs`, `src/parser.rs`, `src/ast.rs` |
-| Checking (names, types, effects declared, boundaries) | `src/check.rs`, `src/check/` |
-| Modules and packages | `src/module.rs`, `src/package.rs` |
-| The Program IR: elaboration, verifier, facts, demand, families, search, artifacts | `src/program/` |
-| JavaScript formation | `src/program/javascript*.rs` |
-| JavaScript target tree: rewrites, naming, printing, delivery | `src/js/` |
-| Native plan and C writer | `src/program/native*.rs`, `src/program/artifact_native.rs` |
-| Public API (CLI, LSP, lint, playground) | `src/build.rs`, `src/main.rs`, `src/bin/` |
-| Configuration, policy, contract | `src/config.rs`, `src/compilation_policy.rs`, `src/compilation_contract.rs` |
-| Primitive semantics shared by both targets and the interpreter | `src/primitive.rs`, `src/typed_array.rs` |
-| Reference interpreter | `src/interpreter.rs` |
-| Exact codecs | `src/compression.rs`, `src/bin/lilscript-codec.rs`, `benchmarks/codec-contract.mjs` |
-| Semantic verification | `tests/cases/`, `scripts/cases.mjs`, `src/bin/lilscript-differential.rs` |
-| Port verification | `scripts/ports.mjs`, `tests/ports/expected-failures.json` |
-| Compression verification | `comparison/cases/`, `comparison/algorithms/`, `comparison/large-libraries/` |
-| Release gates | `scripts/release-check.sh`, `comparison/run-all.sh` |
+| Language v0.1 | [`docs/language-v0.1.md`](../language-v0.1.md) |
+| TOML schema | [`docs/configuration.md`](../configuration.md) |
+| Modules and delivery | [`docs/modules-and-delivery.md`](../modules-and-delivery.md) |
+| Closure mapping / pass schedule | [`docs/optimization-coverage.md`](../optimization-coverage.md) |
+| Web host ABI | [`docs/web-platform.md`](../web-platform.md) |
+| Roadmap / completion rule | [`docs/roadmap.md`](../roadmap.md) |
+| Differential testing | [`docs/differential-testing.md`](../differential-testing.md) |
+| Manifesto stub | [`why-lilscript.md`](../../why-lilscript.md) |
+
+## Source map
+
+| Area | Primary files |
+|---|---|
+| Config → behavior | `src/config.rs` |
+| Pipeline, search, chunks | `src/compiler.rs` |
+| IR optimization | `src/optimizer.rs`, `src/compress_passes.rs`, `src/value_analysis.rs` |
+| JS emission | `src/codegen_ir_js.rs`, `src/js_peephole.rs` |
+| Modules / lazy | `src/module.rs` |
+| Types / escape | `src/semantic.rs`, `src/ir.rs` |
+| Native | `src/codegen_native.rs` |
+| App bundler | `src/bin/lilpack.rs`, `tooling/lilpack/vite-runtime.mjs` |
+| Migration board tool | `scripts/board.mjs` |
+| Paired micro comparison | `comparison/cases/` |
+| Structural algorithm comparison | `comparison/algorithms/` |
+| Closure app comparison | `comparison/apps/`, `comparison/lib/` |
+| Differential oracle | `src/bin/lilscript-differential.rs`, `src/interpreter.rs` |
+| Browser/runtime evidence | `benchmarks/browser/`, `benchmarks/paired/` |
+| Popular-library evidence | `benchmarks/popular/` |

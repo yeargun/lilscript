@@ -1,3 +1,0 @@
-(() => {
-  globalThis.makeOptions = { once: true };
-})();

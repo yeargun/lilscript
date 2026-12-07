@@ -1,2 +1,0 @@
-int seed = 101;
-print(seed);

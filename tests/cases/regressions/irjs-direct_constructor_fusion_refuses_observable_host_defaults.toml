@@ -1,3 +1,0 @@
-# Public aggregates use named own fields. Preserve the original setter/default observations.
-[javascript]
-public_aggregate_abi = "named"

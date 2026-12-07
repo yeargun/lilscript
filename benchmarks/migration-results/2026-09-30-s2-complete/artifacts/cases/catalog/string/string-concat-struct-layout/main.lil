@@ -1,4 +1,0 @@
-string left = "struct";
-string right = "layout";
-print(left + "-" + right);
-print(left.length + right.length);

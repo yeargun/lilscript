@@ -1,3 +1,0 @@
-(() => {
-  globalThis.input = { nodeName: 'DIV' };
-})();

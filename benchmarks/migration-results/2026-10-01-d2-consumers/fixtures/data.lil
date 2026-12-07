@@ -1,3 +1,0 @@
-export struct Point{int x;}
-export const Point[] values=[Point{7}];
-export const Record<Point[]> table=record{left:values,right:values};

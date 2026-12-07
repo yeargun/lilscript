@@ -7,47 +7,29 @@
 
 const MAX_GROUP_DEPTH: usize = 128;
 
-/// Return a literal for decoded pattern/flag values in the proven ES2022
-/// subset. Rejection preserves the runtime constructor and its syntax errors.
-pub(crate) fn literal_from_decoded(pattern: &str, flags: &str) -> Option<String> {
+/// Return an ES2022 regular-expression literal for source-encoded LilScript
+/// string bodies. Invalid strings, invalid patterns, and valid patterns outside
+/// the proven subset return `None`.
+///
+/// The caller still decides whether the candidate is worthwhile for its
+/// selected complete-artifact cost model.
+pub(crate) fn es2022_regex_literal(pattern_source: &str, flags_source: &str) -> Option<String> {
+    let pattern = decode_source_string_fragment(pattern_source)?;
+    let flags = decode_source_string_fragment(flags_source)?;
+    literal_from_decoded(&pattern, &flags)
+}
+
+fn decode_source_string_fragment(value: &str) -> Option<String> {
+    serde_json::from_str(&format!("\"{value}\"")).ok()
+}
+
+fn literal_from_decoded(pattern: &str, flags: &str) -> Option<String> {
     let parsed_flags = RegexFlags::parse(flags)?;
     if !PatternValidator::new(pattern, parsed_flags.unicode).validate() {
         return None;
     }
 
-    let body = serialize_literal_body(pattern, parsed_flags.unicode)?;
-    Some(format!("/{body}/{flags}"))
-}
-
-/// `literal_from_decoded`, extended to the complete pattern grammar of an
-/// ES2018 or later output: named groups, lookbehind and property escapes.
-/// Outside the proven subset a literal is emitted only when the standard
-/// literal grammar accepts its serialized body. Serializing changes only `/`
-/// and raw line terminators into escapes of the same characters, so an
-/// accepted literal means what the constructor would have built, and a
-/// pattern the constructor rejects never becomes an early error.
-pub(crate) fn literal_from_decoded_checked(
-    pattern: &str,
-    flags: &str,
-    es2018: bool,
-) -> Option<String> {
-    if let Some(literal) = literal_from_decoded(pattern, flags) {
-        return Some(literal);
-    }
-    if !es2018 {
-        return None;
-    }
-    let parsed_flags = RegexFlags::parse(flags)?;
-    let body = serialize_literal_body(pattern, parsed_flags.unicode)?;
-    let allocator = oxc_allocator::Allocator::default();
-    oxc_regular_expression::LiteralParser::new(
-        &allocator,
-        &body,
-        Some(flags),
-        oxc_regular_expression::Options::default(),
-    )
-    .parse()
-    .ok()?;
+    let body = serialize_literal_body(pattern);
     Some(format!("/{body}/{flags}"))
 }
 
@@ -449,38 +431,16 @@ fn decimal_not_greater(left: &str, right: &str) -> bool {
     left.len() < right.len() || (left.len() == right.len() && left <= right)
 }
 
-fn serialize_literal_body(pattern: &str, unicode: bool) -> Option<String> {
+fn serialize_literal_body(pattern: &str) -> String {
     if pattern.is_empty() {
-        return Some("(?:)".to_string());
+        return "(?:)".to_string();
     }
 
     let mut body = String::with_capacity(pattern.len());
     let mut escaped = false;
-    // Inside a character class a `/` needs no escape, and the constructor's
-    // `source` keeps it bare there (it escapes a `/` only outside one), so
-    // the literal leaves it bare: `source` stays what the program reads.
-    let mut class = false;
     for character in pattern.chars() {
         if escaped {
-            // A constructor may contain an identity-escaped line terminator
-            // in legacy mode. Its literal must use a lexical escape. In
-            // Unicode mode that constructor throws: never repair it into a
-            // valid literal before the pattern grammar gets to reject it.
-            let line = match character {
-                '\n' => Some("n"),
-                '\r' => Some("r"),
-                '\u{2028}' => Some("u2028"),
-                '\u{2029}' => Some("u2029"),
-                _ => None,
-            };
-            if let Some(line) = line {
-                if unicode {
-                    return None;
-                }
-                body.push_str(line);
-            } else {
-                body.push(character);
-            }
+            body.push(character);
             escaped = false;
             continue;
         }
@@ -489,15 +449,6 @@ fn serialize_literal_body(pattern: &str, unicode: bool) -> Option<String> {
                 body.push('\\');
                 escaped = true;
             }
-            '[' if !class => {
-                class = true;
-                body.push('[');
-            }
-            ']' if class => {
-                class = false;
-                body.push(']');
-            }
-            '/' if class => body.push('/'),
             '/' => body.push_str(r"\/"),
             '\n' => body.push_str(r"\n"),
             '\r' => body.push_str(r"\r"),
@@ -506,61 +457,12 @@ fn serialize_literal_body(pattern: &str, unicode: bool) -> Option<String> {
             _ => body.push(character),
         }
     }
-    Some(body)
+    body
 }
 
 #[cfg(test)]
 mod tests {
-    use super::literal_from_decoded;
-    use super::literal_from_decoded_checked;
-
-    /// A literal's `source` is the constructor's: a `/` is escaped outside a
-    /// character class and left bare inside one.
-    #[test]
-    fn a_slash_is_escaped_only_outside_a_class() {
-        assert_eq!(
-            literal_from_decoded("a/b[+/=]c", "").as_deref(),
-            Some(r"/a\/b[+/=]c/")
-        );
-        assert_eq!(
-            literal_from_decoded(r"[\]/]/", "").as_deref(),
-            Some(r"/[\]/]\//")
-        );
-    }
-
-    #[test]
-    fn the_checked_form_accepts_es2018_grammar_and_refuses_invalid_patterns() {
-        let checked =
-            |pattern: &str, flags: &str| literal_from_decoded_checked(pattern, flags, true);
-        assert_eq!(
-            checked(r"[\p{L}\p{N}]", "u").as_deref(),
-            Some(r"/[\p{L}\p{N}]/u")
-        );
-        assert_eq!(
-            checked(r"(?<a>`+)[^`]+\k<a>(?!`)", "").as_deref(),
-            Some(r"/(?<a>`+)[^`]+\k<a>(?!`)/")
-        );
-        assert_eq!(checked(r"(?<!a)b", "").as_deref(), Some(r"/(?<!a)b/"));
-        assert_eq!(checked(r"a\:b", "").as_deref(), Some(r"/a\:b/"));
-        assert_eq!(checked("a/b", "g").as_deref(), Some(r"/a\/b/g"));
-        // Invalid in every mode: the constructor must keep throwing at run time.
-        assert_eq!(checked("(", ""), None);
-        assert_eq!(checked(r"\p{Nope}", "u"), None);
-        assert_eq!(checked(r"a\:b", "u"), None);
-        assert_eq!(checked("a", "gg"), None);
-        // An older output keeps the proven subset only.
-        assert_eq!(literal_from_decoded_checked(r"(?<!a)b", "", false), None);
-        for (line, escaped) in [
-            ('\n', "n"),
-            ('\r', "r"),
-            ('\u{2028}', "u2028"),
-            ('\u{2029}', "u2029"),
-        ] {
-            let pattern = format!("\\{line}");
-            assert_eq!(checked(&pattern, ""), Some(format!("/\\{escaped}/")));
-            assert_eq!(checked(&pattern, "u"), None);
-        }
-    }
+    use super::{es2022_regex_literal, literal_from_decoded};
 
     fn literal(pattern: &str, flags: &str) -> Option<String> {
         literal_from_decoded(pattern, flags)
@@ -641,9 +543,11 @@ mod tests {
     }
 
     #[test]
-    fn decoded_patterns_are_not_interpreted_as_source_string_escapes() {
-        assert_eq!(literal(r"\d{2,4}", "gi"), Some(r"/\d{2,4}/gi".to_owned()));
-        // This valid control remains outside the literal admission subset.
-        assert_eq!(literal("\u{b}", ""), None);
+    fn rejects_source_fragments_that_cannot_be_decoded_exactly() {
+        assert_eq!(es2022_regex_literal(r"\v", ""), None);
+        assert_eq!(
+            es2022_regex_literal(r"\\d{2,4}", "gi"),
+            Some(r"/\d{2,4}/gi".to_string())
+        );
     }
 }

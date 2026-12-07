@@ -169,8 +169,8 @@ export function assertMatrix(matrixValue) {
   }
   validatePolicy(matrix.regressionPolicy, "matrix.regressionPolicy");
 
-  if (!Array.isArray(matrix.compilers) || matrix.compilers.length < 2) {
-    throw new Error("matrix must contain baseline and checkpoint compilers");
+  if (!Array.isArray(matrix.compilers) || matrix.compilers.length !== 2) {
+    throw new Error("matrix must contain exactly baseline and checkpoint compilers");
   }
   const compilerIds = new Set();
   for (const compilerValue of matrix.compilers) {
@@ -186,11 +186,11 @@ export function assertMatrix(matrixValue) {
     compilerIds.add(compiler.id);
   }
   if (
-    compilerIds.size !== matrix.compilers.length ||
+    compilerIds.size !== 2 ||
     !compilerIds.has("baseline") ||
     !compilerIds.has("checkpoint")
   ) {
-    throw new Error("matrix compiler ids must be unique and include baseline and checkpoint");
+    throw new Error("matrix compiler ids must be baseline and checkpoint");
   }
 
   const codec = record(matrix.codec, "matrix.codec");
@@ -199,8 +199,8 @@ export function assertMatrix(matrixValue) {
   }
   exactSha256(codec.sourceSha256, "matrix codec source digest");
 
-  if (!Array.isArray(matrix.libraries) || matrix.libraries.length < 6) {
-    throw new Error("matrix must contain every required large-library boundary");
+  if (!Array.isArray(matrix.libraries) || matrix.libraries.length !== 4) {
+    throw new Error("matrix must contain exactly four large libraries");
   }
   const ids = [];
   for (const libraryValue of matrix.libraries) {
@@ -220,9 +220,6 @@ export function assertMatrix(matrixValue) {
       configByPath.set(config.path, config.sha256);
     }
     const build = record(library.build, `${library.id}.build`);
-    if (build.kind !== undefined && build.kind !== "direct-compiler") {
-      throw new Error(`${library.id}.build.kind is unsupported`);
-    }
     text(build.program, `${library.id} build program`);
     integer(build.timeoutMs, `${library.id} build timeout`);
     if (!Array.isArray(build.cleanPaths)) {
@@ -260,16 +257,9 @@ export function assertMatrix(matrixValue) {
     }
     integer(semantic.timeoutMs, `${library.id} semantic timeout`);
   }
-  const required = [
-    "jquerylil",
-    "markedlil",
-    "mobxlil",
-    "mobxlil-production-min",
-    "motionlil",
-    "solidlil",
-  ];
-  if (new Set(ids).size !== ids.length || required.some((id) => !ids.includes(id))) {
-    throw new Error(`matrix library ids must be unique and include ${required.join(", ")}`);
+  const expected = ["jquerylil", "markedlil", "mobxlil", "solidlil"];
+  if (JSON.stringify([...ids].sort()) !== JSON.stringify(expected)) {
+    throw new Error(`matrix library ids must be ${expected.join(", ")}`);
   }
   return matrix;
 }
@@ -392,7 +382,7 @@ function validateObservation(observationValue, matrix, label) {
   if (
     observation.purpose !== "published" &&
     (observation.evidenceClass !== "fresh" ||
-      !matrix.compilers.some((candidate) => candidate.id === compiler.role))
+      !["baseline", "checkpoint"].includes(compiler.role))
   ) {
     throw new Error(`${label} exact observations must be fresh and pinned`);
   }
@@ -508,22 +498,16 @@ export function buildComparisons(
     integer(maxRegressionBytes[metric], `comparison override ${metric}`);
   }
   const comparisons = [];
-  const hasMigrationPair = observations.some(
-    (item) => item.compiler.role === "candidate",
-  );
-  const [beforeRole, afterRole] = hasMigrationPair
-    ? ["migration", "candidate"]
-    : ["baseline", "checkpoint"];
   for (const library of matrix.libraries) {
     const before = exactComparisonObservation(
       observations,
       library.id,
-      beforeRole,
+      "baseline",
     );
     const after = exactComparisonObservation(
       observations,
       library.id,
-      afterRole,
+      "checkpoint",
     );
     for (const metric of metrics) {
       const comparison = {
@@ -537,7 +521,7 @@ export function buildComparisons(
         reason: "",
       };
       if (!before || !after) {
-        comparison.reason = `missing exact ${beforeRole} or ${afterRole} observation`;
+        comparison.reason = "missing exact baseline or checkpoint observation";
       } else if (
         !library.build.artifacts.some(
           (artifact) =>
@@ -569,7 +553,7 @@ export function buildComparisons(
           comparison.gatePassed =
             afterBytes <= beforeBytes + maxRegressionBytes[metric];
           comparison.reason =
-            `${afterRole} ${afterBytes} bytes vs ${beforeRole} ${beforeBytes} bytes; ` +
+            `checkpoint ${afterBytes} bytes vs baseline ${beforeBytes} bytes; ` +
             `allowed regression ${maxRegressionBytes[metric]} bytes`;
         }
       }

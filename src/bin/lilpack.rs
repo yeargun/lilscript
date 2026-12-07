@@ -1,43 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum ObjectiveArg {
-    Raw,
-    Gzip,
-    Brotli,
-}
-
-impl ObjectiveArg {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Gzip => "gzip",
-            Self::Brotli => "brotli",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, ValueEnum)]
-enum ProfileArg {
-    Dev,
-    Fast,
-    Balanced,
-    Max,
-}
-
-impl ProfileArg {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Dev => "dev",
-            Self::Fast => "fast",
-            Self::Balanced => "balanced",
-            Self::Max => "max",
-        }
-    }
-}
+use clap::{Args, Parser, Subcommand};
 
 #[derive(Debug, Parser)]
 #[command(name = "lilpack")]
@@ -53,8 +17,6 @@ enum LilpackCommand {
     Dev(DevArgs),
     /// Create a production bundle containing Lilscript, JS/TS, CSS, and assets.
     Build(BuildArgs),
-    /// Preview a built production bundle locally.
-    Preview(PreviewArgs),
 }
 
 #[derive(Debug, Args)]
@@ -114,48 +76,9 @@ struct BuildArgs {
     #[arg(long)]
     sourcemap: bool,
 
-    /// Primary LilScript size objective (raw, gzip, or brotli).
-    #[arg(long, value_enum, value_name = "CODEC")]
-    objective: Option<ObjectiveArg>,
-
-    /// High-level LilScript build profile (dev, fast, balanced, or max).
-    #[arg(long, value_enum, value_name = "PROFILE")]
-    profile: Option<ProfileArg>,
-
     /// Keep the final Vite output unminified.
     #[arg(long)]
     no_minify: bool,
-}
-
-#[derive(Debug, Args)]
-struct PreviewArgs {
-    /// Application root directory.
-    #[arg(long, default_value = ".")]
-    root: PathBuf,
-
-    /// Built output directory, relative to the application root unless absolute.
-    #[arg(long, default_value = "dist")]
-    out_dir: PathBuf,
-
-    /// Public base path used by preview asset URLs.
-    #[arg(long, default_value = "/")]
-    base: String,
-
-    /// Preview server address.
-    #[arg(long, default_value = "127.0.0.1")]
-    host: String,
-
-    /// Preview server port.
-    #[arg(long, default_value_t = 4173)]
-    port: u16,
-
-    /// Open the preview in the default browser.
-    #[arg(long)]
-    open: bool,
-
-    /// Override Vite's internal module entry.
-    #[arg(long, hide = true)]
-    vite: Option<PathBuf>,
 }
 
 fn main() {
@@ -208,43 +131,8 @@ fn run() -> Result<(), String> {
             if args.sourcemap {
                 command.arg("--sourcemap");
             }
-            if let Some(objective) = args.objective {
-                command.arg("--objective").arg(objective.as_str());
-            }
-            if let Some(profile) = args.profile {
-                command.arg("--profile").arg(profile.as_str());
-            }
             if args.no_minify {
                 command.arg("--no-minify");
-            }
-            execute(command)
-        }
-        LilpackCommand::Preview(args) => {
-            let root = canonical_directory(&args.root, "application root")?;
-            let out_dir = if args.out_dir.is_absolute() {
-                args.out_dir
-            } else {
-                root.join(args.out_dir)
-            };
-            let out_dir = canonical_directory(&out_dir, "build output directory")?;
-            let vite = resolve_vite(
-                &root,
-                args.vite
-                    .or_else(|| std::env::var_os("LILPACK_VITE").map(PathBuf::from)),
-            )?;
-            let mut command = preview_command(&vite, &args.base)?;
-            command
-                .arg("preview")
-                .arg("--root")
-                .arg(&root)
-                .arg("--out-dir")
-                .arg(&out_dir)
-                .arg("--host")
-                .arg(args.host)
-                .arg("--port")
-                .arg(args.port.to_string());
-            if args.open {
-                command.arg("--open");
             }
             execute(command)
         }
@@ -327,7 +215,7 @@ fn resolve_common(args: CommonArgs) -> Result<ResolvedCommon, String> {
 }
 
 fn engine_command(resolved: &ResolvedCommon) -> Result<Command, String> {
-    let node = resolve_node()?;
+    let node = resolve_nvm_node()?;
     let mut command = Command::new(node);
     command
         .arg("--input-type=module")
@@ -342,53 +230,6 @@ fn engine_command(resolved: &ResolvedCommon) -> Result<Command, String> {
         .arg("--base")
         .arg(&resolved.base);
     Ok(command)
-}
-
-fn preview_command(vite: &Path, base: &str) -> Result<Command, String> {
-    let node = resolve_node()?;
-    let mut command = Command::new(node);
-    command
-        .arg("--input-type=module")
-        .arg("--eval")
-        .arg(include_str!("../../tooling/lilpack/vite-runtime.mjs"))
-        .arg("--")
-        .arg("lilpack")
-        .arg("--vite")
-        .arg(vite)
-        .arg("--base")
-        .arg(base);
-    Ok(command)
-}
-
-fn resolve_node() -> Result<PathBuf, String> {
-    if let Some(explicit) = std::env::var_os("LILPACK_NODE") {
-        return validate_node(canonical_file(
-            Path::new(&explicit),
-            "LILPACK_NODE executable",
-        )?);
-    }
-    if let Some(path_node) = find_compatible_path_node() {
-        return Ok(path_node);
-    }
-    resolve_nvm_node()
-}
-
-fn find_compatible_path_node() -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    let binary = executable_name("node");
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(&binary);
-        if !candidate.is_file() {
-            continue;
-        }
-        let Ok(canonical) = candidate.canonicalize() else {
-            continue;
-        };
-        if validate_node(canonical.clone()).is_ok() {
-            return Some(canonical);
-        }
-    }
-    None
 }
 
 #[cfg(unix)]
@@ -627,49 +468,5 @@ mod tests {
         assert!(!vite_node_compatible(&semver::Version::new(22, 11, 0)));
         assert!(vite_node_compatible(&semver::Version::new(22, 12, 0)));
         assert!(vite_node_compatible(&semver::Version::new(24, 0, 0)));
-    }
-
-    #[test]
-    fn resolves_compatible_node_from_path_without_nvm() {
-        let node = resolve_node().expect("host should have a Vite-compatible Node on PATH or nvm");
-        assert!(node.is_file(), "{}", node.display());
-    }
-
-    #[test]
-    fn parses_preview_and_build_objective_subcommands() {
-        let build = Cli::try_parse_from([
-            "lilpack",
-            "build",
-            "main.lil",
-            "--objective",
-            "brotli",
-            "--sourcemap",
-        ])
-        .unwrap();
-        match build.command {
-            LilpackCommand::Build(args) => {
-                assert!(matches!(args.objective, Some(ObjectiveArg::Brotli)));
-                assert!(args.sourcemap);
-            }
-            _ => panic!("expected build"),
-        }
-        let preview = Cli::try_parse_from([
-            "lilpack",
-            "preview",
-            "--root",
-            ".",
-            "--out-dir",
-            "dist",
-            "--port",
-            "4173",
-        ])
-        .unwrap();
-        match preview.command {
-            LilpackCommand::Preview(args) => {
-                assert_eq!(args.port, 4173);
-                assert_eq!(args.out_dir, PathBuf::from("dist"));
-            }
-            _ => panic!("expected preview"),
-        }
     }
 }

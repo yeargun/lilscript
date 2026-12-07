@@ -1,7 +1,7 @@
 # Browser and host cases
 
 Parent: [verification](README.md). Migration:
-[public compiler and fleet integration](../../old-history/migration/record-2026-09.md#011-public-compiler-and-fleet-integration). Web ABI:
+[browser phase](../migration/06-browser-host-boundaries.md). Web ABI:
 [`docs/web-platform.md`](../../web-platform.md).
 
 ## Harness shape

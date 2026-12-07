@@ -176,11 +176,12 @@ JsValue tweenFromJsTweeners(JsValue collection, JsValue animation, JsValue prop,
   return null;
 }
 
-JsValue defaultTweener = JS.method2((JsValue animation, JsValue propArg, JsValue value) => {
+JsValue defaultTweener(JsValue propArg, JsValue value) {
+  JsValue animation = this;
   JsValue tween = JS.invoke(animation, "createTween", propArg, value);
   adjustCSS(tween["elem"], JS.string(propArg), JS.regexExec(rcssNum, value), tween);
   return tween;
-});
+}
 
 JsValue createTweenFn(JsValue value, JsValue prop, JsValue animation) {
   JsValue named = animationTweeners[prop];
@@ -194,7 +195,8 @@ JsValue createTweenFn(JsValue value, JsValue prop, JsValue animation) {
   return tweenFromJsTweeners(animationTweeners["*"], animation, prop, value);
 }
 
-JsValue defaultPrefilterImpl(JsValue anim, JsValue elem, JsValue props, JsValue opts) {
+JsValue defaultPrefilter(JsValue elem, JsValue props, JsValue opts) {
+  JsValue anim = this;
   bool isBox = JS.in("width", props) || JS.in("height", props);
   JsValue orig = JS.object();
   JsValue styleDecl = elem["style"];
@@ -612,7 +614,8 @@ JsValue speed(JsValue speedArg, JsValue easingArg = null, JsValue fnArg = null) 
   return opt;
 }
 
-JsValue fnAnimate = JS.method4((JsValue self, JsValue prop, JsValue speedArg, JsValue easingArg, JsValue callbackArg) => {
+JsValue fnAnimate(JsValue prop, JsValue speedArg, JsValue easingArg, JsValue callbackArg) {
+  JsValue self = this;
   bool empty = isEmptyObject(prop);
   JsValue optall = speed(speedArg, easingArg, callbackArg);
 
@@ -632,7 +635,7 @@ JsValue fnAnimate = JS.method4((JsValue self, JsValue prop, JsValue speedArg, Js
     return each(self, doAnimation);
   }
   return JS.invoke(self, "queue", optall["queue"], doAnimation);
-});
+}
 
 void stopQueue(JsValue hooks, JsValue gotoEnd) {
   JsValue stop = hooks["stop"];
@@ -640,7 +643,8 @@ void stopQueue(JsValue hooks, JsValue gotoEnd) {
   stop(gotoEnd);
 }
 
-JsValue fnStop = JS.method3((JsValue self, JsValue type, JsValue clearQueue, JsValue gotoEnd) => {
+JsValue fnStop(JsValue type, JsValue clearQueue, JsValue gotoEnd) {
+  JsValue self = this;
 
   if (!(type is string)) {
     gotoEnd = clearQueue;
@@ -696,9 +700,10 @@ JsValue fnStop = JS.method3((JsValue self, JsValue type, JsValue clearQueue, JsV
     }
     return JS.undefined();
   }));
-});
+}
 
-JsValue fnFinish = JS.method1((JsValue self, JsValue typeArg) => {
+JsValue fnFinish(JsValue typeArg) {
+  JsValue self = this;
   JsValue type = typeArg;
   if (type != false) {
     if (!type.truthy()) {
@@ -746,9 +751,8 @@ JsValue fnFinish = JS.method1((JsValue self, JsValue typeArg) => {
     JS.delete(data, "finish");
     return JS.undefined();
   }));
-});
+}
 
-JsValue defaultPrefilter = JS.method3(defaultPrefilterImpl);
 animationPrefilters = [defaultPrefilter];
 animationTweeners["*"] = [defaultTweener];
 
@@ -761,12 +765,12 @@ jQuery["Animation"] = animation;
 
 jQuery["speed"] = speed;
 
-JsValue fnFadeTo = JS.method4((JsValue self, JsValue speedArg, JsValue to, JsValue easingArg, JsValue callbackArg) => {
-  JsValue shown = JS.invoke(self, "filter", isHiddenWithinTree);
+JsValue fnFadeTo(JsValue speedArg, JsValue to, JsValue easingArg, JsValue callbackArg) {
+  JsValue shown = JS.invoke(this, "filter", isHiddenWithinTree);
   JS.invoke(shown, "css", "opacity", 0.0);
   JS.invoke(shown, "show");
   return JS.invoke(JS.invoke(shown, "end"), "animate", OpacityAnim{to}, speedArg, easingArg, callbackArg);
-});
+}
 
 JsValue fn = jQuery["fn"];
 fn["fadeTo"] = fnFadeTo;

@@ -1,38 +1,27 @@
 # Compression research
 
 Parent: [knowledge tree](../README.md). Active work:
-[single migration plan](../../migration/index.md). Test contract:
+[migration](../migration/README.md). Test contract:
 [verification](../verification/README.md).
 
-This folder is non-authoritative history and experimental evidence. It is not a
-default LLM retrieval set, implementation checklist, source of live status, or
-numerical release authority. Every imported idea must become a reusable semantic
-proof, registered candidate, and reproducible ablation before it enters the
-canonical architecture.
-
-How those ideas must enter the compiler (registered recipe, not a package-shaped
-special case): [compiler design](../../old-history/compiler-design-2026-09-18.md),
-[objectives](../history/compilation/objectives.md),
-[migration plan](../../old-history/migration/record-2026-09.md#009-reusable-compression-families).
-What the language must state so Closure/Terser cannot uniquely guess it:
-[compressor surface](../language/compressor-surface.md).
+This folder records external ideas worth testing and the limits on transferring them
+into LilScript. It is not an implementation checklist and it does not turn another
+compiler’s marketing or source code into LilScript evidence. Every imported idea must
+be expressed as a semantic proof, an eligible candidate, and a reproducible ablation.
 
 ## Pages
 
-### Toolchains and codecs
-
-- [Closure ADVANCED](closure-advanced.md)
-- [Terser, Oxc, esbuild, and Vite](terser-oxc-vite.md)
-- [Gzip and Brotli](gzip-brotli.md)
-
-### Labs
-
-- [Brotli, the whole machine](brotli-machine.html) — RFC 7932 encode/decode
-  (rebuild with `node docs/knowledge/research/brotli-machine/render.mjs`)
-- [Aligned mangling](aligned-mangling/README.md)
-- [Brotli mangling lab](brotli-global-mangle/lab.html) — dictionary, transforms, spelling quirks
-  (tiny-file generator: `brotli-mangle-lab.mjs` + `render-brotli-mangle-lab.mjs`)
-- [Brotli global-mangle playbook](brotli-global-mangle/README.md)
+- [Closure ADVANCED](closure-advanced.md) — closed-world boundaries, externs/exports,
+  whole-program responsibilities, and gzip-aware lessons
+- [Terser, Oxc, esbuild, and Vite](terser-oxc-vite.md) — baseline roles, assumptions, and
+  options that should become cases rather than copied unsafe rewrites
+- [Gzip and Brotli](gzip-brotli.md) — why raw-local choices are not transfer optima
+- [Brotli, the whole machine](brotli-machine.html) — interactive RFC 7932 encode/decode: commands, dictionary, distances, Huffman, interim buffers (rebuild with `node docs/knowledge/research/brotli-machine/render.mjs`)
+- [Aligned mangling](aligned-mangling/README.md) — where the bits actually are, why
+  dictionary words never win as names, and the -801 Brotli bytes sitting in name
+  allocation on our own jQuery port
+- [Brotli mangling lab](brotli-mangle-lab.html) — static dictionary, transforms, and measured JS spelling quirks
+- [Brotli global-mangle playbook](brotli-global-mangle/README.md) — hundred-KB artifacts, reuse / alphabet / color-merge, gzip vs q11 fights
 
 ## Research-to-compiler rule
 
@@ -43,6 +32,5 @@ What the language must state so Closure/Terser cannot uniquely guess it:
 5. Measure raw, gzip-9, and Brotli-11; record compilation/runtime cost.
 6. Keep a regression or ablation even when the idea is neutral or loses.
 
-An idea seen in Closure/Terser/Oxc or in a small corpus is evidence that a pattern
-matters, not a universal rule or proof that the same spelling wins under
-LilScript's configured objective. Exact complete-artifact scoring remains final.
+An idea seen in Closure/Terser/Oxc is evidence that a pattern matters, not proof that
+the same spelling wins under LilScript’s Brotli-default objective.

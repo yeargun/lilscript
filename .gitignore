@@ -25,7 +25,6 @@
 /web/node_modules/
 /tooling/lilpack/node_modules/
 /web/dist/
-/web/.wrangler/
 /vscode-extension/node_modules/
 /vscode-extension/extension.js
 /vscode-extension/*.vsix
@@ -37,9 +36,3 @@
 /benchmarks/popular/ports/jquery/*.raw.js
 /benchmarks/popular/ports/jquery/*.bak
 /benchmarks/popular/ports/build/
-
-# Isolated agent worktrees created by Claude Code
-.claude/worktrees/
-
-# Python bytecode from finer/tools
-__pycache__/

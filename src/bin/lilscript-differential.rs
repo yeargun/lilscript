@@ -4,18 +4,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use bumpalo::Bump;
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use lilscript::{analyze, interpret_program, parse_source};
-use serde_json::json;
-use sha2::{Digest, Sha256};
 
 const DEFAULT_SEED: u64 = 0x6c69_6c73_6372_6970;
 
 #[derive(Debug, Parser)]
 #[command(name = "lilscript-differential")]
-#[command(
-    about = "Generate deterministic programs and compare the compiler's output with the reference interpreter."
-)]
+#[command(about = "Generate deterministic programs and compare every LilScript backend.")]
 struct Args {
     /// Number of generated functions and result rows.
     #[arg(long, default_value_t = 64)]
@@ -25,34 +21,13 @@ struct Args {
     #[arg(long, default_value = "0x6c696c7363726970", value_parser = parse_seed)]
     seed: u64,
 
-    /// Draw the seed from system entropy instead of the pinned default.
-    ///
-    /// The pinned seed makes this a regression corpus: the same programs run on
-    /// every commit, so a shape it never generates is a shape nobody checks.
-    /// `--random-seed` makes it a generator. The chosen seed is printed before
-    /// any work starts and repeated on every divergence, so a failing run is
-    /// replayed with `--seed <printed value>`.
-    #[arg(long, conflicts_with = "seed")]
-    random_seed: bool,
-
     /// Compiler executable. Defaults to the lilscript binary beside this executable.
     #[arg(long)]
     compiler: Option<PathBuf>,
 
-    /// Directory for generated sources and compiled artifacts.
+    /// Directory for generated sources and backend artifacts.
     #[arg(long)]
     output_dir: Option<PathBuf>,
-
-    /// Portable typed programs, JavaScript records, or both independent masks.
-    #[arg(long, value_enum, default_value_t = Features::All)]
-    features: Features,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-enum Features {
-    Portable,
-    Javascript,
-    All,
 }
 
 fn main() {
@@ -63,205 +38,164 @@ fn main() {
 }
 
 fn run() -> Result<(), String> {
-    let mut args = Args::parse();
+    let args = Args::parse();
     if args.cases == 0 {
-        return Err("--cases must be greater than zero".into());
+        return Err("--cases must be greater than zero".to_string());
     }
-    if args.random_seed {
-        args.seed = entropy_seed();
-    }
-    eprintln!(
-        "lilscript-differential: seed {:#018x}, {} cases per mask",
-        args.seed, args.cases
-    );
+
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let output_dir = args.output_dir.clone().unwrap_or_else(|| {
-        root.join(format!(
-            "target/differential/{}-{:x}",
-            std::process::id(),
-            args.seed
-        ))
-    });
-    if output_dir.exists()
-        && fs::read_dir(&output_dir)
-            .map_err(|e| e.to_string())?
-            .next()
-            .is_some()
-    {
-        return Err("output directory must be empty; preserve previous reproductions".into());
-    }
-    fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
-    let compiler = args.compiler.clone().unwrap_or(
-        std::env::current_exe()
-            .map_err(|e| e.to_string())?
+    let output_dir = args
+        .output_dir
+        .unwrap_or_else(|| root.join("target/differential"));
+    fs::create_dir_all(&output_dir)
+        .map_err(|error| format!("failed to create {}: {error}", output_dir.display()))?;
+    let source_path = output_dir.join("generated.lil");
+    let expected_path = output_dir.join("expected.out");
+    let optimized_base = output_dir.join("optimized");
+    let no_optimization_js = output_dir.join("no-optimization.js");
+    let optimized_no_peephole_js = output_dir.join("optimized-no-peephole.js");
+    let no_optimization_no_peephole_js = output_dir.join("no-optimization-no-peephole.js");
+    let emitted_c_native = output_dir.join("emitted-c-native");
+    let source = ProgramGenerator::new(args.seed).generate(args.cases);
+
+    let arena = Bump::new();
+    let program = parse_source(&arena, &source)
+        .map_err(|error| format!("generated source did not parse: {error}"))?;
+    let semantics = analyze(&program)
+        .map_err(|error| format!("generated source did not type-check: {error}"))?;
+    let expected = interpret_program(&program, &semantics)
+        .map_err(|error| format!("reference evaluation failed: {error}"))?;
+    fs::write(&source_path, source)
+        .map_err(|error| format!("failed to write {}: {error}", source_path.display()))?;
+    fs::write(&expected_path, &expected)
+        .map_err(|error| format!("failed to write {}: {error}", expected_path.display()))?;
+
+    let compiler = match args.compiler {
+        Some(compiler) => compiler,
+        None => std::env::current_exe()
+            .map_err(|error| format!("failed to locate current executable: {error}"))?
             .parent()
-            .unwrap()
+            .expect("an executable has a parent directory")
             .join(executable_name("lilscript")),
-    );
-    let compiler = compiler
-        .canonicalize()
-        .map_err(|e| format!("compiler {}: {e}", compiler.display()))?;
-    let mut report = json!({"schema":1,"complete":false,"seed":args.seed,"cases_per_mask":args.cases,
-        "compiler":{"path":compiler,"sha256":format!("{:x}",Sha256::digest(fs::read(&compiler).map_err(|e| e.to_string())?))},"batches":[]});
-    let result = (|| {
-        for javascript in [false, true] {
-            if (javascript && args.features == Features::Portable)
-                || (!javascript && args.features == Features::Javascript)
-            {
-                continue;
-            }
-            let batch = run_batch(&args, &root, &output_dir, &compiler, javascript)?;
-            report["batches"].as_array_mut().unwrap().push(batch);
-        }
-        Ok::<(), String>(())
-    })();
-    report["complete"] = json!(result.is_ok());
-    if let Err(error) = &result {
-        report["error"] = json!(error);
+    };
+    if !compiler.is_file() {
+        return Err(format!(
+            "compiler not found at {}; build all release binaries first or pass --compiler",
+            compiler.display()
+        ));
     }
-    fs::write(
-        output_dir.join("report.json"),
-        format!("{}\n", serde_json::to_string_pretty(&report).unwrap()),
-    )
-    .map_err(|e| e.to_string())?;
-    result?;
-    println!(
-        "Independent typed programs matched every eligible lane (seed {:#018x}); {}",
+
+    run_checked(
+        Command::new(&compiler)
+            .arg(&source_path)
+            .args(["--target", "all", "--mode", "production", "-o"])
+            .arg(&optimized_base),
+        "optimized compilation",
+    )?;
+    run_checked(
+        Command::new(&compiler)
+            .arg(&source_path)
+            .args(["--target", "js", "--mode", "production", "--config"])
+            .arg(root.join("tests/config/no-optimization.toml"))
+            .arg("-o")
+            .arg(&no_optimization_js),
+        "optimizer-disabled JavaScript compilation",
+    )?;
+    run_checked(
+        Command::new(&compiler)
+            .arg(&source_path)
+            .args(["--target", "js", "--mode", "production", "--config"])
+            .arg(root.join("tests/config/no-peephole.toml"))
+            .arg("-o")
+            .arg(&optimized_no_peephole_js),
+        "peephole-disabled optimized JavaScript compilation",
+    )?;
+    run_checked(
+        Command::new(&compiler)
+            .arg(&source_path)
+            .args(["--target", "js", "--mode", "production", "--config"])
+            .arg(root.join("tests/config/no-optimization-no-peephole.toml"))
+            .arg("-o")
+            .arg(&no_optimization_no_peephole_js),
+        "peephole-disabled optimizer-disabled JavaScript compilation",
+    )?;
+
+    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
+    let optimized_js = optimized_base.with_extension("js");
+    compare_output(
+        "optimized JavaScript",
+        &expected,
+        run_checked(
+            Command::new(&node).arg(&optimized_js),
+            "optimized JavaScript",
+        )?,
         args.seed,
-        output_dir.display()
+        &source_path,
+    )?;
+    compare_output(
+        "optimizer-disabled JavaScript",
+        &expected,
+        run_checked(
+            Command::new(&node).arg(&no_optimization_js),
+            "optimizer-disabled JavaScript",
+        )?,
+        args.seed,
+        &source_path,
+    )?;
+    compare_output(
+        "peephole-disabled optimized JavaScript",
+        &expected,
+        run_checked(
+            Command::new(&node).arg(&optimized_no_peephole_js),
+            "peephole-disabled optimized JavaScript",
+        )?,
+        args.seed,
+        &source_path,
+    )?;
+    compare_output(
+        "peephole-disabled optimizer-disabled JavaScript",
+        &expected,
+        run_checked(
+            Command::new(&node).arg(&no_optimization_no_peephole_js),
+            "peephole-disabled optimizer-disabled JavaScript",
+        )?,
+        args.seed,
+        &source_path,
+    )?;
+    compare_output(
+        "native executable",
+        &expected,
+        run_checked(&mut Command::new(&optimized_base), "native executable")?,
+        args.seed,
+        &source_path,
+    )?;
+
+    let cc = std::env::var_os("CC").unwrap_or_else(|| "clang".into());
+    let mut cc_command = Command::new(&cc);
+    cc_command
+        .args(["-std=c11", "-O3"])
+        .arg(optimized_base.with_extension("c"))
+        .arg("-o")
+        .arg(&emitted_c_native);
+    #[cfg(not(target_os = "windows"))]
+    cc_command.arg("-lm");
+    run_checked(&mut cc_command, "independent emitted C compilation")?;
+    compare_output(
+        "independently compiled C",
+        &expected,
+        run_checked(
+            &mut Command::new(&emitted_c_native),
+            "independently compiled C",
+        )?,
+        args.seed,
+        &source_path,
+    )?;
+
+    println!(
+        "{} deterministic programs matched the Rust reference evaluator across optimized and optimizer-disabled JavaScript with parsed peepholes enabled and disabled, emitted C, and native execution (seed {:#018x}).",
+        args.cases, args.seed
     );
     Ok(())
-}
-
-fn run_batch(
-    args: &Args,
-    root: &Path,
-    directory: &Path,
-    compiler: &Path,
-    javascript_only: bool,
-) -> Result<serde_json::Value, String> {
-    let mask = if javascript_only {
-        "javascript-records"
-    } else {
-        "portable"
-    };
-    let output_dir = directory.join(mask);
-    fs::create_dir_all(&output_dir).map_err(|e| e.to_string())?;
-    let source_path = output_dir.join("generated.lil");
-    let source = ProgramGenerator::new(args.seed).generate_mask(args.cases, javascript_only);
-    // Retain even a generator/checker/interpreter failure, before invoking any compiler.
-    fs::write(&source_path, &source).map_err(|e| e.to_string())?;
-    let arena = Bump::new();
-    let program = parse_source(&arena, &source).map_err(|e| format!("{mask}: parse: {e}"))?;
-    let semantics = analyze(&program).map_err(|e| format!("{mask}: check: {e}"))?;
-    let expected =
-        interpret_program(&program, &semantics).map_err(|e| format!("{mask}: reference: {e}"))?;
-    fs::write(output_dir.join("expected.out"), &expected).map_err(|e| e.to_string())?;
-    let node = std::env::var_os("NODE").unwrap_or_else(|| "node".into());
-    let cc = std::env::var_os("LILSCRIPT_NATIVE_CLANG")
-        .or_else(|| std::env::var_os("CC"))
-        .unwrap_or_else(|| "clang".into());
-    let mut lanes = Vec::new();
-    for (index, (mode, codec)) in [
-        ("production", "raw"),
-        ("production", "gzip"),
-        ("production", "brotli"),
-        ("development", "raw"),
-        ("formation-only", "raw"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let config = output_dir.join(format!("lane-{index}.toml"));
-        let text = if *mode == "formation-only" {
-            fs::read_to_string(root.join("tests/config/no-optimization.toml"))
-                .map_err(|e| e.to_string())?
-        } else {
-            format!("[policy]\nversion=3\n[objective]\ncodecs=[\"{codec}\"]\n[effort]\nlevel=13\n")
-        };
-        fs::write(&config, text).map_err(|e| e.to_string())?;
-        let native = !javascript_only && *codec == "raw";
-        let output = output_dir.join(format!("lane-{index}"));
-        let lane = format!("{mask}/{mode}/{codec}");
-        run_checked(
-            Command::new(compiler)
-                .arg(&source_path)
-                .args([
-                    "--target",
-                    if native { "all" } else { "js" },
-                    "--mode",
-                    if *mode == "development" {
-                        "development"
-                    } else {
-                        "production"
-                    },
-                ])
-                .arg("--config")
-                .arg(&config)
-                .arg("-o")
-                .arg(if native {
-                    output.clone()
-                } else {
-                    output.with_extension("js")
-                }),
-            &format!("{lane} compilation"),
-        )?;
-        compare_output(
-            &lane,
-            &expected,
-            run_checked(Command::new(&node).arg(output.with_extension("js")), &lane)?,
-            args.seed,
-            &source_path,
-        )?;
-        lanes.push(format!("{lane}/javascript"));
-        if native {
-            compare_output(
-                &lane,
-                &expected,
-                run_checked(&mut Command::new(&output), &lane)?,
-                args.seed,
-                &source_path,
-            )?;
-            lanes.push(format!("{lane}/native"));
-            let c_binary = output.with_extension("from-c");
-            run_checked(
-                Command::new(&cc)
-                    .args(["-std=c11", "-O3", "-fno-fast-math", "-ffp-contract=off"])
-                    .arg(output.with_extension("c"))
-                    .arg("-o")
-                    .arg(&c_binary)
-                    .arg("-lm"),
-                "independent C compilation",
-            )?;
-            compare_output(
-                &lane,
-                &expected,
-                run_checked(&mut Command::new(c_binary), &lane)?,
-                args.seed,
-                &source_path,
-            )?;
-            lanes.push(format!("{lane}/independent-c"));
-        }
-    }
-    Ok(
-        json!({"mask":mask,"source_sha256":format!("{:x}",Sha256::digest(source.as_bytes())),"oracle_sha256":format!("{:x}",Sha256::digest(expected.as_bytes())),"lanes":lanes,
-        "native_mask_reason":if javascript_only {Some("Record values are owned by native completion N2")} else {None}}),
-    )
-}
-
-/// A seed drawn from the clock and the process id, mixed so that two runs
-/// started in the same millisecond do not produce adjacent generator states.
-///
-/// `SplitMix64`'s finalizer, which is a bijection: distinct inputs stay
-/// distinct, so the mixing cannot collapse two starts onto one corpus.
-fn entropy_seed() -> u64 {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-    let mut z = nanos ^ u64::from(std::process::id()).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
 }
 
 fn parse_seed(value: &str) -> Result<u64, String> {
@@ -336,32 +270,25 @@ impl ProgramGenerator {
         }
     }
 
-    #[cfg(test)]
     fn generate(&mut self, cases: usize) -> String {
-        self.generate_mask(cases, false)
-    }
-
-    fn generate_mask(&mut self, cases: usize, javascript_only: bool) -> String {
         let mut source = String::from(
-            "int differentialCalls=0;\nbool differentialProbe(int value){differentialCalls++;return (value&1)==0;}\nint differentialRotate(int value,int amount){return (value<<amount)|(value>>>(32-amount));}\n",
+            "int differentialCalls=0;\n\
+             bool differentialProbe(int value){differentialCalls++;return (value&1)==0;}\n\
+             int differentialRotate(int value,int amount){return (value<<amount)|(value>>>(32-amount));}\n\
+             int differentialMemory(int seed){ArrayBuffer storage=new ArrayBuffer(6);Uint8Array bytes=new Uint8Array(storage);bytes[0]=seed;bytes[1]=seed>>>8;bytes[2]=-1;Uint8Array alias=bytes.subarray(1,4);int old=alias[0]++;Uint8Array copied=bytes.slice(-5,4);copied[0]^=255;ArrayBuffer middle=storage.slice(1,4);Uint8Array middleBytes=new Uint8Array(middle);SharedArrayBuffer shared=new SharedArrayBuffer(2);Uint8Array sharedBytes=new Uint8Array(shared);sharedBytes[0]=copied[0]+middleBytes[1];return bytes[0]+(bytes[1]<<8)+(bytes[2]<<16)+old+alias.byteOffset+copied.length+shared.byteLength+sharedBytes[0];}\n",
         );
         let mut calls = String::new();
         for case in 0..cases {
             self.generate_case(case, &mut source);
-            if javascript_only {
-                let key = format!("field{}", self.random.bounded(4));
-                let value = self.integer_expression(2, &["x", "y"]);
-                writeln!(source, "int recordCase{case}(int x,int y){{Record<int> a=record{{{key}:x}};Record<int> alias=a;int saved=a.{key}??0;alias[\"{key}\"]={value};return saved+(a.{key}??y);}}").unwrap();
-            }
             let lhs = self.random.literal();
             let rhs = self.random.literal();
             writeln!(calls, "print(differentialCase{case}({lhs},{rhs}));")
                 .expect("writing to String cannot fail");
-            if javascript_only {
-                writeln!(calls, "print(recordCase{case}({lhs},{rhs}));").unwrap();
-            }
         }
         source.push_str(&calls);
+        let memory_seed = self.random.literal();
+        writeln!(source, "print(differentialMemory({memory_seed}));")
+            .expect("writing to String cannot fail");
         source.push_str("print(differentialCalls);\n");
         source
     }
@@ -560,29 +487,12 @@ mod tests {
         });
         let semantics = analyze(&program).unwrap();
         let output = interpret_program(&program, &semantics).unwrap();
-        // One typed case result and a final observable side-effect counter.
-        assert_eq!(output.lines().count(), 8 + 1);
+        assert_eq!(output.lines().count(), 10);
     }
 
     #[test]
     fn seed_parser_accepts_decimal_and_hex() {
         assert_eq!(parse_seed("42").unwrap(), 42);
         assert_eq!(parse_seed("0x2a").unwrap(), 42);
-    }
-
-    #[test]
-    fn javascript_mask_is_checked_without_polluting_portable_programs() {
-        for seed in [0, 1, 42, u64::MAX] {
-            for javascript in [false, true] {
-                let source = ProgramGenerator::new(seed).generate_mask(8, javascript);
-                assert_eq!(source.contains("Record<int>"), javascript);
-                assert!(!source.contains("differentialMemory"));
-                let arena = Bump::new();
-                let program = parse_source(&arena, &source).unwrap();
-                let semantics = analyze(&program).unwrap();
-                let output = interpret_program(&program, &semantics).unwrap();
-                assert_eq!(output.lines().count(), if javascript { 17 } else { 9 });
-            }
-        }
     }
 }

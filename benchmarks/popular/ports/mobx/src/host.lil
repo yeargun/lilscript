@@ -420,10 +420,10 @@ export bool isGenerator(JsValue obj) {
   if (!constructor.truthy()) {
     return false;
   }
-  if (JS.strictEqual(constructor["name"], "GeneratorFunction")) {
+  if (toStr(constructor["name"]) == "GeneratorFunction") {
     return true;
   }
-  if (JS.strictEqual(constructor["displayName"], "GeneratorFunction")) {
+  if (toStr(constructor["displayName"]) == "GeneratorFunction") {
     return true;
   }
   return false;
@@ -450,14 +450,14 @@ export bool isES6Map(JsValue thing) {
   if (JS.isNullish(thing)) {
     return false;
   }
-  return JS.strictEqual(JS.call(gObject()["prototype"]["toString"], thing), "[object Map]");
+  return toStr(JS.call(gObject()["prototype"]["toString"], thing)) == "[object Map]";
 }
 
 export bool isES6Set(JsValue thing) {
   if (JS.isNullish(thing)) {
     return false;
   }
-  return JS.strictEqual(JS.call(gObject()["prototype"]["toString"], thing), "[object Set]");
+  return toStr(JS.call(gObject()["prototype"]["toString"], thing)) == "[object Set]";
 }
 
 export bool isPlainES6Map(JsValue thing) {
@@ -468,10 +468,14 @@ export bool isPlainES6Map(JsValue thing) {
 }
 
 export string stringifyKey(JsValue key) {
-  if (JS.typeOf(key) == "symbol") {
+  string t = JS.typeOf(key);
+  if (t == "string") {
+    return toStr(key);
+  }
+  if (t == "symbol") {
     return toStr(JS.invoke(key, "toString"));
   }
-  return toStr(key);
+  return toStr(JS.construct(String, key));
 }
 
 export JsValue toPrimitive(JsValue value) {

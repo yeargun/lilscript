@@ -129,7 +129,8 @@ export JsValue fnProp(JsValue self, JsValue args) {
   return access(self, prop, args[0], args[1], args.length > 1.0, JS.undefined(), false);
 }
 
-export JsValue fnRemoveProp = JS.method1((JsValue self, JsValue nameArg) => {
+export JsValue fnRemoveProp(JsValue nameArg) {
+  JsValue self = this;
   return each(self, (JsValue _i, JsValue el) => {
     JsValue fixed = propFix[nameArg];
     JsValue key = nameArg;
@@ -139,7 +140,7 @@ export JsValue fnRemoveProp = JS.method1((JsValue self, JsValue nameArg) => {
     JS.delete(el, key);
     return JS.undefined();
   });
-});
+}
 
 jQuery["fn"]["prop"] = JS.methodRest(fnProp);
 jQuery["fn"]["removeProp"] = fnRemoveProp;

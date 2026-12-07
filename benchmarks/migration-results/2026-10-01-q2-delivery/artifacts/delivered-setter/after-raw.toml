@@ -1,8 +1,0 @@
-[delivery]
-mode='preserve-modules'
-[optimization]
-preset='maximum'
-[objective]
-codecs='raw'
-[effort]
-level=13

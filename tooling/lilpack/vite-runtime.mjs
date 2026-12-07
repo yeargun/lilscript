@@ -1,31 +1,12 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
-import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
 const options = parseArguments(process.argv.slice(2));
 const vite = await import(pathToFileURL(options.vite).href);
+const plugin = lilscriptPlugin(options);
 
-if (options.command === "preview") {
-  const server = await vite.preview({
-    root: options.root,
-    base: options.base,
-    configFile: false,
-    clearScreen: false,
-    build: {
-      outDir: options.outDir,
-    },
-    preview: {
-      host: options.host,
-      port: options.port,
-      strictPort: true,
-      open: options.open,
-    },
-  });
-  console.log("\n  Lilpack preview server");
-  server.printUrls();
-} else if (options.command === "dev") {
-  const plugin = lilscriptPlugin(options);
+if (options.command === "dev") {
   const server = await vite.createServer({
     root: options.root,
     base: options.base,
@@ -45,7 +26,6 @@ if (options.command === "preview") {
   console.log("\n  Lilpack dev server");
   server.printUrls();
 } else {
-  const plugin = lilscriptPlugin(options);
   await vite.build({
     root: options.root,
     base: options.base,
@@ -76,16 +56,10 @@ function lilscriptPlugin(options) {
   const ownerDependencies = new Map();
   const entryUrl = `/${path.relative(options.root, options.entry).split(path.sep).join("/")}`;
   const entryRequest = options.command === "dev" ? `${entryUrl}?import` : entryUrl;
-  const worker = options.command === "dev" ? createCompilerWorker(options) : null;
 
   return {
     name: "lilpack:lilscript",
     enforce: "pre",
-
-    configureServer(server) {
-      if (!worker) return;
-      server.httpServer?.once("close", () => worker.close());
-    },
 
     transformIndexHtml: {
       order: "pre",
@@ -109,26 +83,17 @@ function lilscriptPlugin(options) {
       },
     },
 
-    async transform(_source, id) {
+    transform(_source, id) {
       const file = cleanModuleId(id);
       if (path.extname(file) !== ".lil") return null;
-
-      if (worker) {
-        const compiled = await worker.compileDev(file);
-        const dependencies = compiled.dependencies.map(normalizeFile);
-        trackDependencies(file, dependencies, ownerDependencies, dependencyOwners);
-        for (const dependency of dependencies) this.addWatchFile(dependency);
-        let { code, map } = extractInlineSourceMap(compiled.code);
-        code = addHotBoundary(code);
-        return { code, map };
-      }
 
       const dependencies = compilerDependencies(file, options);
       trackDependencies(file, dependencies, ownerDependencies, dependencyOwners);
       for (const dependency of dependencies) this.addWatchFile(dependency);
 
-      let { code, map } = compileLilscript(file, options);
-      return { code, map };
+      let code = compileLilscript(file, options);
+      if (options.command === "dev") code = addHotBoundary(code);
+      return { code, map: null };
     },
 
     handleHotUpdate(context) {
@@ -156,143 +121,19 @@ function lilscriptPlugin(options) {
   };
 }
 
-function createCompilerWorker(options) {
-  let child = null;
-  let rl = null;
-  let nextId = 1;
-  let closed = false;
-  const pending = new Map();
-
-  function rejectAll(error) {
-    for (const { reject } of pending.values()) reject(error);
-    pending.clear();
-  }
-
-  function ensureRunning() {
-    if (child && !child.killed) return;
-    child = spawn(options.compiler, ["--server"], {
-      cwd: options.root,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stderr = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-    rl.on("line", (line) => {
-      if (!line.trim()) return;
-      let response;
-      try {
-        response = JSON.parse(line);
-      } catch {
-        return;
-      }
-      const entry = pending.get(response.id);
-      if (!entry) return;
-      pending.delete(response.id);
-      if (response.ok) {
-        entry.resolve(response);
-      } else {
-        entry.reject(new Error((response.error || "Lilscript compilation failed").trim()));
-      }
-    });
-    child.on("error", (error) => {
-      child = null;
-      rl?.close();
-      rl = null;
-      rejectAll(new Error(`failed to run Lilscript server: ${error.message}`));
-    });
-    child.on("exit", (code) => {
-      child = null;
-      rl?.close();
-      rl = null;
-      if (!closed && pending.size > 0) {
-        rejectAll(
-          new Error(
-            (stderr || `Lilscript server exited unexpectedly with status ${code}`).trim(),
-          ),
-        );
-      }
-    });
-  }
-
-  function close() {
-    closed = true;
-    if (!child) return;
-    const proc = child;
-    child = null;
-    rl?.close();
-    rl = null;
-    try {
-      proc.stdin.end('{"op":"shutdown"}\n');
-    } catch {
-      // ignore broken pipe on shutdown
-    }
-    proc.kill("SIGTERM");
-  }
-
-  process.once("exit", close);
-
-  return {
-    compileDev(file) {
-      ensureRunning();
-      const id = nextId++;
-      const payload = JSON.stringify({
-        id,
-        op: "compile_dev",
-        path: file,
-        config: options.config ?? null,
-        source_maps: true,
-      });
-      return new Promise((resolve, reject) => {
-        pending.set(id, { resolve, reject });
-        child.stdin.write(`${payload}\n`, (error) => {
-          if (error) {
-            pending.delete(id);
-            reject(error);
-          }
-        });
-      });
-    },
-    close,
-  };
-}
-
 function compileLilscript(file, options) {
-  const wantMap = options.command === "dev" || options.sourcemap;
-  const args = [
-    "--target",
-    "js-module",
-    "--mode",
-    options.command === "dev" ? "development" : "production",
-    "--delegate-bundling",
-  ];
-  if (options.objective && options.command === "build") {
-    args.push("--objective", options.objective);
-  }
-  if (options.profile && options.command === "build") {
-    args.push("--profile", options.profile);
-  }
-  if (wantMap) {
-    args.push("--source-maps", "inline");
-  }
-  const result = invokeCompiler(file, args, options);
-  return wantMap ? extractInlineSourceMap(result.stdout) : { code: result.stdout, map: null };
-}
-
-function extractInlineSourceMap(output) {
-  const match = output.match(
-    /\r?\n\/\/# sourceMappingURL=data:application\/json(?:;charset=utf-8)?;base64,([A-Za-z0-9+/=]+)\s*$/u,
+  const result = invokeCompiler(
+    file,
+    [
+      "--target",
+      "js-module",
+      "--mode",
+      options.command === "dev" ? "development" : "production",
+      "--delegate-bundling",
+    ],
+    options,
   );
-  if (!match || match.index === undefined) return { code: output, map: null };
-  const code = output.slice(0, match.index);
-  try {
-    const map = JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
-    return { code, map };
-  } catch {
-    return { code: output, map: null };
-  }
+  return result.stdout;
 }
 
 function compilerDependencies(file, options) {
@@ -386,7 +227,7 @@ function parseArguments(argv) {
   let command;
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
-    if (argument === "dev" || argument === "build" || argument === "preview") {
+    if (argument === "dev" || argument === "build") {
       command = argument;
     } else if (["--open", "--sourcemap", "--no-minify"].includes(argument)) {
       flags.add(argument);
@@ -400,25 +241,19 @@ function parseArguments(argv) {
     }
   }
   if (!command) throw new Error("missing Lilpack command");
-  const required =
-    command === "preview"
-      ? ["--root", "--out-dir", "--vite"]
-      : ["--entry", "--root", "--compiler", "--vite"];
-  for (const key of required) {
-    if (!values.has(key)) throw new Error(`missing ${key}`);
+  for (const required of ["--entry", "--root", "--compiler", "--vite"]) {
+    if (!values.has(required)) throw new Error(`missing ${required}`);
   }
   return {
     command,
-    entry: values.has("--entry") ? path.resolve(values.get("--entry")) : null,
+    entry: path.resolve(values.get("--entry")),
     root: path.resolve(values.get("--root")),
-    compiler: values.has("--compiler") ? path.resolve(values.get("--compiler")) : null,
+    compiler: path.resolve(values.get("--compiler")),
     vite: path.resolve(values.get("--vite")),
     config: values.get("--config"),
-    objective: values.get("--objective") ?? null,
-    profile: values.get("--profile") ?? null,
     base: values.get("--base") ?? "/",
     host: values.get("--host") ?? "127.0.0.1",
-    port: Number(values.get("--port") ?? (command === "preview" ? "4173" : "5173")),
+    port: Number(values.get("--port") ?? "5173"),
     outDir: values.get("--out-dir"),
     open: flags.has("--open"),
     sourcemap: flags.has("--sourcemap"),

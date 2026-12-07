@@ -62,12 +62,13 @@ JsValue addClassOne(JsValue el, JsValue classNames) {
   return JS.undefined();
 }
 
-JsValue addClassImpl(JsValue self, JsValue value) {
+export JsValue addClass(JsValue value) {
+  JsValue self = this;
   if (isFunction(value)) {
     return each(self, (JsValue j, JsValue el) => {
       JsValue computed = JS.call(value, el, j, getClass(el));
       JsValue single = wrap(el);
-      addClassImpl(single, computed);
+      JS.call(addClass, single, computed);
       return JS.undefined();
     });
   }
@@ -81,8 +82,6 @@ JsValue addClassImpl(JsValue self, JsValue value) {
   }
   return self;
 }
-
-export JsValue addClass = JS.method1(addClassImpl);
 
 JsValue removeClassOne(JsValue el, JsValue classNames) {
   string curValue = getClass(el);
@@ -172,7 +171,7 @@ export JsValue toggleClass(JsValue self, JsValue value, JsValue stateVal) {
       float len = classNames.length;
       for (; i < len; i++) {
         string className = JS.string(classNames[i]);
-        bool has = hasClassImpl(single, className).truthy();
+        bool has = JS.call(hasClass, single, className).truthy();
         if (has) {
           removeClassImpl(single, className, 1.0);
         } else {
@@ -186,7 +185,8 @@ export JsValue toggleClass(JsValue self, JsValue value, JsValue stateVal) {
   });
 }
 
-JsValue hasClassImpl(JsValue self, JsValue selectorValue) {
+JsValue hasClass(JsValue selectorValue) {
+  JsValue self = this;
   string className = " " + JS.string(selectorValue) + " ";
   float i = 0.0;
   float len = self.length;
@@ -202,15 +202,17 @@ JsValue hasClassImpl(JsValue self, JsValue selectorValue) {
   return false;
 }
 
-JsValue hasClass = JS.method1(hasClassImpl);
-
-JsValue fnRemoveClass = JS.methodRest((JsValue self, JsValue args) => {
+JsValue fnRemoveClass() {
+  JsValue self = this;
+  JsValue args = arguments;
   return removeClassImpl(self, args[0], args.length);
-});
+}
 
-JsValue fnToggleClass = JS.methodRest((JsValue self, JsValue args) => {
+JsValue fnToggleClass() {
+  JsValue self = this;
+  JsValue args = arguments;
   return toggleClass(self, args[0], args[1]);
-});
+}
 
 JsValue fn = jQuery["fn"];
 fn["addClass"] = addClass;

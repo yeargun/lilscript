@@ -1,8 +1,0 @@
-import {
-  escapeHtml as interpolateEscapeHtml,
-  toDisplayString as interpolateToDisplayString
-} from "../../package/shared.lil";
-
-export string ssrInterpolate(JsValue value) {
-  return interpolateEscapeHtml(interpolateToDisplayString(value));
-}

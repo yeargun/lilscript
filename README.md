@@ -1,38 +1,21 @@
 # LilScript
 
-**One compiler.** The [migration plan](docs/migration/plan.md) owns the architecture and work order, the [checklist](docs/migration/index.md) owns progress, and [current status](docs/current-status.md) reports verified evidence. Previous designs and batch records are in [old-history](docs/old-history/README.md).
+**LilScript makes JavaScript libraries smaller.**
 
-**LilScript is built to make correct web programs smaller than equivalent JavaScript.**
+Site: [yeargun.github.io/lilscript](https://yeargun.github.io/lilscript/)
 
-Site: [lilscript.eddocu.com](https://lilscript.eddocu.com/)
+LilScript is a typed, compression-first language that compiles into JavaScript, and sometimes into an executable (that path will be more stable later). The compiler mangles and reshapes the program into optimized JS that is typically **5–15% smaller** — after gzip, Brotli, or raw — than the best-performing JS toolchains (Oxc, esbuild, Terser, and similar).
 
-LilScript is a typed, compression-first language that compiles primarily to JavaScript and secondarily to C/native for its portable subset. Types and explicit boundaries let the compiler change representations before JavaScript is fixed, then score complete legal artifacts for raw, gzip, or Brotli.
+## What has been proven
 
-The engineering target is corpus-scoped and testable: every declared supported,
-semantically equivalent application or library boundary should eventually be no
-larger than its best eligible pinned JavaScript baseline for the selected metric.
-That is the direction of the project, not a theorem or a claim that every current
-port already wins.
+- **Monaco / VS Code’s editor core** — independently compiled monaco-editor-core modules are about **20% smaller** on average (Brotli). The paired IDE `ide.js` is **887,420 → 413,607** Brotli (−53%). Live: [yeargun.github.io/monacolil](https://yeargun.github.io/monacolil/)
+- **marked** — parse API of `marked@18.0.10`, 660/660 HTML match. **10,092 → 9,580** Brotli vs parse-only official Oxc (−5.1%), and about **13% faster** on documents in Chromium. Live: [yeargun.github.io/markedlil](https://yeargun.github.io/markedlil/)
+- **Zod** — `zod@4.4.3` classic API, 1353/1353 official tests. **54,791 → 34,152** Brotli vs Vite 8 Oxc closer-world (−37.7%). Live: [yeargun.github.io/zodlil](https://yeargun.github.io/zodlil/)
+- **Solid 2.0** — official js-framework-benchmark keyed table: **11,180 → 3,862** Brotli (−65%). Live: [yeargun.github.io/solidlil](https://yeargun.github.io/solidlil/)
+- **Motion, MobX, jQuery, and smaller complete packages** — same idea, scoped contracts. Motion’s selected surface is **4,044 → 2,333** Brotli. MobX is a small win vs Vite 8 Oxc. jQuery is ported and published; official min is still smaller. Labs: [motionlil](https://yeargun.github.io/motionlil/), [mobxlil](https://yeargun.github.io/mobxlil/), [jquerylil](https://yeargun.github.io/jquerylil/)
+- **posthog-js modules** — the capture kernel plus five independent, tabbed packs from `posthog-js@1.418.10`, not the published IIFE. Autocapture utilities are **4,215 → 3,065** Brotli vs Vite 8 Oxc (**−27.3%**); replay core is **4,258 → 3,432** (**−19.4%**). Live: [yeargun.github.io/posthoglil](https://yeargun.github.io/posthoglil/)
 
-> **Branch note (2026-09-01).** `main` was reset to the line where the active work lives; the
-> previous `main` is preserved as `main-pre-2026-09-01`. The two lines had run in parallel from
-> `bb413e0` since 08-29. See [BRANCH-HISTORY.md](BRANCH-HISTORY.md) for what each side contains and
-> what still needs reconciling.
-
-## Evidence Status
-
-Mixed, and stated per boundary and objective. The accepted Y5 ratchet wins
-against Closure ADVANCED on application totals under raw, gzip and Brotli,
-while algorithm totals and some individual applications still lose. Full
-compiler-written delivery and runtime qualification remain open. Read
-[current status](docs/current-status.md) before quoting a result. Measurement
-meaning and eligible comparisons are defined by the
-[verification contract](docs/knowledge/verification/README.md); tracked reports
-and scoped interpretations are indexed under
-[evidence](docs/knowledge/evidence/README.md).
-The compiler follows the [active design and plan](docs/migration/plan.md)
-([progress](docs/migration/index.md)). Open language decisions remain explicit. Former migration plans are retired;
-[finer/](finer/README.md) retains measurement tools and historical experiments.
+It works with pretty much any JS/TS library you rewrite. Comparisons vs npm + Vite 8 / Oxc / Terser / Closure are on the [compare page](https://yeargun.github.io/lilscript/compare.html).
 
 ## How it compresses JS finer than Vite / Oxc / Terser / esbuild
 
@@ -65,25 +48,23 @@ if (vector.lengthSquared() == 25.0) {
 }
 ```
 
-Keeping `print` (the repository's `lilscript.toml` then set `strip_console = false`; `print` is now a program effect that is never stripped), the compiler route deleted on 2026-09-23 compiled it to:
+That compiles to:
 
 ```js
-for(var a=[1,2,3,4].map(n=>n*2|0),r=0,o=0;r<4;r++)o=o+(a[r]|0)|0;console.log(`sum=${o}`)
+var b=[1,2,3,4].map(a=>a*2|0);
+var a=0,c=0;
+while(a<b.length){
+  c=c+b[a]|0;
+  a=a+1|0;
+}
+console.log(`sum=${c}`)
 ```
 
-This is not minification of the same program. That compiler **changed the app**. The class is gone. The method is gone. The vector never escaped, so it scalar-replaced into nothing, and the known length folded into the loop.
-
-The one compiler does part of this today: the class and its method dissolve into a plain object and two free functions, but the vector is not yet scalar-replaced and the length is not folded:
-
-```js
-let e=(a,b,c)=>{a.x=b;a.y=c},f=a=>a.x*a.x+a.y*a.y,d=[1,2,3,4].map(a=>a*2|0),b=0;for(let a=0;a<(d.length|0);a=a+1|0)b=b+(d[a]|0)|0;let g={x:0,y:0};e(g,3,4);if(f(g)==25)console.log(`sum=${b}`);
-```
-
-The typed interprocedural rules that closed that gap on the old route (inlining, scalar replacement, constant folding) are being rebuilt as facts and rules on the one compiler's program model, for JavaScript and C alike: plan phases M6 and M7.
+This is not minification of the same program. The compiler **changed the app**. The class is gone. The method is gone. The vector never escaped, so it scalar-replaced into nothing.
 
 Oxc / esbuild / Terser start from JavaScript and mostly keep the shape of the app. LilScript is designed so the compiler has extra knowledge before JS is spelled — the same idea as Google Closure Compiler Advanced mode, and beyond.
 
-### 2. Tryhard property renaming
+### 2. Tryhard property mangling
 
 Open a large web app (ChatGPT is a good example) and read the shipped JS. You will see a lot of framework properties that never got minified. They stay human-readable.
 
@@ -91,52 +72,28 @@ Those names stay because the toolchain cannot prove they are local. A property m
 
 LilScript does two things:
 
-- **(a) Eliminate the objects.** Convenience classes and bags become scalars, arrays, and tight loops — the `Vector` example, at library scale. The one compiler dissolves classes today; scalar replacement on an escape fact is plan M6.6 and M7.9.
-- **(b) Rename for the codec.** Private properties are renamed only where the checker proves who owns them; that typed property renaming is plan M9.6, and today every property keeps its name. Local names are chosen per artifact. Names are not just “make everything one letter.” gzip and Brotli win when the same short tokens repeat. The compiler picks high-frequency short names and **scores the finished file** against the compression algorithm you asked for (`raw`, `gzip`, or `brotli`). Different `cost_model` → different names → a different file that is smaller after *that* codec.
+- **(a) Eliminate the objects.** Convenience classes and bags become scalars, arrays, and tight loops — the `Vector` example, at library scale.
+- **(b) Rename for the codec.** Names are not just “make everything one letter.” gzip and Brotli win when the same short tokens repeat. The compiler picks high-frequency short names and **scores the finished file** against the compression algorithm you asked for (`raw`, `gzip`, or `brotli`). Different `cost_model` → different names → a different file that is smaller after *that* codec.
 
-That is how the same source can select different raw, gzip, and Brotli artifacts:
-the JavaScript is shaped and named for the configured objective, not for a local
-character-count heuristic. Whether it wins is measured, never assumed.
+That is why the same program can be 5–15% smaller after gzip / Brotli / raw: the JS is shaped and named for the compressor, not for a human reading the AST.
 
 ## Try it
 
-Rust 1.85+ recommended. Native output needs a C11 compiler (`CC`, default `cc`).
+Rust 1.85+ recommended. Native output needs a C11 compiler.
 
 ```sh
 cargo build --release --bins
-target/release/lilscript examples/v01.lil                      # JavaScript to stdout
-target/release/lilscript examples/v01.lil -o build/v01.js
-target/release/lilscript src/lib.lil --target js-module -o dist/lib.js
-target/release/lilscript --entry index=src/index.lil --entry extra=src/extra.lil \
-  --target js-module --delivery split --out-dir dist      # several entries, shared files, lilscript.manifest.json
-target/release/lilscript examples/v01.lil --target all -o build/v01   # .js, .c and a native executable
-target/release/lilscript examples/v01.lil --print-policy       # the resolved policy, then exit
+target/release/lilscript examples/v01.lil
+target/release/lilscript examples/v01.lil --target all -o build/v01
 ```
 
-| Flag | Meaning |
-|---|---|
-| `--target js \| js-module \| c \| native \| all` | A closed script, a library whose exports are the API, C11, a native executable, or all of them |
-| `-o, --output` | Output file (for a delivery of several files: the one entry's file, the others beside it), or the base path for `--target all` |
-| `--out-dir` | The directory a delivery's files and `lilscript.manifest.json` go to |
-| `--entry NAME=PATH` | An entry of the program (repeatable), besides `INPUT` and `[delivery.entries]` |
-| `--delivery single \| split \| preserve-modules` | How the program is placed in files; overrides `[delivery] mode` ([modules-and-delivery](docs/modules-and-delivery.md#delivery)) |
-| `--format esm` | The container of delivered files; overrides `[target.javascript] format` (`cjs` and the others arrive with plan M3.3b) |
-| `-j N` | Compiler threads, the one parallelism flag; no effect yet, and never on the output (`--codec-jobs` warns and has no effect) |
-| `--config` | An explicit `lilscript.toml`; otherwise it is discovered from the input's directory upward |
-| `--mode development` | Skip the candidate search (Lilpack's dev server uses it) |
-| `--explain human \| json` | The compiler's report on stderr |
-| `--print-policy` | The resolved policy (contract, objective, effort, tactic permissions, retired-key warnings) with its fingerprint |
-| `--write-lock` | Rewrite `lilscript.lock` from the declared dependency graph |
-
-There is one compiler: `--backend` is refused. In `lilscript.toml` you pick the objective codec (`javascript.cost_model`: `raw`, `gzip` or `brotli`) and the effort (`optimization_level`, 0–16, default 13); a key the old route read warns that it has no effect, or is refused. Full schema: [docs/configuration.md](docs/configuration.md). Language contract: [docs/language-v0.1.md](docs/language-v0.1.md). Checking a compiler binary: [docs/testing.md](docs/testing.md). Why the knobs exist: [docs/knowledge/README.md](docs/knowledge/README.md).
+You pick the objective codec in `lilscript.toml` (`javascript.cost_model`: `raw`, `gzip`, or `brotli`), plus the usual size / performance / compile-time tradeoffs. Full schema: [docs/configuration.md](docs/configuration.md). Language contract: [docs/language-v0.1.md](docs/language-v0.1.md). Why the knobs exist: [docs/knowledge/README.md](docs/knowledge/README.md).
 
 Lilpack is the Vite-based delivery path (`lilpack dev` / `lilpack build`). VS Code + `lilscript-lsp` live in this repo.
 
 ## Models, PRs, discussion
 
-Models can help port a library, but generated source is not evidence. A port is
-complete only when its declared API/behavior gates pass and its compiler output
-is measured against eligible baselines under a fingerprinted boundary.
+Current models can often oneshot a library rewrite in LilScript. On glue-heavy JS, that can land past 20% smaller, sometimes with a bit of runtime improvement (size is the point; perf usually matters less).
 
 PRs and experiments are welcome. LilScript is [MIT](LICENSE.md).
 

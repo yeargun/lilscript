@@ -1,1 +1,0 @@
-export bool same(Map<string,int> values,string a,string b){return values.get(a)==values.get(b);}

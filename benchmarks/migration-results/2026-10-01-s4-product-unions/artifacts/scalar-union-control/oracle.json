@@ -1,8 +1,0 @@
-{
-  "exercise": "console.log(JSON.stringify([m.size('abc'),m.size(7)]));",
-  "expected": [
-    3,
-    8
-  ],
-  "setup": ""
-}

@@ -1,2 +1,0 @@
-import {compile} from "./compiler-ssr.lil";
-export {compile};

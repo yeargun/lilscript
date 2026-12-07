@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="LilScript is a typed language that compiles to JavaScript. Compare current library bundles with minified originals under independent raw, gzip and Brotli objectives, with tests and build times."
+      content="LilScript is a typed language that compiles to mangled, codec-scored JavaScript. Across the 15 currently comparable project rows, the median result is 7.7% smaller with gzip and 7.5% smaller with Brotli."
     />
     <title>LilScript — compiles to smaller JavaScript</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -57,12 +57,37 @@
             ></a>
           </div>
         </div>
-        <aside class="landing-aside" aria-label="Language and measurements">
-          <p>Typed source, explicit host boundaries, and compression-aware JavaScript delivery.</p>
+        <aside class="landing-aside" aria-label="What the names mean">
+          <p>
+            A successor to Google Closure Compiler Advanced mode — the closed
+            world, the property work — without a Java toolchain, and with a
+            compile loop that is meant to sit next to Vite.
+          </p>
           <dl>
-            <div><dt>LilScript</dt><dd>The language, type checker, optimizer and backends. Source files use <code>.lil</code>.</dd></div>
-            <div><dt><a href="/delivery.html">Lilpack</a></dt><dd>Vite integration for development reloads and production delivery, including mixed JavaScript and TypeScript graphs.</dd></div>
-            <div><dt>Current measurements</dt><dd>Each independently targeted build is compared with its minified original. <a href="/compare.html">Inspect raw, gzip, Brotli and build times.</a></dd></div>
+            <div>
+              <dt>LilScript</dt>
+              <dd>
+                The language, types, optimizer, and JavaScript (or native)
+                backends. Source of truth is <code>.lil</code>.
+              </dd>
+            </div>
+            <div>
+              <dt><a href="/delivery.html">Lilpack</a></dt>
+              <dd>
+                Compiles <code>.lil</code> modules through Vite 8. HMR, mixed
+                JS/TS graphs, production hashes. Not a second minifier.
+              </dd>
+            </div>
+            <div>
+              <dt>Measured median</dt>
+              <dd>
+                Across the 15 currently comparable project rows, with one vote
+                per project: <strong>7.7%</strong> smaller under gzip-9 and
+                <strong>7.5%</strong> smaller under Brotli-11. The Zod card is
+                visible but excluded while its package-surface size lane is
+                rebuilt.
+              </dd>
+            </div>
           </dl>
         </aside>
       </section>
@@ -96,91 +121,621 @@ if (vector.lengthSquared() == 25.0) {
 }</code></pre>
         </div>
         <div class="landing-code-col">
-          <header><span>Illustrative JavaScript</span><span>example output</span></header>
-          <pre class="landing-code"><code>let c=a=&gt;a.x*a.x+a.y*a.y,
-    b=[1,2,3,4].map(a=&gt;a*2|0),a=0;
-for(let c=0;c&lt;b.length;c=c+1|0)
-  a=a+(b[c]|0)|0;
-c({x:3,y:4})==25&amp;&amp;console.log(`sum=${a}`);</code></pre>
+          <header><span>Emitted JavaScript</span><span>111 B in the full sample</span></header>
+          <pre class="landing-code"><code>var b=[1,2,3,4].map(a=&gt;a*2|0);
+var a=0,c=0;
+while(a&lt;b.length){
+  c=c+b[a]|0;
+  a=a+1|0;
+}
+console.log(`sum=${c}`)</code></pre>
         </div>
       </section>
 
       <section class="landing-section landing-wrap" aria-labelledby="how-title">
-        <div class="landing-heading"><p class="landing-kicker">01 · How it gets smaller</p><h2 id="how-title">Change the program’s shape. Measure the result.</h2><p>LilScript optimizes a typed program before emitting JavaScript, then scores the complete artifact under the chosen compression objective.</p></div>
+        <div class="landing-heading">
+          <p class="landing-kicker">01 · How it gets smaller</p>
+          <h2 id="how-title">The compiler is allowed to change the shape of the program.</h2>
+          <p>
+            Minifiers rename locals after the objects already exist. LilScript
+            proves what can disappear before JavaScript is spelled — then
+            measures the finished file under the codec you chose.
+          </p>
+        </div>
         <div class="idea-grid">
-          <article><span>Objects</span><h3>Flatten when it is safe</h3><p>Scalar replacement and method devirtualization can remove private allocations and calls. Public objects, observable identity and host-facing contracts constrain these transformations.</p></article>
-          <article><span>Names and data</span><h3>Optimize owned properties</h3><p>The compiler can rename private properties and identifiers, simplify constant tables, and evaluate alternate layouts. Public and external property names retain their JavaScript contract.</p></article>
-          <article><span>Objective</span><h3>Raw, gzip, or Brotli</h3><p><code>objective.codecs</code> selects the measured target. Raw, gzip and Brotli can choose different artifacts. Our comparison rows use an independent compilation for each objective.</p></article>
+          <article>
+            <span>Mangling</span>
+            <h3>Properties, including methods</h3>
+            <p>
+              Owned fields and class methods can be renamed. Host names stay
+              exact. That includes the names that would otherwise sit on a
+              JavaScript prototype — when the type system owns them, they are
+              safe to mangle.
+            </p>
+          </article>
+          <article>
+            <span>Layout</span>
+            <h3>Objects become arrays, or vanish</h3>
+            <p>
+              <code>struct</code> and <code>class</code> are not glue.
+              Non-escaping values scalar-replace into <code>var</code> /
+              <code>let</code>. Values that stay become compact arrays. That
+              helps transfer size, memory, and access cost.
+            </p>
+          </article>
+          <article>
+            <span>Objective</span>
+            <h3>Gzip, Brotli, or raw</h3>
+            <p>
+              <code>javascript.cost_model</code> is the score the search
+              actually uses. A shorter raw spelling can lose under Brotli.
+              Performance is a separate knob: size-first is the default;
+              performance-first keeps hotter shapes.
+            </p>
+          </article>
         </div>
       </section>
 
-      <section class="dark-band" aria-labelledby="monaco-title"><div class="landing-section landing-wrap"><div class="landing-heading"><p class="landing-kicker">02 · Try the libraries</p><h2 id="monaco-title">Working packages. Inspectable comparisons.</h2><p>Open the editor, render mathematics, parse Markdown, validate data or animate a page. Each library’s showcase states its supported surface and links its measured bundles.</p></div><div class="landing-actions"><a class="button" href="https://yeargun.github.io/monacolil/">Open Monaco</a><a class="button" href="https://yeargun.github.io/katexlil/">Open KaTeX</a><a class="button" href="https://yeargun.github.io/motionlil/">Open Motion</a></div></div></section>
+      <section class="dark-band" aria-labelledby="monaco-title">
+        <div class="landing-section landing-wrap">
+          <div class="monaco-feature">
+            <div class="landing-heading">
+              <p class="landing-kicker">02 · Monaco · the VS Code editor</p>
+              <h2 id="monaco-title">
+                The editor that ships in VS Code, rewritten and compiled.
+              </h2>
+              <p>
+                Two production pages. One is npm <code>monaco-editor@0.56</code>.
+                The other is the LilScript editor compiled from
+                <code>entry.lil</code> plus the monaco-editor-core catalog — not
+                monaco with a few files swapped. Microsoft’s TypeScript language
+                service is still on both sides.
+              </p>
+              <div class="landing-actions">
+                <a
+                  class="primary-link"
+                  href="https://yeargun.github.io/monacolil/"
+                  target="_blank"
+                  rel="noopener"
+                  >Open monacolil<i data-lucide="external-link" aria-hidden="true"></i
+                ></a>
+                <a class="secondary-link" href="/compare.html#monaco"
+                  >Notes on this page</a
+                >
+              </div>
+            </div>
+            <div class="monaco-stats" aria-label="Monaco Brotli sizes">
+              <div>
+                <small>npm ide.js · Brotli</small>
+                <b>887,420 B</b>
+              </div>
+              <div class="win">
+                <small>LilScript ide.js · Brotli</small>
+                <b>413,607 B</b>
+              </div>
+              <div>
+                <small>JS editor + workers, no tsc</small>
+                <b>1,416,410 B</b>
+              </div>
+              <div class="win">
+                <small>Lil editor + workers, no tsc</small>
+                <b>415,045 B</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
-      <section class="landing-section landing-wrap" id="ports-section" data-variation-view="both" aria-labelledby="ports-title"><div class="landing-heading"><p class="landing-kicker">03 · Library measurements</p><h2 id="ports-title">Current LilScript versus the minified original.</h2><p>Raw, gzip-9 and Brotli-11 are separate compiler objectives. Every library reports both its <strong>Original JS API (drop-in)</strong> build and its <strong>LilScript-native (closed-world)</strong> variation keeping all library exports live without JS-compat facade ceremony. Every card links the matching original, the generated artifacts, tests and build-time evidence.</p><div class="variation-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Library variation view" aria-controls="ports-section" data-variation-toolbar><div role="group" aria-label="Surface mode"><button type="button" data-variation-mode="both" aria-pressed="true">Both variations</button><button type="button" data-variation-mode="compat" aria-pressed="false">Original JS API</button><button type="button" data-variation-mode="native" aria-pressed="false">LilScript-native</button></div></div></div><div class="lib-grid">
-<!-- landing-cards:start -->
-<a class="lib-card" href="https://yeargun.github.io/katexlil/"><span class="lib-card-kicker">katex@0.16.22</span><h3>KaTeX</h3><p>Main ESM; fonts and CSS excluded.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="263473" data-candidate="247701"><small>Raw</small><b>−6.0%</b><span>263,473 → 247,701 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="76117" data-candidate="73582"><small>gzip-9</small><b>−3.3%</b><span>76,117 → 73,582 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="62959" data-candidate="61250"><small>Brotli-11</small><b>−2.7%</b><span>62,959 → 61,250 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="263473" data-candidate="247263"><small>Raw</small><b>−6.2%</b><span>247,263 B</span></div><div class="win native-rate" data-native-rate data-baseline="76117" data-candidate="73497"><small>gzip-9</small><b>−3.4%</b><span>73,497 B</span></div><div class="win native-rate" data-native-rate data-baseline="62959" data-candidate="61154"><small>Brotli-11</small><b>−2.9%</b><span>61,154 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/react-markdownlil/"><span class="lib-card-kicker">react-markdown@10.1.0</span><h3>react-markdown</h3><p>Markdown-to-React pipeline; React external.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="146329" data-candidate="108282"><small>Raw</small><b>−26.0%</b><span>146,329 → 108,282 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="46814" data-candidate="42782"><small>gzip-9</small><b>−8.6%</b><span>46,814 → 42,782 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="41092" data-candidate="36764"><small>Brotli-11</small><b>−10.5%</b><span>41,092 → 36,764 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="146329" data-candidate="108174"><small>Raw</small><b>−26.1%</b><span>108,174 B</span></div><div class="win native-rate" data-native-rate data-baseline="46814" data-candidate="42742"><small>gzip-9</small><b>−8.7%</b><span>42,742 B</span></div><div class="win native-rate" data-native-rate data-baseline="41092" data-candidate="36764"><small>Brotli-11</small><b>−10.5%</b><span>36,764 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/markedlil/"><span class="lib-card-kicker">marked@18.0.10</span><h3>Marked</h3><p>Parse API; extension-only exports excluded.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="42650" data-candidate="31823"><small>Raw</small><b>−25.4%</b><span>42,650 → 31,823 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="12530" data-candidate="9697"><small>gzip-9</small><b>−22.6%</b><span>12,530 → 9,697 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="11488" data-candidate="8808"><small>Brotli-11</small><b>−23.3%</b><span>11,488 → 8,808 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="42650" data-candidate="31676"><small>Raw</small><b>−25.7%</b><span>31,676 B</span></div><div class="win native-rate" data-native-rate data-baseline="12530" data-candidate="9688"><small>gzip-9</small><b>−22.7%</b><span>9,688 B</span></div><div class="win native-rate" data-native-rate data-baseline="11488" data-candidate="8780"><small>Brotli-11</small><b>−23.6%</b><span>8,780 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/zodlil/"><span class="lib-card-kicker">zod@4.4.3</span><h3>Zod</h3><p>Node package root; locale provider external.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="132160" data-candidate="87104"><small>Raw</small><b>−34.1%</b><span>132,160 → 87,104 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="35532" data-candidate="31931"><small>gzip-9</small><b>−10.1%</b><span>35,532 → 31,931 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="29956" data-candidate="28760"><small>Brotli-11</small><b>−4.0%</b><span>29,956 → 28,760 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="132160" data-candidate="84669"><small>Raw</small><b>−35.9%</b><span>84,669 B</span></div><div class="win native-rate" data-native-rate data-baseline="35532" data-candidate="31615"><small>gzip-9</small><b>−11.0%</b><span>31,615 B</span></div><div class="win native-rate" data-native-rate data-baseline="29956" data-candidate="28600"><small>Brotli-11</small><b>−4.5%</b><span>28,600 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/motionlil/"><span class="lib-card-kicker">motion@13.1.0</span><h3>Motion</h3><p>Full Motion DOM entry; no React integration.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="135340" data-candidate="112479"><small>Raw</small><b>−16.9%</b><span>135,340 → 112,479 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="45028" data-candidate="40785"><small>gzip-9</small><b>−9.4%</b><span>45,028 → 40,785 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="40188" data-candidate="36093"><small>Brotli-11</small><b>−10.2%</b><span>40,188 → 36,093 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="135340" data-candidate="103344"><small>Raw</small><b>−23.6%</b><span>103,344 B</span></div><div class="win native-rate" data-native-rate data-baseline="45028" data-candidate="38422"><small>gzip-9</small><b>−14.7%</b><span>38,422 B</span></div><div class="win native-rate" data-native-rate data-baseline="40188" data-candidate="34024"><small>Brotli-11</small><b>−15.3%</b><span>34,024 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/jquerylil/"><span class="lib-card-kicker">jquery@3.7.1</span><h3>jQuery</h3><p>Browser singleton and jQuery API.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="87344" data-candidate="74174"><small>Raw</small><b>−15.1%</b><span>87,344 → 74,174 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="30458" data-candidate="28539"><small>gzip-9</small><b>−6.3%</b><span>30,458 → 28,539 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="27631" data-candidate="25711"><small>Brotli-11</small><b>−6.9%</b><span>27,631 → 25,711 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="87344" data-candidate="74152"><small>Raw</small><b>−15.1%</b><span>74,152 B</span></div><div class="win native-rate" data-native-rate data-baseline="30458" data-candidate="28428"><small>gzip-9</small><b>−6.7%</b><span>28,428 B</span></div><div class="win native-rate" data-native-rate data-baseline="27631" data-candidate="25729"><small>Brotli-11</small><b>−6.9%</b><span>25,729 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/posthoglil/"><span class="lib-card-kicker">posthog-js@1.435.8</span><h3>PostHog</h3><p>Seven submodules, each compared with PostHog’s own build of the same code; totals of the seven.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="46660" data-candidate="43673"><small>Raw</small><b>−6.4%</b><span>46,660 → 43,673 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="19045" data-candidate="18734"><small>gzip-9</small><b>−1.6%</b><span>19,045 → 18,734 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="17234" data-candidate="16953"><small>Brotli-11</small><b>−1.6%</b><span>17,234 → 16,953 B</span></div></div></div><div class="lib-card-native lib-card-native-note" data-variation-native><span class="variation-tag">Submodule showcase</span><span class="variation-note">Seven standalone submodules measured against PostHog’s own build.</span></div></a>
-<a class="lib-card" href="https://yeargun.github.io/monacolil/"><span class="lib-card-kicker">monaco-editor@0.56.0</span><h3>Monaco</h3><p>Partial editor namespace; CSS and workers excluded.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="4528715" data-candidate="227756"><small>Raw</small><b>−95.0%</b><span>4,528,715 → 227,756 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="1143993" data-candidate="62103"><small>gzip-9</small><b>−94.6%</b><span>1,143,993 → 62,103 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="883285" data-candidate="54211"><small>Brotli-11</small><b>−93.9%</b><span>883,285 → 54,211 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="4528715" data-candidate="226025"><small>Raw</small><b>−95.0%</b><span>226,025 B</span></div><div class="win native-rate" data-native-rate data-baseline="1143993" data-candidate="61837"><small>gzip-9</small><b>−94.6%</b><span>61,837 B</span></div><div class="win native-rate" data-native-rate data-baseline="883285" data-candidate="53948"><small>Brotli-11</small><b>−93.9%</b><span>53,948 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/mobxlil/"><span class="lib-card-kicker">mobx@7.0.0</span><h3>MobX</h3><p>Production MobX 7 API.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="51334" data-candidate="45286"><small>Raw</small><b>−11.8%</b><span>51,334 → 45,286 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="14705" data-candidate="14478"><small>gzip-9</small><b>−1.5%</b><span>14,705 → 14,478 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="13342" data-candidate="13285"><small>Brotli-11</small><b>−0.4%</b><span>13,342 → 13,285 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="51334" data-candidate="43435"><small>Raw</small><b>−15.4%</b><span>43,435 B</span></div><div class="win native-rate" data-native-rate data-baseline="14705" data-candidate="14053"><small>gzip-9</small><b>−4.4%</b><span>14,053 B</span></div><div class="win native-rate" data-native-rate data-baseline="13342" data-candidate="12868"><small>Brotli-11</small><b>−3.6%</b><span>12,868 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/cnlil/"><span class="lib-card-kicker">cn@0.2.4</span><h3>cn</h3><p>Main class-merging API, including its tables.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="26617" data-candidate="26419"><small>Raw</small><b>−0.7%</b><span>26,617 → 26,419 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="10493" data-candidate="10420"><small>gzip-9</small><b>−0.7%</b><span>10,493 → 10,420 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="9288" data-candidate="9262"><small>Brotli-11</small><b>−0.3%</b><span>9,288 → 9,262 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="26617" data-candidate="26381"><small>Raw</small><b>−0.9%</b><span>26,381 B</span></div><div class="win native-rate" data-native-rate data-baseline="10493" data-candidate="10397"><small>gzip-9</small><b>−0.9%</b><span>10,397 B</span></div><div class="win native-rate" data-native-rate data-baseline="9288" data-candidate="9198"><small>Brotli-11</small><b>−1.0%</b><span>9,198 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/playcanvaslil/"><span class="lib-card-kicker">playcanvas@2.22.0-beta.24</span><h3>PlayCanvas</h3><p>Shader-processing subsystem; not the complete engine.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="46667" data-candidate="40573"><small>Raw</small><b>−13.1%</b><span>46,667 → 40,573 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="14012" data-candidate="13652"><small>gzip-9</small><b>−2.6%</b><span>14,012 → 13,652 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="12522" data-candidate="12349"><small>Brotli-11</small><b>−1.4%</b><span>12,522 → 12,349 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="46667" data-candidate="37602"><small>Raw</small><b>−19.4%</b><span>37,602 B</span></div><div class="win native-rate" data-native-rate data-baseline="14012" data-candidate="12892"><small>gzip-9</small><b>−8.0%</b><span>12,892 B</span></div><div class="win native-rate" data-native-rate data-baseline="12522" data-candidate="11627"><small>Brotli-11</small><b>−7.1%</b><span>11,627 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/solidlil/"><span class="lib-card-kicker">solid-js@2.0.0-rc.0</span><h3>Solid compatibility runtime</h3><p>Experimental Solid 2 compatibility, including JavaScript providers.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="76862" data-candidate="33731"><small>Raw</small><b>−56.1%</b><span>76,862 → 33,731 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="27284" data-candidate="9596"><small>gzip-9</small><b>−64.8%</b><span>27,284 → 9,596 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="24632" data-candidate="8648"><small>Brotli-11</small><b>−64.9%</b><span>24,632 → 8,648 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="76862" data-candidate="32031"><small>Raw</small><b>−58.3%</b><span>32,031 B</span></div><div class="win native-rate" data-native-rate data-baseline="27284" data-candidate="9330"><small>gzip-9</small><b>−65.8%</b><span>9,330 B</span></div><div class="win native-rate" data-native-rate data-baseline="24632" data-candidate="8496"><small>Brotli-11</small><b>−65.5%</b><span>8,496 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/threelil/"><span class="lib-card-kicker">three@0.187.0</span><h3>Three.js</h3><p>Converted part of the three r187 main entry; the boundary grows as the port lands.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="loss compression-rate" data-compression-rate data-baseline="565186" data-candidate="575369"><small>Raw</small><b>+1.8%</b><span>565,186 → 575,369 B</span></div><div class="loss compression-rate" data-compression-rate data-baseline="136496" data-candidate="147298"><small>gzip-9</small><b>+7.9%</b><span>136,496 → 147,298 B</span></div><div class="loss compression-rate" data-compression-rate data-baseline="110765" data-candidate="121426"><small>Brotli-11</small><b>+9.6%</b><span>110,765 → 121,426 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="loss native-rate" data-native-rate data-baseline="565186" data-candidate="565464"><small>Raw</small><b>+0.0%</b><span>565,464 B</span></div><div class="loss native-rate" data-native-rate data-baseline="136496" data-candidate="144447"><small>gzip-9</small><b>+5.8%</b><span>144,447 B</span></div><div class="loss native-rate" data-native-rate data-baseline="110765" data-candidate="119067"><small>Brotli-11</small><b>+7.5%</b><span>119,067 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/rehypelil/"><span class="lib-card-kicker">rehype@13.0.2</span><h3>rehype</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="218304" data-candidate="158518"><small>Raw</small><b>−27.4%</b><span>218,304 → 158,518 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="67636" data-candidate="56585"><small>gzip-9</small><b>−16.3%</b><span>67,636 → 56,585 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="54909" data-candidate="47911"><small>Brotli-11</small><b>−12.7%</b><span>54,909 → 47,911 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="218304" data-candidate="158264"><small>Raw</small><b>−27.5%</b><span>158,264 B</span></div><div class="win native-rate" data-native-rate data-baseline="67636" data-candidate="56530"><small>gzip-9</small><b>−16.4%</b><span>56,530 B</span></div><div class="win native-rate" data-native-rate data-baseline="54909" data-candidate="47831"><small>Brotli-11</small><b>−12.9%</b><span>47,831 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remarklil/"><span class="lib-card-kicker">remark@15.0.1</span><h3>remark</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="118946" data-candidate="97377"><small>Raw</small><b>−18.1%</b><span>118,946 → 97,377 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="37039" data-candidate="36918"><small>gzip-9</small><b>−0.3%</b><span>37,039 → 36,918 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="32318" data-candidate="31976"><small>Brotli-11</small><b>−1.1%</b><span>32,318 → 31,976 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="118946" data-candidate="96888"><small>Raw</small><b>−18.5%</b><span>96,888 B</span></div><div class="win native-rate" data-native-rate data-baseline="37039" data-candidate="37001"><small>gzip-9</small><b>−0.1%</b><span>37,001 B</span></div><div class="win native-rate" data-native-rate data-baseline="32318" data-candidate="31997"><small>Brotli-11</small><b>−1.0%</b><span>31,997 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/micromarklil/"><span class="lib-card-kicker">micromark@4.0.3</span><h3>micromark</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="81809" data-candidate="64092"><small>Raw</small><b>−21.7%</b><span>81,809 → 64,092 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="26621" data-candidate="26051"><small>gzip-9</small><b>−2.1%</b><span>26,621 → 26,051 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="23008" data-candidate="22133"><small>Brotli-11</small><b>−3.8%</b><span>23,008 → 22,133 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="81809" data-candidate="63997"><small>Raw</small><b>−21.8%</b><span>63,997 B</span></div><div class="win native-rate" data-native-rate data-baseline="26621" data-candidate="26018"><small>gzip-9</small><b>−2.3%</b><span>26,018 B</span></div><div class="win native-rate" data-native-rate data-baseline="23008" data-candidate="22105"><small>Brotli-11</small><b>−3.9%</b><span>22,105 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/mdast-util-from-markdownlil/"><span class="lib-card-kicker">mdast-util-from-markdown@2.0.3</span><h3>mdast-util-from-markdown</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="84774" data-candidate="68253"><small>Raw</small><b>−19.5%</b><span>84,774 → 68,253 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="27170" data-candidate="26326"><small>gzip-9</small><b>−3.1%</b><span>27,170 → 26,326 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="23436" data-candidate="22328"><small>Brotli-11</small><b>−4.7%</b><span>23,436 → 22,328 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="84774" data-candidate="68171"><small>Raw</small><b>−19.6%</b><span>68,171 B</span></div><div class="win native-rate" data-native-rate data-baseline="27170" data-candidate="26320"><small>gzip-9</small><b>−3.1%</b><span>26,320 B</span></div><div class="win native-rate" data-native-rate data-baseline="23436" data-candidate="22368"><small>Brotli-11</small><b>−4.6%</b><span>22,368 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remark-parselil/"><span class="lib-card-kicker">remark-parse@11.0.0</span><h3>remark-parse</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="84959" data-candidate="64776"><small>Raw</small><b>−23.8%</b><span>84,959 → 64,776 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="27233" data-candidate="26460"><small>gzip-9</small><b>−2.8%</b><span>27,233 → 26,460 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="23499" data-candidate="22453"><small>Brotli-11</small><b>−4.5%</b><span>23,499 → 22,453 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="84959" data-candidate="64784"><small>Raw</small><b>−23.7%</b><span>64,784 B</span></div><div class="win native-rate" data-native-rate data-baseline="27233" data-candidate="26385"><small>gzip-9</small><b>−3.1%</b><span>26,385 B</span></div><div class="win native-rate" data-native-rate data-baseline="23499" data-candidate="22441"><small>Brotli-11</small><b>−4.5%</b><span>22,441 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/unifiedlil/"><span class="lib-card-kicker">unified@11.0.5</span><h3>unified</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="14375" data-candidate="11667"><small>Raw</small><b>−18.8%</b><span>14,375 → 11,667 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="5264" data-candidate="4456"><small>gzip-9</small><b>−15.3%</b><span>5,264 → 4,456 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="4791" data-candidate="4045"><small>Brotli-11</small><b>−15.6%</b><span>4,791 → 4,045 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="14375" data-candidate="11648"><small>Raw</small><b>−19.0%</b><span>11,648 B</span></div><div class="win native-rate" data-native-rate data-baseline="5264" data-candidate="4438"><small>gzip-9</small><b>−15.7%</b><span>4,438 B</span></div><div class="win native-rate" data-native-rate data-baseline="4791" data-candidate="4038"><small>Brotli-11</small><b>−15.7%</b><span>4,038 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/mdast-util-to-hastlil/"><span class="lib-card-kicker">mdast-util-to-hast@13.2.1</span><h3>mdast-util-to-hast</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="16904" data-candidate="13834"><small>Raw</small><b>−18.2%</b><span>16,904 → 13,834 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="5472" data-candidate="5395"><small>gzip-9</small><b>−1.4%</b><span>5,472 → 5,395 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="4947" data-candidate="4917"><small>Brotli-11</small><b>−0.6%</b><span>4,947 → 4,917 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="16904" data-candidate="13751"><small>Raw</small><b>−18.7%</b><span>13,751 B</span></div><div class="win native-rate" data-native-rate data-baseline="5472" data-candidate="5376"><small>gzip-9</small><b>−1.8%</b><span>5,376 B</span></div><div class="win native-rate" data-native-rate data-baseline="4947" data-candidate="4880"><small>Brotli-11</small><b>−1.4%</b><span>4,880 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remark-rehypelil/"><span class="lib-card-kicker">remark-rehype@11.1.2</span><h3>remark-rehype</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="17050" data-candidate="14046"><small>Raw</small><b>−17.6%</b><span>17,050 → 14,046 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="5527" data-candidate="5481"><small>gzip-9</small><b>−0.8%</b><span>5,527 → 5,481 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="4998" data-candidate="4971"><small>Brotli-11</small><b>−0.5%</b><span>4,998 → 4,971 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="17050" data-candidate="13960"><small>Raw</small><b>−18.1%</b><span>13,960 B</span></div><div class="win native-rate" data-native-rate data-baseline="5527" data-candidate="5463"><small>gzip-9</small><b>−1.2%</b><span>5,463 B</span></div><div class="win native-rate" data-native-rate data-baseline="4998" data-candidate="4961"><small>Brotli-11</small><b>−0.7%</b><span>4,961 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/rehype-katexlil/"><span class="lib-card-kicker">rehype-katex@7.0.1</span><h3>rehype-katex</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="1246" data-candidate="1218"><small>Raw</small><b>−2.2%</b><span>1,246 → 1,218 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="700" data-candidate="689"><small>gzip-9</small><b>−1.6%</b><span>700 → 689 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="613" data-candidate="590"><small>Brotli-11</small><b>−3.8%</b><span>613 → 590 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="1246" data-candidate="1219"><small>Raw</small><b>−2.2%</b><span>1,219 B</span></div><div class="win native-rate" data-native-rate data-baseline="700" data-candidate="687"><small>gzip-9</small><b>−1.9%</b><span>687 B</span></div><div class="win native-rate" data-native-rate data-baseline="613" data-candidate="595"><small>Brotli-11</small><b>−2.9%</b><span>595 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/hast-util-to-htmllil/"><span class="lib-card-kicker">hast-util-to-html@9.0.5</span><h3>hast-util-to-html</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="31627" data-candidate="28330"><small>Raw</small><b>−10.4%</b><span>31,627 → 28,330 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="11217" data-candidate="9389"><small>gzip-9</small><b>−16.3%</b><span>11,217 → 9,389 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="9833" data-candidate="8311"><small>Brotli-11</small><b>−15.5%</b><span>9,833 → 8,311 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="31627" data-candidate="28336"><small>Raw</small><b>−10.4%</b><span>28,336 B</span></div><div class="win native-rate" data-native-rate data-baseline="11217" data-candidate="9398"><small>gzip-9</small><b>−16.2%</b><span>9,398 B</span></div><div class="win native-rate" data-native-rate data-baseline="9833" data-candidate="8228"><small>Brotli-11</small><b>−16.3%</b><span>8,228 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/rehype-stringifylil/"><span class="lib-card-kicker">rehype-stringify@10.0.1</span><h3>rehype-stringify</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="31728" data-candidate="28731"><small>Raw</small><b>−9.4%</b><span>31,728 → 28,731 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="11255" data-candidate="9398"><small>gzip-9</small><b>−16.5%</b><span>11,255 → 9,398 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="9875" data-candidate="8433"><small>Brotli-11</small><b>−14.6%</b><span>9,875 → 8,433 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="31728" data-candidate="28568"><small>Raw</small><b>−10.0%</b><span>28,568 B</span></div><div class="win native-rate" data-native-rate data-baseline="11255" data-candidate="9515"><small>gzip-9</small><b>−15.5%</b><span>9,515 B</span></div><div class="win native-rate" data-native-rate data-baseline="9875" data-candidate="8417"><small>Brotli-11</small><b>−14.8%</b><span>8,417 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remark-gfmlil/"><span class="lib-card-kicker">remark-gfm@4.0.1</span><h3>remark-gfm</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="41973" data-candidate="31149"><small>Raw</small><b>−25.8%</b><span>41,973 → 31,149 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="12380" data-candidate="11286"><small>gzip-9</small><b>−8.8%</b><span>12,380 → 11,286 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="11178" data-candidate="10070"><small>Brotli-11</small><b>−9.9%</b><span>11,178 → 10,070 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="41973" data-candidate="28663"><small>Raw</small><b>−31.7%</b><span>28,663 B</span></div><div class="win native-rate" data-native-rate data-baseline="12380" data-candidate="11147"><small>gzip-9</small><b>−10.0%</b><span>11,147 B</span></div><div class="win native-rate" data-native-rate data-baseline="11178" data-candidate="9956"><small>Brotli-11</small><b>−10.9%</b><span>9,956 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remark-breakslil/"><span class="lib-card-kicker">remark-breaks@4.0.0</span><h3>remark-breaks</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="2988" data-candidate="2566"><small>Raw</small><b>−14.1%</b><span>2,988 → 2,566 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="1284" data-candidate="1186"><small>gzip-9</small><b>−7.6%</b><span>1,284 → 1,186 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="1173" data-candidate="1074"><small>Brotli-11</small><b>−8.4%</b><span>1,173 → 1,074 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="2988" data-candidate="2529"><small>Raw</small><b>−15.4%</b><span>2,529 B</span></div><div class="win native-rate" data-native-rate data-baseline="1284" data-candidate="1185"><small>gzip-9</small><b>−7.7%</b><span>1,185 B</span></div><div class="win native-rate" data-native-rate data-baseline="1173" data-candidate="1073"><small>Brotli-11</small><b>−8.5%</b><span>1,073 B</span></div></div></div></a>
-<a class="lib-card" href="https://yeargun.github.io/remark-mathlil/"><span class="lib-card-kicker">remark-math@6.0.0</span><h3>remark-math</h3><p>Portable main-entry API; see the linked dependency boundary.</p><div class="lib-card-compat" data-variation-compat><span class="variation-tag">Original JS API (drop-in)</span><div class="lib-card-metrics compression-rates"><div class="win compression-rate" data-compression-rate data-baseline="6112" data-candidate="5282"><small>Raw</small><b>−13.6%</b><span>6,112 → 5,282 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="2265" data-candidate="2229"><small>gzip-9</small><b>−1.6%</b><span>2,265 → 2,229 B</span></div><div class="win compression-rate" data-compression-rate data-baseline="2041" data-candidate="2021"><small>Brotli-11</small><b>−1.0%</b><span>2,041 → 2,021 B</span></div></div></div><div class="lib-card-native" data-variation-native><span class="variation-tag">LilScript-native (closed-world)</span><div class="lib-card-native-rates"><div class="win native-rate" data-native-rate data-baseline="6112" data-candidate="5283"><small>Raw</small><b>−13.6%</b><span>5,283 B</span></div><div class="win native-rate" data-native-rate data-baseline="2265" data-candidate="2229"><small>gzip-9</small><b>−1.6%</b><span>2,229 B</span></div><div class="win native-rate" data-native-rate data-baseline="2041" data-candidate="2022"><small>Brotli-11</small><b>−0.9%</b><span>2,022 B</span></div></div></div></a>
-<!-- landing-cards:end -->
-</div><p class="benchmark-note">Sizes cover the boundary stated on each card. External dependencies, fonts, CSS and additional workers are excluded unless explicitly included. These library measurements do not predict a complete application’s download or runtime performance.</p></section>
+      <section class="landing-section landing-wrap" aria-labelledby="ports-title">
+        <div class="landing-heading">
+          <p class="landing-kicker">03 · Libraries we actually port</p>
+          <h2 id="ports-title">A grid of measured rewrites, not a slogan.</h2>
+          <p>
+            Each card is a scoped contract: same behavior and the selected
+            JavaScript measured independently with gzip-9 and Brotli-11, npm +
+            Vite 8 unless noted. The arrow is baseline → LilScript. Open a
+            card for the live pair, project page, or compare notes.
+          </p>
+        </div>
+        <div class="lib-grid">
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/monacolil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Editor · VS Code</span>
+            <h3>Monaco</h3>
+            <p>
+              Compiled Lil editor + catalog versus npm monaco-editor. TypeScript
+              <code>ts.worker</code> is still Microsoft’s.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="1148595" data-candidate="526268">
+                <small>gzip-9</small><b>−54.2%</b><span>1,148,595 → 526,268 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="887420" data-candidate="413607">
+                <small>Brotli-11</small><b>−53.4%</b><span>887,420 → 413,607 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/motionlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Full DOM runtime · 16 paired demos</span>
+            <h3>Motion</h3>
+            <p>
+              Every runtime export from Motion 13’s DOM entrypoint. All 16
+              behavior-matched browser demos ship smaller under Brotli.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="314064" data-candidate="282059">
+                <small>gzip-9 total</small><b>−10.2%</b><span>314,064 → 282,059 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="287404" data-candidate="251703">
+                <small>Brotli-11 total</small><b>−12.4%</b><span>287,404 → 251,703 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/solidlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Framework · Solid 2.0</span>
+            <h3>SolidLil</h3>
+            <p>
+              Official js-framework-benchmark keyed table. Solid 2.0 versus the
+              LilScript compile. Live pairs are on the SolidLil lab.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="12318" data-candidate="4343">
+                <small>gzip-9</small><b>−64.7%</b><span>12,318 → 4,343 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="11180" data-candidate="3862">
+                <small>Brotli-11</small><b>−65.5%</b><span>11,180 → 3,862 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#lib-gl-matrix">
+            <span class="lib-card-kicker">Exact entrypoint</span>
+            <h3>gl-matrix</h3>
+            <p>Complete ESM root namespace, aliases, and live array type.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="17646" data-candidate="17110">
+                <small>gzip-9</small><b>−3.0%</b><span>17,646 → 17,110 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="14330" data-candidate="14116">
+                <small>Brotli-11</small><b>−1.5%</b><span>14,330 → 14,116 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#port-murmurhash-js">
+            <span class="lib-card-kicker">Complete package</span>
+            <h3>murmurhash-js</h3>
+            <p>MurmurHash 2 and 3, reusable root API, same checksums.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="1029" data-candidate="446">
+                <small>gzip-9</small><b>−56.7%</b><span>1,029 → 446 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="902" data-candidate="409">
+                <small>Brotli-11</small><b>−54.7%</b><span>902 → 409 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#port-js-levenshtein">
+            <span class="lib-card-kicker">Complete package</span>
+            <h3>js-levenshtein</h3>
+            <p>Full root entrypoint. Eligible on size and the 1.05× runtime gate.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="914" data-candidate="438">
+                <small>gzip-9</small><b>−52.1%</b><span>914 → 438 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="825" data-candidate="404">
+                <small>Brotli-11</small><b>−51.0%</b><span>825 → 404 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#port-micro-math">
+            <span class="lib-card-kicker">Complete package</span>
+            <h3>clamp + lerp</h3>
+            <p>Both published roots. Types let the wrappers disappear.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="577" data-candidate="142">
+                <small>gzip-9</small><b>−75.4%</b><span>577 → 142 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="519" data-candidate="112">
+                <small>Brotli-11</small><b>−78.4%</b><span>519 → 112 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#port-emotion-hash">
+            <span class="lib-card-kicker">Complete package</span>
+            <h3>@emotion/hash</h3>
+            <p>Published root. Eligible against Vite and Closure ADVANCED.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="348" data-candidate="265">
+                <small>gzip-9</small><b>−23.9%</b><span>348 → 265 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="330" data-candidate="231">
+                <small>Brotli-11</small><b>−30.0%</b><span>330 → 231 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#port-robust-predicates">
+            <span class="lib-card-kicker">Complete package</span>
+            <h3>robust-predicates</h3>
+            <p>Geometric predicates. Large typed corpus, modest transfer cut.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="8329" data-candidate="7691">
+                <small>gzip-9</small><b>−7.7%</b><span>8,329 → 7,691 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="6456" data-candidate="5972">
+                <small>Brotli-11</small><b>−7.5%</b><span>6,456 → 5,972 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#lib-nanoid">
+            <span class="lib-card-kicker">Exact entrypoint</span>
+            <h3>Nano ID</h3>
+            <p>Published browser entrypoint. Effectively even on Brotli.</p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="loss compression-rate" data-compression-rate data-baseline="456" data-candidate="459">
+                <small>gzip-9</small><b>+0.7%</b><span>456 → 459 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="409" data-candidate="408">
+                <small>Brotli-11</small><b>−0.2%</b><span>409 → 408 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/mobxlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Exact package</span>
+            <h3>MobX 7</h3>
+            <p>
+              Public API, 769 official tests. Compared with Vite 8 Oxc of the
+              official ESM; the smaller DEV-stripped official build is a
+              separate lane.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="19282" data-candidate="18690">
+                <small>gzip-9</small><b>−3.1%</b><span>19,282 → 18,690 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="17159" data-candidate="16736">
+                <small>Brotli-11</small><b>−2.5%</b><span>17,159 → 16,736 B</span>
+              </div>
+            </div>
+          </a>
+          <a class="lib-card" href="/demos.html#lastro">
+            <span class="lib-card-kicker">Application</span>
+            <h3>Lastro</h3>
+            <p>
+              Parcel Market next to the Astro control. Same CSS and behavior.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="hold compression-rate" data-compression-rate data-baseline="3132" data-candidate="3132">
+                <small>gzip-9</small><b>0.0%</b><span>3,132 → 3,132 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="2672" data-candidate="2665">
+                <small>Brotli-11</small><b>−0.3%</b><span>2,672 → 2,665 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/jquerylil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Published · not smaller</span>
+            <h3>jQuery 3.7.1</h3>
+            <p>
+              Drop-in public API. Official <code>jquery.min.js</code> is still
+              the Brotli lane to beat. Public names stay a config choice.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="loss compression-rate" data-compression-rate data-baseline="30336" data-candidate="34544">
+                <small>gzip-9</small><b>+13.9%</b><span>30,336 → 34,544 B</span>
+              </div>
+              <div class="loss compression-rate" data-compression-rate data-baseline="27445" data-candidate="30973">
+                <small>Brotli-11</small><b>+12.9%</b><span>27,445 → 30,973 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/markedlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">18.0.13 package · 18.0.10 parse API</span>
+            <h3>marked 18</h3>
+            <p>
+              GFM + CommonMark parse API with live option methods. 660/660 HTML
+              match, smaller than the same parse-only sources through Oxc, and
+              13% faster in Chromium. No extension system.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="win compression-rate" data-compression-rate data-baseline="10930" data-candidate="10727">
+                <small>gzip-9</small><b>−1.9%</b><span>10,930 → 10,727 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="10092" data-candidate="9589">
+                <small>Brotli-11</small><b>−5.0%</b><span>10,092 → 9,589 B</span>
+              </div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/zodlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Classic-compatible API · audit open</span>
+            <h3>Zod 4</h3>
+            <p>
+              The port passes 1,353 adapted official tests, but the old size
+              row counted only <code>zod.core.js</code>. The linked package is
+              62,763 B gzip / 52,583 B Brotli and exposes 192 ESM names versus
+              the official entry's 240, so the size claim is withdrawn until
+              those surfaces match.
+            </p>
+            <div class="lib-card-metrics">
+              <div>
+                <small>Official exports</small><b>240</b>
+              </div>
+              <div>
+                <small>Port exports</small><b>192</b>
+              </div>
+              <div class="loss"><small>Size claim</small><b>Withdrawn</b></div>
+            </div>
+          </a>
+          <a
+            class="lib-card"
+            href="https://yeargun.github.io/posthoglil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span class="lib-card-kicker">Kernel + 5 independent packs</span>
+            <h3>posthog-js</h3>
+            <p>
+              UUID, flags, cookies, routing, rate limits, queue, bot detection,
+              and portable helpers from <code>posthog-js@1.418.10</code>, plus
+              five tabbed pack lanes: autocapture utilities, replay core,
+              surveys, error tracking, and OTLP. Autocapture is 27.3% smaller
+              and replay core is 19.4% smaller on Brotli versus Oxc. The kernel
+              remains a narrow win; this is not the published IIFE.
+            </p>
+            <div class="lib-card-metrics compression-rates">
+              <div class="loss compression-rate" data-compression-rate data-baseline="6194" data-candidate="6415">
+                <small>gzip-9</small><b>+3.6%</b><span>6,194 → 6,415 B</span>
+              </div>
+              <div class="win compression-rate" data-compression-rate data-baseline="5622" data-candidate="5606">
+                <small>Brotli-11</small><b>−0.3%</b><span>5,622 → 5,606 B</span>
+              </div>
+            </div>
+          </a>
+        </div>
+        <p class="note-box">
+          <strong>How to read this.</strong> Each percentage is recalculated as
+          <code>(candidate / baseline − 1) × 100</code> from the byte pair
+          beside it. gzip-9 and Brotli-11 are independent codec measurements;
+          they can disagree, as Nano ID and posthog-js do. The 7.7% / 7.5%
+          headline is the median of the 15 currently comparable project rows,
+          not a byte-weighted blend. Zod stays visible but has no vote while
+          its package-surface mismatch is open. Subset ports (Preact, the
+          in-repo Zod 3 surface, Acorn, Redux
+          Toolkit) live on the <a href="/compare.html">compare page</a> and are
+          labeled as such. The published Zod 4 port is
+          <a href="https://yeargun.github.io/zodlil/">zodlil</a>.
+        </p>
+      </section>
 
-      <section class="landing-section landing-wrap" aria-labelledby="latest-title"><div class="landing-heading"><p class="landing-kicker">04 · Published evidence</p><h2 id="latest-title">Follow the numbers to the files.</h2><p>Comparison pages include the original version, independently targeted artifacts, exact byte counts, test coverage and build times. A size result alone does not establish faster execution; runtime results identify their browser and workload.</p></div><div class="landing-actions"><a class="button" href="/compare.html">Compare every library</a><a class="button" href="https://yeargun.github.io/markedlil/">Marked parsing benchmarks</a><a class="button" href="https://yeargun.github.io/posthoglil/">PostHog SDK and utilities</a></div></section>
+      <section class="landing-section landing-wrap" aria-labelledby="latest-title">
+        <div class="landing-heading">
+          <p class="landing-kicker">04 · Latest · updated 24 August 2026</p>
+          <h2 id="latest-title">What changed across LilScript and its ports.</h2>
+          <p>
+            A dated changelog for the work that used to disappear into the
+            comparison grid. Each item links to the repository or lab carrying
+            the evidence.
+          </p>
+        </div>
+        <div class="news-grid">
+          <article class="news-item">
+            <time datetime="2026-08-23">23 Aug 2026</time>
+            <h3>Global compression search</h3>
+            <p>
+              JavaScript spelling search now optimizes names, literals,
+              declarations, and layout as one codec-scored artifact.
+            </p>
+            <a href="https://github.com/yeargun/lilscript/commit/62374f1" target="_blank" rel="noopener">Read the compiler change</a>
+          </article>
+          <article class="news-item">
+            <time datetime="2026-08-24">24 Aug 2026</time>
+            <h3>posthog-js adds two browser packs</h3>
+            <p>
+              Autocapture utilities and session-replay core join surveys, error
+              tracking, and OTLP in a tabbed, behavior-checked benchmark lab;
+              the new Brotli cuts are 27.3% and 19.4% versus Oxc.
+            </p>
+            <a href="https://yeargun.github.io/posthoglil/" target="_blank" rel="noopener">Open posthoglil</a>
+          </article>
+          <article class="news-item">
+            <time datetime="2026-08-24">24 Aug 2026</time>
+            <h3>Zod size claim withdrawn after surface audit</h3>
+            <p>
+              The port still passes 1,353 adapted official tests. Its old size
+              row omitted the compatibility facade, though, and 192 exported
+              names do not equal the official entry's 240. It is no longer in
+              the aggregate until the package boundary is exact.
+            </p>
+            <a href="https://yeargun.github.io/zodlil/" target="_blank" rel="noopener">Open zodlil</a>
+          </article>
+          <article class="news-item">
+            <time datetime="2026-08-20">20 Aug 2026</time>
+            <h3>marked 18.0.13 refresh</h3>
+            <p>
+              Live option methods and matched raw, gzip, and Brotli compiles are
+              now published for the 18.0.10-compatible parse surface.
+            </p>
+            <a href="https://yeargun.github.io/markedlil/" target="_blank" rel="noopener">Open markedlil</a>
+          </article>
+        </div>
+      </section>
 
-      <section class="landing-section landing-wrap" id="projects-section" data-variation-view="both" aria-labelledby="projects-title"><div class="landing-heading"><p class="landing-kicker">05 · All published ports</p><h2 id="projects-title">Original → LilScript, in bytes.</h2><p>Each column uses the artifact optimized for that column’s objective, showing both the drop-in JS API build and the LilScript-native closed-world variation. Open a library for every minifier lane and its precise API boundary.</p><div class="variation-toolbar" role="toolbar" focusgroup="toolbar wrap" aria-label="Table variation view" aria-controls="projects-section" data-variation-toolbar><div role="group" aria-label="Surface mode"><button type="button" data-variation-mode="both" aria-pressed="true">Both variations</button><button type="button" data-variation-mode="compat" aria-pressed="false">Original JS API</button><button type="button" data-variation-mode="native" aria-pressed="false">LilScript-native</button></div></div></div><div class="benchmark-table-wrap landing-ports" tabindex="0" role="region" aria-labelledby="projects-title"><table><thead><tr><th>Library and boundary</th><th>Raw</th><th>gzip-9</th><th>Brotli-11</th><th>Evidence</th></tr></thead><tbody>
-<!-- landing-ports:start -->
-<tr><th scope="row"><a href="https://yeargun.github.io/katexlil/">KaTeX</a><small>Main ESM; fonts and CSS excluded.</small></th><td><div class="metric-compat" data-variation-compat><span>263,473 → 247,701 B</span><small>−6.0% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 247,263 B</span><small>−6.2% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>76,117 → 73,582 B</span><small>−3.3% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 73,497 B</span><small>−3.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>62,959 → 61,250 B</span><small>−2.7% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 61,154 B</span><small>−2.9% vs original</small></div></td><td><a href="https://yeargun.github.io/katexlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/react-markdownlil/">react-markdown</a><small>Markdown-to-React pipeline; React external.</small></th><td><div class="metric-compat" data-variation-compat><span>146,329 → 108,282 B</span><small>−26.0% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 108,174 B</span><small>−26.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>46,814 → 42,782 B</span><small>−8.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 42,742 B</span><small>−8.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>41,092 → 36,764 B</span><small>−10.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 36,764 B</span><small>−10.5% vs original</small></div></td><td><a href="https://yeargun.github.io/react-markdownlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/markedlil/">Marked</a><small>Parse API; extension-only exports excluded.</small></th><td><div class="metric-compat" data-variation-compat><span>42,650 → 31,823 B</span><small>−25.4% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 31,676 B</span><small>−25.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>12,530 → 9,697 B</span><small>−22.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 9,688 B</span><small>−22.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>11,488 → 8,808 B</span><small>−23.3% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 8,780 B</span><small>−23.6% vs original</small></div></td><td><a href="https://yeargun.github.io/markedlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/zodlil/">Zod</a><small>Node package root; locale provider external.</small></th><td><div class="metric-compat" data-variation-compat><span>132,160 → 87,104 B</span><small>−34.1% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 84,669 B</span><small>−35.9% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>35,532 → 31,931 B</span><small>−10.1% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 31,615 B</span><small>−11.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>29,956 → 28,760 B</span><small>−4.0% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 28,600 B</span><small>−4.5% vs original</small></div></td><td><a href="https://yeargun.github.io/zodlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/motionlil/">Motion</a><small>Full Motion DOM entry; no React integration.</small></th><td><div class="metric-compat" data-variation-compat><span>135,340 → 112,479 B</span><small>−16.9% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 103,344 B</span><small>−23.6% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>45,028 → 40,785 B</span><small>−9.4% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 38,422 B</span><small>−14.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>40,188 → 36,093 B</span><small>−10.2% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 34,024 B</span><small>−15.3% vs original</small></div></td><td><a href="https://yeargun.github.io/motionlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/jquerylil/">jQuery</a><small>Browser singleton and jQuery API.</small></th><td><div class="metric-compat" data-variation-compat><span>87,344 → 74,174 B</span><small>−15.1% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 74,152 B</span><small>−15.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>30,458 → 28,539 B</span><small>−6.3% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 28,428 B</span><small>−6.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>27,631 → 25,711 B</span><small>−6.9% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 25,729 B</span><small>−6.9% vs original</small></div></td><td><a href="https://yeargun.github.io/jquerylil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/posthoglil/">PostHog</a><small>Seven submodules, each compared with PostHog’s own build of the same code; totals of the seven.</small></th><td><div class="metric-compat" data-variation-compat><span>46,660 → 43,673 B</span><small>−6.4% · smallest upstream per module</small></div><div class="metric-native metric-native-none" data-variation-native><small>7-module showcase</small></div></td><td><div class="metric-compat" data-variation-compat><span>19,045 → 18,734 B</span><small>−1.6% · smallest upstream per module</small></div><div class="metric-native metric-native-none" data-variation-native><small>7-module showcase</small></div></td><td><div class="metric-compat" data-variation-compat><span>17,234 → 16,953 B</span><small>−1.6% · smallest upstream per module</small></div><div class="metric-native metric-native-none" data-variation-native><small>7-module showcase</small></div></td><td><a href="https://yeargun.github.io/posthoglil/evidence.json">Files &amp; tests ↗</a><small>Measured 2026-10-04</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/monacolil/">Monaco</a><small>Partial editor namespace; CSS and workers excluded.</small></th><td><div class="metric-compat" data-variation-compat><span>4,528,715 → 227,756 B</span><small>−95.0% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 226,025 B</span><small>−95.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>1,143,993 → 62,103 B</span><small>−94.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 61,837 B</span><small>−94.6% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>883,285 → 54,211 B</span><small>−93.9% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 53,948 B</span><small>−93.9% vs original</small></div></td><td><a href="https://yeargun.github.io/monacolil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/mobxlil/">MobX</a><small>Production MobX 7 API.</small></th><td><div class="metric-compat" data-variation-compat><span>51,334 → 45,286 B</span><small>−11.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 43,435 B</span><small>−15.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>14,705 → 14,478 B</span><small>−1.5% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 14,053 B</span><small>−4.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>13,342 → 13,285 B</span><small>−0.4% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 12,868 B</span><small>−3.6% vs original</small></div></td><td><a href="https://yeargun.github.io/mobxlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/cnlil/">cn</a><small>Main class-merging API, including its tables.</small></th><td><div class="metric-compat" data-variation-compat><span>26,617 → 26,419 B</span><small>−0.7% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 26,381 B</span><small>−0.9% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>10,493 → 10,420 B</span><small>−0.7% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 10,397 B</span><small>−0.9% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>9,288 → 9,262 B</span><small>−0.3% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 9,198 B</span><small>−1.0% vs original</small></div></td><td><a href="https://yeargun.github.io/cnlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/playcanvaslil/">PlayCanvas</a><small>Shader-processing subsystem; not the complete engine.</small></th><td><div class="metric-compat" data-variation-compat><span>46,667 → 40,573 B</span><small>−13.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 37,602 B</span><small>−19.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>14,012 → 13,652 B</span><small>−2.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 12,892 B</span><small>−8.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>12,522 → 12,349 B</span><small>−1.4% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 11,627 B</span><small>−7.1% vs original</small></div></td><td><a href="https://yeargun.github.io/playcanvaslil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/solidlil/">Solid compatibility runtime</a><small>Experimental Solid 2 compatibility, including JavaScript providers.</small></th><td><div class="metric-compat" data-variation-compat><span>76,862 → 33,731 B</span><small>−56.1% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 32,031 B</span><small>−58.3% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>27,284 → 9,596 B</span><small>−64.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 9,330 B</span><small>−65.8% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>24,632 → 8,648 B</span><small>−64.9% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 8,496 B</span><small>−65.5% vs original</small></div></td><td><a href="https://yeargun.github.io/solidlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/threelil/">Three.js</a><small>Converted part of the three r187 main entry; the boundary grows as the port lands.</small></th><td><div class="metric-compat" data-variation-compat><span>565,186 → 575,369 B</span><small>+1.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 565,464 B</span><small>+0.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>136,496 → 147,298 B</span><small>+7.9% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 144,447 B</span><small>+5.8% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>110,765 → 121,426 B</span><small>+9.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 119,067 B</span><small>+7.5% vs original</small></div></td><td><a href="https://yeargun.github.io/threelil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-12-01</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/rehypelil/">rehype</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>218,304 → 158,518 B</span><small>−27.4% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 158,264 B</span><small>−27.5% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>67,636 → 56,585 B</span><small>−16.3% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 56,530 B</span><small>−16.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>54,909 → 47,911 B</span><small>−12.7% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 47,831 B</span><small>−12.9% vs original</small></div></td><td><a href="https://yeargun.github.io/rehypelil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remarklil/">remark</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>118,946 → 97,377 B</span><small>−18.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 96,888 B</span><small>−18.5% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>37,039 → 36,918 B</span><small>−0.3% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 37,001 B</span><small>−0.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>32,318 → 31,976 B</span><small>−1.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 31,997 B</span><small>−1.0% vs original</small></div></td><td><a href="https://yeargun.github.io/remarklil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/micromarklil/">micromark</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>81,809 → 64,092 B</span><small>−21.7% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 63,997 B</span><small>−21.8% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>26,621 → 26,051 B</span><small>−2.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 26,018 B</span><small>−2.3% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>23,008 → 22,133 B</span><small>−3.8% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 22,105 B</span><small>−3.9% vs original</small></div></td><td><a href="https://yeargun.github.io/micromarklil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/mdast-util-from-markdownlil/">mdast-util-from-markdown</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>84,774 → 68,253 B</span><small>−19.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 68,171 B</span><small>−19.6% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>27,170 → 26,326 B</span><small>−3.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 26,320 B</span><small>−3.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>23,436 → 22,328 B</span><small>−4.7% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 22,368 B</span><small>−4.6% vs original</small></div></td><td><a href="https://yeargun.github.io/mdast-util-from-markdownlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remark-parselil/">remark-parse</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>84,959 → 64,776 B</span><small>−23.8% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 64,784 B</span><small>−23.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>27,233 → 26,460 B</span><small>−2.8% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 26,385 B</span><small>−3.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>23,499 → 22,453 B</span><small>−4.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 22,441 B</span><small>−4.5% vs original</small></div></td><td><a href="https://yeargun.github.io/remark-parselil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/unifiedlil/">unified</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>14,375 → 11,667 B</span><small>−18.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 11,648 B</span><small>−19.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>5,264 → 4,456 B</span><small>−15.3% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 4,438 B</span><small>−15.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>4,791 → 4,045 B</span><small>−15.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 4,038 B</span><small>−15.7% vs original</small></div></td><td><a href="https://yeargun.github.io/unifiedlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/mdast-util-to-hastlil/">mdast-util-to-hast</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>16,904 → 13,834 B</span><small>−18.2% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 13,751 B</span><small>−18.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>5,472 → 5,395 B</span><small>−1.4% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 5,376 B</span><small>−1.8% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>4,947 → 4,917 B</span><small>−0.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 4,880 B</span><small>−1.4% vs original</small></div></td><td><a href="https://yeargun.github.io/mdast-util-to-hastlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remark-rehypelil/">remark-rehype</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>17,050 → 14,046 B</span><small>−17.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 13,960 B</span><small>−18.1% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>5,527 → 5,481 B</span><small>−0.8% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 5,463 B</span><small>−1.2% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>4,998 → 4,971 B</span><small>−0.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 4,961 B</span><small>−0.7% vs original</small></div></td><td><a href="https://yeargun.github.io/remark-rehypelil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/rehype-katexlil/">rehype-katex</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>1,246 → 1,218 B</span><small>−2.2% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 1,219 B</span><small>−2.2% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>700 → 689 B</span><small>−1.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 687 B</span><small>−1.9% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>613 → 590 B</span><small>−3.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 595 B</span><small>−2.9% vs original</small></div></td><td><a href="https://yeargun.github.io/rehype-katexlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/hast-util-to-htmllil/">hast-util-to-html</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>31,627 → 28,330 B</span><small>−10.4% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 28,336 B</span><small>−10.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>11,217 → 9,389 B</span><small>−16.3% · esbuild</small></div><div class="metric-native" data-variation-native><span>Native: 9,398 B</span><small>−16.2% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>9,833 → 8,311 B</span><small>−15.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 8,228 B</span><small>−16.3% vs original</small></div></td><td><a href="https://yeargun.github.io/hast-util-to-htmllil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/rehype-stringifylil/">rehype-stringify</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>31,728 → 28,731 B</span><small>−9.4% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 28,568 B</span><small>−10.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>11,255 → 9,398 B</span><small>−16.5% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 9,515 B</span><small>−15.5% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>9,875 → 8,433 B</span><small>−14.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 8,417 B</span><small>−14.8% vs original</small></div></td><td><a href="https://yeargun.github.io/rehype-stringifylil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remark-gfmlil/">remark-gfm</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>41,973 → 31,149 B</span><small>−25.8% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 28,663 B</span><small>−31.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>12,380 → 11,286 B</span><small>−8.8% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 11,147 B</span><small>−10.0% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>11,178 → 10,070 B</span><small>−9.9% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 9,956 B</span><small>−10.9% vs original</small></div></td><td><a href="https://yeargun.github.io/remark-gfmlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remark-breakslil/">remark-breaks</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>2,988 → 2,566 B</span><small>−14.1% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 2,529 B</span><small>−15.4% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>1,284 → 1,186 B</span><small>−7.6% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 1,185 B</span><small>−7.7% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>1,173 → 1,074 B</span><small>−8.4% · Terser</small></div><div class="metric-native" data-variation-native><span>Native: 1,073 B</span><small>−8.5% vs original</small></div></td><td><a href="https://yeargun.github.io/remark-breakslil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<tr><th scope="row"><a href="https://yeargun.github.io/remark-mathlil/">remark-math</a><small>Portable main-entry API; see the linked dependency boundary.</small></th><td><div class="metric-compat" data-variation-compat><span>6,112 → 5,282 B</span><small>−13.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 5,283 B</span><small>−13.6% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>2,265 → 2,229 B</span><small>−1.6% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 2,229 B</span><small>−1.6% vs original</small></div></td><td><div class="metric-compat" data-variation-compat><span>2,041 → 2,021 B</span><small>−1.0% · Oxc</small></div><div class="metric-native" data-variation-native><span>Native: 2,022 B</span><small>−0.9% vs original</small></div></td><td><a href="https://yeargun.github.io/remark-mathlil/comparison.json">Files &amp; tests ↗</a><small>Measured 2026-11-28</small></td></tr>
-<!-- landing-ports:end -->
-</tbody></table></div><p><a href="/compare.html#build-times">Build-time comparisons and methodology →</a></p></section>
+      <section class="landing-section landing-wrap" aria-labelledby="projects-title">
+        <div class="landing-heading">
+          <p class="landing-kicker">05 · Published ports</p>
+          <h2 id="projects-title">The github.io labs, one per library.</h2>
+          <p>
+            Each port has its own site: install the package, open the paired
+            demos, read the receipts. The in-repo stage is still here for the
+            rest of the corpus.
+          </p>
+        </div>
+        <div class="project-links">
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/solidlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/solidjs</span>
+            <h3>SolidLil</h3>
+            <p>
+              Solid 2.0 client and LSX. Official keyed table: 64.7% smaller
+              gzip and 65.5% smaller Brotli.
+            </p>
+            <b>yeargun.github.io/solidlil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/motionlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>motionlil 0.1.2</span>
+            <h3>Motion</h3>
+            <p>
+              Full Motion 13 DOM runtime exports. 16/16 paired demos; 10.2%
+              smaller gzip and 12.4% smaller Brotli in total.
+            </p>
+            <b>yeargun.github.io/motionlil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/mobxlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/mobx</span>
+            <h3>MobX</h3>
+            <p>
+              MobX 7 public API. 769 official tests; 3.1% smaller gzip and 2.5%
+              smaller Brotli than the Vite 8 Oxc lane.
+            </p>
+            <b>yeargun.github.io/mobxlil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/jquerylil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/jquery</span>
+            <h3>jQuery</h3>
+            <p>
+              jQuery 3.7.1 public API. Published drop-in; the LilScript ESM is
+              still 13.9% larger under gzip and 12.9% larger under Brotli than
+              the official minified file.
+            </p>
+            <b>yeargun.github.io/jquerylil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/markedlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/marked 18.0.13</span>
+            <h3>marked</h3>
+            <p>
+              18.0.10-compatible parse API. 660 cases; 1.9% smaller gzip and
+              5.0% smaller Brotli than parse-only Oxc.
+            </p>
+            <b>yeargun.github.io/markedlil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/zodlil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/zod</span>
+            <h3>Zod</h3>
+            <p>
+              Zod 4.4.3 classic-compatible API. The old core-only size claim is
+              withdrawn; the linked package and official export inventories do
+              not yet match.
+            </p>
+            <b>yeargun.github.io/zodlil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/posthoglil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/posthog-js</span>
+            <h3>posthog-js</h3>
+            <p>
+              Capture kernel plus five tabbed packs. Autocapture is 27.3%
+              smaller and replay core is 19.4% smaller on Brotli than Oxc.
+            </p>
+            <b>yeargun.github.io/posthoglil</b>
+          </a>
+          <a
+            class="project-link"
+            href="https://yeargun.github.io/monacolil/"
+            target="_blank"
+            rel="noopener"
+          >
+            <span>@itslil/monaco-editor</span>
+            <h3>Monaco</h3>
+            <p>
+              monaco-editor 0.56, submodule-by-submodule, plus the paired IDE:
+              54.2% smaller gzip and 53.4% smaller Brotli.
+            </p>
+            <b>yeargun.github.io/monacolil</b>
+          </a>
+          <a class="project-link" href="/demos.html">
+            <span>In-repo stage</span>
+            <h3>Demos and algorithms</h3>
+            <p>
+              Lastro, hashes, paired Closure cases, and the rest of the corpus
+              on this site.
+            </p>
+            <b>Browse every demo</b>
+          </a>
+        </div>
+        <div class="landing-actions">
+          <a class="secondary-link" href="/demos.html#solidlil-keyed">Solid keyed pair</a>
+          <a class="secondary-link" href="/demos.html#motion-showcase-carousel">Motion carousel</a>
+          <a class="secondary-link" href="/demos.html#lastro">Lastro</a>
+          <a class="secondary-link" href="/solidlil.html">SolidLil evidence</a>
+          <a class="secondary-link" href="/lilastro.html">Lilastro</a>
+          <a class="secondary-link" href="/lastro.html">Lastro notes</a>
+          <a class="secondary-link" href="/delivery.html">Lilpack</a>
+        </div>
+      </section>
 
       <section class="landing-section landing-wrap" aria-labelledby="toolchain-title">
         <div class="landing-heading">
@@ -196,9 +751,9 @@ c({x:3,y:4})==25&amp;&amp;console.log(`sum=${a}`);</code></pre>
         <div class="idea-grid">
           <article>
             <span>Lilpack</span>
-            <h3>Development reloads</h3>
+            <h3>Vite-speed reloads</h3>
             <p>
-              <code>lilpack dev</code> turns expensive search off and keeps HMR
+              <code>lilpack dev</code> turns candidate search off and keeps HMR
               honest. Production uses the project <code>lilscript.toml</code>.
             </p>
           </article>
@@ -222,7 +777,22 @@ c({x:3,y:4})==25&amp;&amp;console.log(`sum=${a}`);</code></pre>
         </div>
       </section>
 
-      <section class="landing-section landing-wrap" aria-labelledby="models-title"><div class="landing-heading"><p class="landing-kicker">07 · Read the scope</p><h2 id="models-title">A benchmark is a specific claim.</h2><p>Full-library, selected-API and compatibility-runtime results answer different questions. Check the linked API boundary, external dependencies and test coverage before choosing a package. Compiler transformations can reduce transfer size while making a workload slower; measure the workload that matters to your application.</p></div></section>
+      <section class="landing-section landing-wrap" aria-labelledby="models-title">
+        <div class="landing-heading">
+          <p class="landing-kicker">07 · Models, and the measured median</p>
+          <h2 id="models-title">Current models write LilScript without much invention.</h2>
+          <p>
+            That was not the plan; it is just what we keep seeing. A library
+            rewrite is often close to one-shot, and the compiled file is usually
+            smaller once gzip or Brotli is applied. Across the 15 currently
+            comparable rows, the median project result is 7.7% smaller under
+            gzip-9 and 7.5% smaller under Brotli-11. Zod remains visible but is
+            excluded until its package surface matches. This is a snapshot with
+            one vote per project, including losses and near-ties — not a
+            promise that every file will move that far.
+          </p>
+        </div>
+      </section>
     </main>
 
     <footer class="landing-footer landing-wrap">

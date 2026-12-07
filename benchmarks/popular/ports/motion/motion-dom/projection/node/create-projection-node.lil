@@ -1801,15 +1801,13 @@ export class ProjectionNode extends WithDepth {
         }
         Box? leadTarget = lead.target;
         if (localTarget != null && leadTarget != null) {
-          Box targetBox = localTarget;
           float xLength = calcLength(selfLayoutMeasurements.layoutBox.x);
-          targetBox.x.min = leadTarget.x.min;
-          targetBox.x.max = targetBox.x.min + xLength;
+          localTarget.x.min = leadTarget.x.min;
+          localTarget.x.max = localTarget.x.min + xLength;
           float yLength = calcLength(selfLayoutMeasurements.layoutBox.y);
-          targetBox.y.min = leadTarget.y.min;
-          targetBox.y.max = targetBox.y.min + yLength;
-          this.target = targetBox;
-          resolvedTarget = targetBox;
+          localTarget.y.min = leadTarget.y.min;
+          localTarget.y.max = localTarget.y.min + yLength;
+          resolvedTarget = localTarget;
         }
       }
     }
@@ -2158,9 +2156,7 @@ void notifyLayoutUpdate(ProjectionNode node) {
             Box? relativeTarget = node.relativeTarget;
             if (relativeTarget != null && node.currentAnimation == null) {
               node.isProjectionDirty = true;
-              Box targetBox = relativeTarget;
-              targetBox.x.max = targetBox.x.min + length;
-              node.relativeTarget = targetBox;
+              relativeTarget.x.max = relativeTarget.x.min + length;
             }
           } else {
             length = calcLength(layout.y);
@@ -2168,9 +2164,7 @@ void notifyLayoutUpdate(ProjectionNode node) {
             Box? relativeTarget = node.relativeTarget;
             if (relativeTarget != null && node.currentAnimation == null) {
               node.isProjectionDirty = true;
-              Box targetBox = relativeTarget;
-              targetBox.y.max = targetBox.y.min + length;
-              node.relativeTarget = targetBox;
+              relativeTarget.y.max = relativeTarget.y.min + length;
             }
           }
           return null;

@@ -10,7 +10,8 @@ Regex rjsonp = new Regex("(=)\\?(?=&|$)|\\?\\?");
 
 JsValue[] oldCallbacks = [];
 
-JsValue jsonpCallbackFactory = JS.method0((JsValue self) => {
+JsValue jsonpCallbackFactory() {
+  JsValue self = this;
   JsValue callback = oldCallbacks.pop();
   if (!callback.truthy()) {
     JsValue guidVal = nonce["guid"];
@@ -19,7 +20,7 @@ JsValue jsonpCallbackFactory = JS.method0((JsValue self) => {
   }
   self[callback] = true;
   return callback;
-});
+}
 
 struct JsonpSetup {
   string jsonp;

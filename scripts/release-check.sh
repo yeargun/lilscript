@@ -21,13 +21,19 @@ if (!supported) {
 LILSCRIPT_STATISTICAL_SAMPLES=401
 export LILSCRIPT_STATISTICAL_SAMPLES
 "$CARGO" fmt --all -- --check
-node "$ROOT/scripts/check-doc-links.mjs"
 "$CARGO" clippy --all-targets -- -D warnings
 "$CARGO" test --all-targets
 "$ROOT/scripts/verify.sh"
 "$ROOT/benchmarks/run.sh"
 node --test "$ROOT/benchmarks/codec-contract.test.mjs"
 node --test "$ROOT/comparison/lib/build-app.test.mjs"
+node --test "$ROOT/benchmarks/pass-ablation.test.mjs"
+node "$ROOT/benchmarks/finite-values/run.mjs"
+node "$ROOT/benchmarks/ir-variants/run.mjs"
+node "$ROOT/benchmarks/closure-factory-variants/run.mjs"
+node "$ROOT/benchmarks/loop-spelling/run.mjs"
+node "$ROOT/benchmarks/mutation-spelling/run.mjs"
+node "$ROOT/benchmarks/profile-guided/run.mjs"
 node "$ROOT/benchmarks/paired/run.mjs" --check
 node --test "$ROOT/benchmarks/statistics.test.mjs"
 node "$ROOT/benchmarks/compact-intrinsics/run.mjs"

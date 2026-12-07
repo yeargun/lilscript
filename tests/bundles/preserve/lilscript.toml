@@ -4,5 +4,6 @@ inlining = false
 [mangle]
 identifiers = false
 
-[delivery]
+[bundle]
 mode = "preserve-modules"
+

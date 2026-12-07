@@ -11,6 +11,7 @@ bumpalo = { version = "3", features = ["collections"] }
 clap = { version = "4.5", features = ["derive"] }
 ahash = "0.8"
 indexmap = "2"
+rayon = "1.10"
 lsp-server = "0.10"
 serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }
@@ -27,35 +28,10 @@ libz-sys = { version = "=1.1.24", features = ["static"] }
 compu-brotli-sys = "=1.1.0"
 sha2 = "0.10"
 semver = { version = "1", features = ["serde"] }
-# Oxc is the independent parser of the delivered file: admission re-parses
-# every delivered JavaScript file and compares its structure with the printed
-# tree's (src/admission_parse.rs, plan task M2.5). It also parses foreign host
-# modules (src/host_modules.rs) and decides regular expression literals
-# (src/js_regex.rs, below).
-oxc_allocator = "=0.143.0"
-oxc_parser = "=0.143.0"
-oxc_span = "=0.143.0"
-# Foreign host modules (TypeScript or JavaScript) are type-stripped from their
-# ESTree form's spans before delivery; no transformer or code generator.
-oxc_ast = { version = "=0.143.0", features = ["serialize"] }
-oxc_ast_visit = "=0.143.0"
-oxc_semantic = "=0.143.0"
-# The standard regular-expression grammar (already built as oxc_parser's default
-# feature) decides when a constructor pattern outside js_regex's proven subset
-# can be a literal: an invalid literal would be an early error.
-oxc_regular_expression = "=0.143.0"
-
-[dev-dependencies]
-oxc_ast = "=0.143.0"
 
 [lib]
 name = "lilscript"
 path = "src/lib.rs"
-
-[patch.crates-io]
-# Same pinned encoder, built with its official cleanup-on-allocation-failure
-# contract so a compiler budget denial cannot terminate the process.
-compu-brotli-sys = { path = "vendor/compu-brotli-sys" }
 
 [[bin]]
 name = "lilscript"
@@ -68,25 +44,3 @@ path = "src/bin/lilpack.rs"
 [[bin]]
 name = "lilscript-codec"
 path = "src/bin/lilscript-codec.rs"
-
-# The shipped, measured profile. `debug-assertions` is off here on purpose: this
-# is the binary the fleet builds and scores, and an assertion is not free.
-#
-# Stated explicitly because its absence was load-bearing and invisible. With no
-# `[profile.release]` section at all, every `debug_assert!` in the tree compiled
-# out of exactly the builds that measure ports, so an invariant guarded that way
-# was never checked where it mattered. A gate must say which profile it holds in.
-[profile.release]
-debug-assertions = false
-
-# Release code paths with invariants live. Same optimisation level and the same
-# codec linkage as `release`, so timings and bytes stay comparable, but
-# `debug_assert!` fires.
-#
-# Use this for any gate that asserts a compiler invariant rather than an output
-# byte: `cargo test --profile release-assert`, and the twin-witness runs of the
-# target-tree migration (`migration/002-the-instrument.md`). Do not publish sizes
-# or timings from it -- publish from `release`.
-[profile.release-assert]
-inherits = "release"
-debug-assertions = true

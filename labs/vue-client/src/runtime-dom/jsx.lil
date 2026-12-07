@@ -1,3 +1,0 @@
-// This owner mirrors a declaration-only TypeScript module. It intentionally
-// contributes no runtime exports while retaining a concrete one-to-one owner.
-extern JsValue JSX;

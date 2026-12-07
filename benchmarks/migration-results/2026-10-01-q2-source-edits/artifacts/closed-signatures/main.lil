@@ -1,1 +1,0 @@
-int f(int x,int spare){return x+1;}print(f(2,4));print(f(5,4));

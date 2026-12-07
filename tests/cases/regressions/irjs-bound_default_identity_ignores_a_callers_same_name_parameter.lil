@@ -1,1 +1,0 @@
-int seed=7;int read(int value=seed){return value;}void caller(int seed){print(read());}caller(2);

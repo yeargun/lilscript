@@ -1,8 +1,0 @@
-effort.level=0
-[policy.tactics]
-dead-code-elimination='on'
-inlining='off'
-constant-folding='off'
-scalar-replacement='off'
-[target.native]
-objective='balanced'

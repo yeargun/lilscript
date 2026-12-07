@@ -1,42 +1,36 @@
 # JavaScript vs native
 
-Parent: [Language](README.md). Related: [mission](../mission.md),
-[current architecture](../compilation/current-architecture.md),
-[native support](../../native-support.md), [configuration](../../configuration.md).
+Parent: [Language](README.md). Related: [mission](../mission.md), [native config](../config/native.md).
 
-`--target all` shares parsing, checking and target-neutral Program rules.
-Folding, liveness, inlining, scalar replacement and ownership facts feed both
-targets. JavaScript then chooses representations and names against its selected
-raw/gzip/Brotli objective. Native admits concrete storage and emits strict C11.
-Neither target may change arithmetic, identity, effects or source lifetimes to
-make a representation cheaper.
+## Shared frontend, two optimizer copies
 
-| Facility | JavaScript | Native |
+`--target all` parses and type-checks once, then optimizes **separate** IR copies:
+
+- JS uses `js_optimizer_options()` (priority inline budgets, compression-gated compress passes, JS effort features).
+- Native uses `optimizer_options()` plus `[native]` storage placement. `javascript.priority` does **not** change C.
+
+Native object code is produced by emitting C and invoking `${CC:-clang} -O3`. The C text is the portable artifact.
+
+## Reject rather than approximate
+
+| Feature | JS | Native |
 |---|---|---|
-| Scalars, UTF-16 strings, generic products, arrays and collections | JavaScript values and checked source operations | Owned layouts, typed views and tagged boundaries |
-| Records, shapes, Object operations and typed JSON | Source-owned objects and selected encodings | Owned records/arrays, checked representation views and exact decimal conversion |
-| Exceptions | Structured throw/catch/finally | Owned status with lexical cleanup and completion preservation |
-| Generators and async/tasks | Generators and Promise jobs | Typed frames, iterator completion and an owned FIFO microtask queue |
-| Typed Regex operations and Unicode casing | Engine operations | Pinned QuickJS libregexp and Unicode 17 tables; no interpreter fallback |
-| Extern functions and public libraries | Explicit JavaScript host/module ABI | Explicit function providers and namespaced generated C interfaces |
-| Host-specific JsValue operations, extern JS classes, dynamic import and JS reflection | JavaScript host contract | Source-qualified diagnostic |
+| `extern class` / host objects | Direct property ops | Diagnostic |
+| `JsValue`, `JSON.parse`, `Regex` | Implemented | Diagnostic |
+| `Task`, `async`/`await`, generators | Native Promise / `function*` | Diagnostic |
+| `import extern`, `import()` | ESM / typed task | Diagnostic |
+| Unions / nullables | Erased / raw `null` | Tags at boundaries |
+| Class inheritance | Flattened static dispatch | Rejected until pointer ABI |
+| Generics | Erased | Box at polymorphic boundaries |
 
-Portable tagged values and `JS.assume` views are supported by native; their
-presence alone is not a JavaScript-only classification. Arbitrary JS host
-objects and regex match objects still require a JavaScript host. The detailed
-[capability inventory](../../native-support.md) states the representation and
-interface boundaries; admission of a family does not admit every combination.
+This is a **language** rule: a JS size trick that needs a different native meaning is illegal. Compression work belongs in codec-scored JS emission, not in forked semantics.
 
-`[target.native]` controls compiler, strict speed/size/balanced flags, artifacts,
-SDK/triple, WebAssembly stack reservation, diagnostics and runtime resource
-limits. It also controls immutable static data, proven closure stack storage
-and closed generic specialization. Each control documents its compile-time,
-artifact-size and runtime tradeoff. Disabling an optimization keeps the general
-representation; enabling it never bypasses its proof. The retired top-level
-`[native]` table remains ineffective.
+## Native-only knobs
 
-JavaScript compression and native execution are measured separately. Native
-qualification includes GCC/Clang, sanitizers, independent JavaScript oracles
-and an executed WASI profile. A C flag or a smaller C source file is not itself
-evidence of a smaller executable or faster execution. The migration evidence
-records the measured workloads and the limits of each comparison.
+`[native]`: partial escape analysis, stack allocation, region allocation, `stack_array_element_limit`. Eligible non-escaping arrays/classes/closure envs go on the frame; larger bounded arrays go in a per-function region released on every return. Values that return, go global, hit a phi, get captured unsafely, or pass an unknown call stay on the heap. These change storage, not source-visible ownership.
+
+`profile_guided` on `[optimization]` can feed native PGO the same way; JS additionally requires the JS effort feature `profile-guided-optimization`.
+
+## Current focus
+
+JS transfer size (gzip/Brotli) is the active race. Native exists to keep the IR honest and to ship `exec` later. Do not add JS-only semantic shortcuts that would make the second backend a lie.

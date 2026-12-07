@@ -1,1 +1,0 @@
-import {read} from "./core";print("b loaded");export int onlyB(){return 7;}export {read};

@@ -1,5 +1,0 @@
-{
-  "setup": "",
-  "exercise": "await load(\"main\");",
-  "expected": "3\n6"
-}

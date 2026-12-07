@@ -1,4 +1,0 @@
-
-> @itslil/remark-rehype@11.1.4 test:types
-> tsc --noEmit
-

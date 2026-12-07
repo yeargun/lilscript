@@ -1,3 +1,0 @@
-export JsValue noopDirectiveTransform() {
-  return JS.object("props", JS.array());
-}

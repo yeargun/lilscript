@@ -57,47 +57,47 @@ void computeStyleTests() {
 
 export bool boxSizingReliable() {
   computeStyleTests();
-  bool? current = boxSizingReliableVal;
-  if (current == null) {
+  if (boxSizingReliableVal == null) {
     return false;
   }
-  return current;
+  bool value = boxSizingReliableVal;
+  return value;
 }
 
 bool pixelBoxStyles() {
   computeStyleTests();
-  bool? current = pixelBoxStylesVal;
-  if (current == null) {
+  if (pixelBoxStylesVal == null) {
     return false;
   }
-  return current;
+  bool value = pixelBoxStylesVal;
+  return value;
 }
 
 export bool pixelPosition() {
   computeStyleTests();
-  bool? current = pixelPositionVal;
-  if (current == null) {
+  if (pixelPositionVal == null) {
     return false;
   }
-  return current;
+  bool value = pixelPositionVal;
+  return value;
 }
 
 export bool reliableMarginLeft() {
   computeStyleTests();
-  bool? current = reliableMarginLeftVal;
-  if (current == null) {
+  if (reliableMarginLeftVal == null) {
     return false;
   }
-  return current;
+  bool value = reliableMarginLeftVal;
+  return value;
 }
 
 export bool scrollboxSize() {
   computeStyleTests();
-  bool? current = scrollboxSizeVal;
-  if (current == null) {
+  if (scrollboxSizeVal == null) {
     return false;
   }
-  return current;
+  bool value = scrollboxSizeVal;
+  return value;
 }
 
 export bool reliableTrDimensions() {
@@ -131,11 +131,11 @@ export bool reliableTrDimensions() {
     JS.invoke(documentElement, "removeChild", table);
   }
 
-  bool? current = reliableTrDimensionsVal;
-  if (current == null) {
+  if (reliableTrDimensionsVal == null) {
     return false;
   }
-  return current;
+  bool value = reliableTrDimensionsVal;
+  return value;
 }
 
 void initSupport() {

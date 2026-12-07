@@ -1,820 +1,85 @@
-//! `lilscript.toml`: the project configuration and its resolution into the
-//! compiler's policy.
-//!
-//! A configuration is read in two steps. The retired-key table
-//! (`RETIRED_KEYS`) is applied to the parsed TOML first: a key this compiler no
-//! longer reads is removed with a warning, and a key whose meaning it cannot
-//! honour refuses the configuration. What remains is deserialized strictly, so
-//! an unknown key is an error. Nothing is accepted silently.
-
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::js_syntax_target::{resolve_ecmascript_target, EcmaScriptEdition};
-#[path = "config_host.rs"]
-mod host;
-pub use host::HostConfig;
-#[path = "config_native.rs"]
-mod native;
-pub use native::{NativeArtifact, NativeObjective, NativeSanitizer, TargetNativeConfig};
+use crate::codegen_ir_js::{
+    ControlFlowSpelling, FunctionLayout, FunctionSpelling, HostAliasSpelling, IdentifierAlphabet,
+    IrJsOptions, LoopSpelling, MutationSpelling, PhiAffinityMode, StateMachineSpelling,
+    StringQuote,
+};
+use crate::codegen_native::NativeOptions;
+use crate::js_syntax_target::{resolve_ecmascript_target, EcmaScriptEdition, JsSyntaxFeature};
+use crate::optimizer::OptimizationOptions;
+use crate::profile::{JavaScriptPerformanceWeights, OptimizationProfile};
 
-/// What becomes of a configuration key this compiler no longer reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Retirement {
-    /// The key is removed before the configuration is read, and the loader
-    /// warns: "`<key>` has no effect in this compiler: <reason>; remove it".
-    NoEffect(&'static str),
-    /// The configuration is refused with this reason.
-    Refused(&'static str),
-    /// Refused with `refused` unless the key holds `value`. With that value
-    /// the key is kept when `then` is `None` (the compiler reads it), and
-    /// removed with a warning when `then` gives the reason it has no effect.
-    RefusedUnless {
-        value: RetiredValue,
-        then: Option<&'static str>,
-        refused: &'static str,
-    },
-    /// The key's remaining meaning moved to key `to` (a path of the same
-    /// form): its value is moved there unless an equivalent `to` is set too;
-    /// contradictory values fail. The loader
-    /// warns: "`<key>` is replaced by `<to>`: <reason>; rename it".
-    Renamed {
-        to: &'static str,
-        reason: &'static str,
-    },
-    /// Kept while it holds `value`, which still has a meaning; any other
-    /// value is removed with a warning that it has no effect.
-    NoEffectUnless {
-        value: RetiredValue,
-        reason: &'static str,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PublicAggregateAbi {
+    #[default]
+    Named,
+    Positional,
 }
 
-/// The one value a conditionally refused key may hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetiredValue {
-    String(&'static str),
-    Integer(i64),
+/// Runtime layout for class and struct instances. `Positional` emits array slots, which is the
+/// smallest possible output. `Named` emits hidden-class objects, which cost fewer bytes per
+/// instance at runtime because V8 stores named properties inline instead of behind a separate
+/// elements backing store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AggregateLayout {
+    #[default]
+    Positional,
+    Named,
 }
 
-impl RetiredValue {
-    fn matches(self, value: &toml::Value) -> bool {
-        match (self, value) {
-            (Self::String(expected), toml::Value::String(actual)) => expected == actual,
-            (Self::Integer(expected), toml::Value::Integer(actual)) => expected == *actual,
-            _ => false,
-        }
-    }
-}
-
-const OLD_OPTIMIZER: &str =
-    "it switched a pass of the old compiler's optimizer, which was deleted; \
-this compiler's optional transformations are permitted per family in `[policy.tactics]`";
-const OLD_EMITTER: &str =
-    "it chose a spelling in the old compiler's JavaScript emitter, which was deleted";
-const OLD_NAMING: &str = "it steered the old compiler's local naming, which was deleted; \
-this compiler chooses names per artifact";
-const OLD_SEARCH: &str = "it bounded the old compiler's candidate search, which was deleted";
-/// The structural beam's one fixed schedule, whatever level reaches it
-/// (architecture §9.6: it "runs at one fixed schedule (today's level-13
-/// schedule)"): the level-13 production values of the ladders this replaced.
-
-const EFFORT_SCHEDULE: &str = "the effort level's versioned schedule budgets the walk and the \
-structural search (architecture §13.4; `--print-policy` prints it); a per-project search budget \
-will be refused (Y7)";
-const OLD_INLINER: &str = "it bounded the old compiler's inliner, which was deleted";
-const SIBLING_LINE: &str = "it configured the `migration/target-tree` line of the compiler, \
-which this compiler does not implement";
-const PROFILE_GUIDED: &str =
-    "profile-guided optimization belonged to the old compiler and was removed with it";
-const RUNTIME_SCORING: &str = "it weighted the old compiler's static runtime-cost scores; \
-size is the objective, and runtime limits need runtime estimators that do not exist yet";
-
-/// Every configuration key this compiler no longer reads, by dotted path. A
-/// path names a key or a whole table; a table entry covers every key in it.
-/// Applied to the parsed TOML before strict deserialization
-/// (`parse_project_config`). The list entries of `javascript.compression` and
-/// `javascript.optimizations` are retired separately
-/// (`RETIRED_COMPRESSION_DECISIONS`, `RETIRED_JAVASCRIPT_OPTIMIZATIONS`).
-pub const RETIRED_KEYS: &[(&str, Retirement)] = &[
-    (
-        "javascript.candidate_search",
-        Retirement::NoEffectUnless {
-            value: RetiredValue::String("off"),
-            reason: EFFORT_SCHEDULE,
-        },
-    ),
-    (
-        "javascript.cost_model",
-        Retirement::Renamed {
-            to: "objective.codecs",
-            reason: "the objective is its own table with its codecs' settings (schema v3, architecture §14.1)",
-        },
-    ),
-    (
-        "javascript.optimization_level",
-        Retirement::Renamed {
-            to: "effort.level",
-            reason: "the effort level is its own table (schema v3, architecture §14.1)",
-        },
-    ),
-    ("javascript.candidate_limit", Retirement::NoEffect(EFFORT_SCHEDULE)),
-    ("javascript.candidate_byte_budget", Retirement::NoEffect(EFFORT_SCHEDULE)),
-    ("javascript.candidate_beam_width", Retirement::NoEffect(EFFORT_SCHEDULE)),
-    ("javascript.candidate_proposal_limit", Retirement::NoEffect(EFFORT_SCHEDULE)),
-    ("javascript.terminal_codec_probe_limit", Retirement::NoEffect(EFFORT_SCHEDULE)),
-    (
-        "compiler.backend",
-        Retirement::Refused("there is one compiler; remove [compiler] backend"),
-    ),
-    (
-        "compiler.resources",
-        Retirement::NoEffect(
-            "the compiler compiles and encodes on one thread; worker threads and codec workers are not implemented yet",
-        ),
-    ),
-    (
-        "policy.search.interaction_interval",
-        Retirement::NoEffect("the search has no pairwise interaction phase"),
-    ),
-    (
-        "policy.constraints",
-        Retirement::Refused(
-            "size is the objective; runtime constraints need runtime estimators that do not exist yet; remove [policy.constraints]",
-        ),
-    ),
-    ("optimization.algebraic_simplification", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.common_subexpression_elimination", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.finite_value_propagation", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.global_optimization", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.inline_closure_factories", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.constant_parameter_specialization", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.specialize_tagged_constants", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.dead_store_elimination", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.capture_signature_cloning", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.identical_function_folding", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.function_subsumption", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.pipeline_fusion", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.partial_escape_sinking", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.region_outlining", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.expression_superopt", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.path_sensitive_propagation", Retirement::NoEffect(OLD_OPTIMIZER)),
-    ("optimization.profile_guided", Retirement::NoEffect(PROFILE_GUIDED)),
-    (
-        "optimization.for_of_specialize_family",
-        Retirement::RefusedUnless {
-            value: RetiredValue::Integer(0),
-            then: Some("the for-of family specialization was an old-compiler source rewrite"),
-            refused: "the for-of family specialization was an old-compiler source rewrite and was removed; remove the key",
-        },
-    ),
-    (
-        "javascript.priority",
-        Retirement::RefusedUnless {
-            value: RetiredValue::String("size-first"),
-            then: None,
-            refused: "size is the objective; runtime priorities need runtime estimators that do not exist yet; use `priority = \"size-first\"` or remove the key",
-        },
-    ),
-    (
-        "javascript.public_aggregate_abi",
-        Retirement::RefusedUnless {
-            value: RetiredValue::String("named"),
-            then: Some("public aggregates are plain objects with named fields (D2), the only shape"),
-            refused: "public aggregates are plain objects with named fields (D2); the positional shape is not produced; remove the key",
-        },
-    ),
-    ("javascript.pool_numeric_literals", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.integer_coercions", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.inline_instruction_limit", Retirement::NoEffect(OLD_INLINER)),
-    ("javascript.inline_control_flow_limit", Retirement::NoEffect(OLD_INLINER)),
-    ("javascript.max_inline_growth", Retirement::NoEffect(OLD_INLINER)),
-    (
-        "javascript.terminal_cleanup_finalists",
-        Retirement::NoEffect(
-            "it carried spellings through the old compiler's text cleanup, which was deleted",
-        ),
-    ),
-    ("javascript.max_candidate_raw_growth_percent", Retirement::NoEffect(OLD_SEARCH)),
-    ("javascript.function_layout_exact_limit", Retirement::NoEffect(OLD_SEARCH)),
-    ("javascript.precise_cross_scope_shadowing", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.transitive_nested_shadowing", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.frequency_order_local_names", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.local_name_reserve", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.stable_local_names", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.local_name_coalescing", Retirement::NoEffect(OLD_NAMING)),
-    ("javascript.idiom_directed_naming", Retirement::NoEffect(OLD_NAMING)),
-    (
-        "javascript.function_scope",
-        Retirement::NoEffect(
-            "the module wrapper was an old-compiler emission; it returns as the `format` contract axis (plan M3.1)",
-        ),
-    ),
-    ("javascript.emit_pure_annotations", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.truthy_nullable_checks", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.name_ordering", Retirement::NoEffect(SIBLING_LINE)),
-    ("javascript.terminal_cleanup_chain", Retirement::NoEffect(SIBLING_LINE)),
-    ("javascript.wide_single_use_collapse", Retirement::NoEffect(SIBLING_LINE)),
-    ("javascript.iife_private_callee_clusters", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.nested_once_run_helpers", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.aggregate_operand_order_fusion", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.sink_entry_function_declarations", Retirement::NoEffect(OLD_EMITTER)),
-    (
-        "javascript.function_spelling",
-        Retirement::NoEffect(
-            "this compiler chooses the spelling of private functions itself, and an exported function keeps the callable kind its source declares (D2)",
-        ),
-    ),
-    ("javascript.struct_method_shorthand", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.local_phi_expression_regions", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.rematerialize_member_reads", Retirement::NoEffect(OLD_EMITTER)),
-    ("javascript.aggregate_layout", Retirement::NoEffect(OLD_EMITTER)),
-    (
-        "javascript.strip_console",
-        Retirement::Renamed {
-            to: "javascript.strip_debug",
-            reason: "`print` is a program effect and is never stripped; the key's other half, \
-dropping `debugLog` calls, is `javascript.strip_debug` (host `console.*` calls are \
-`javascript.strip_console_calls`)",
-        },
-    ),
-    ("javascript.startup", Retirement::NoEffect(RUNTIME_SCORING)),
-    ("javascript.performance", Retirement::NoEffect(RUNTIME_SCORING)),
-    (
-        "mangle.exports",
-        Retirement::NoEffect(
-            "a library build (`--target js-module`) keeps its export names and an application build has none to keep",
-        ),
-    ),
-    (
-        "mangle.extern_fields",
-        Retirement::NoEffect("extern fields keep their declared host names; property mangling applies only to proven private fields"),
-    ),
-    (
-        "mangle.internal_properties",
-        Retirement::NoEffect(
-            "private field renaming is controlled by policy.tactics.property-mangling; the old untyped heuristic is retired",
-        ),
-    ),
-    ("profile", Retirement::NoEffect(PROFILE_GUIDED)),
-    (
-        "native",
-        Retirement::NoEffect(
-            "these switched the old compiler's C emitter, which was deleted; the native target has no such switches",
-        ),
-    ),
-];
-
-/// `javascript.compression` entries that no longer decide anything. Each chose
-/// an old-compiler emission or search family.
-pub const RETIRED_COMPRESSION_DECISIONS: &[&str] = &[
-    "entropy-aware-mangling",
-    "quote-style-selection",
-    "export-mangling",
-    "size-aware-inlining",
-    "safe-integer-coercion-elision",
-    "compact-boolean-literals",
-    "standard-grammar-elision",
-    "structured-closure-inlining",
-    "pure-helper-inlining",
-    "dense-string-return-tables",
-    "host-alias-spelling",
-    "regex-literals",
-    "unused-catch-binding-elision",
-    "compact-generator-star",
-    "callee-default-arguments",
-    "scalar-phi-copies",
-    "phi-affinity-coalescing",
-    "ir-inlining-variants",
-    "exported-internal-inlining",
-    "global-alias-forwarding",
-    "ir-closure-factory-variants",
-    "ir-phase-ordering-variants",
-    "loop-spelling-selection",
-    "mutation-spelling-selection",
-    "indexed-char-at",
-    "effect-ternary",
-    "array-pipeline-fusion",
-    "partial-escape-sinking",
-    "region-outlining",
-    "expression-superoptimization",
-    "path-sensitive-propagation",
-    "joint-representation-search",
-    "joint-chunk-symbol-search",
-];
-
-/// `javascript.optimizations` entries that no longer decide anything. Each
-/// named an old-compiler search family.
-pub const RETIRED_JAVASCRIPT_OPTIMIZATIONS: &[&str] = &[
-    "ir-inlining-variants",
-    "ir-closure-factory-variants",
-    "ir-phase-ordering-variants",
-    "ir-function-subsumption-variants",
-    "ir-specialization-variants",
-    "structural-control-flow-variants",
-    "ssa-destruction-variants",
-    "conditional-expression-variants",
-    "expression-phi-region-variants",
-    "local-phi-expression-region-variants",
-    "phi-edge-value-forwarding-variants",
-    "constructor-initializer-fusion-variants",
-    "fresh-literal-factory-inlining-variants",
-    "default-argument-variants",
-    "comma-expression-variants",
-    "operand-order-fusion-variants",
-    "structural-loop-variants",
-    "do-loop-variants",
-    "update-loop-variants",
-    "switch-lowering-variants",
-    "compound-mutation-variants",
-    "entropy-property-assignment",
-    "parsed-peephole",
-    "startup-cost-guard",
-    "performance-shape-model",
-    "profile-guided-optimization",
-    "capture-signature-cloning",
-    "identical-function-folding",
-    "function-layout-variants",
-    "ir-compress-pass-variants",
-    "joint-chunk-symbol-search",
-    "joint-representation-search",
-];
-
-/// Apply the retired-key table to a parsed configuration: remove what has no
-/// effect, and return one warning for each removal. The first refusal is the
-/// error.
-pub fn apply_retired_keys(table: &mut toml::Table) -> Result<Vec<String>, String> {
-    let mut warnings = Vec::new();
-    for &(key, retirement) in RETIRED_KEYS {
-        let path = key.split('.').collect::<Vec<_>>();
-        let Some(value) = lookup(table, &path) else {
-            continue;
-        };
-        let no_effect = match retirement {
-            Retirement::NoEffect(reason) => reason,
-            Retirement::Renamed { to, reason } => {
-                let value = value.clone();
-                let target = to.split('.').collect::<Vec<_>>();
-                remove(table, &path);
-                if let Some(current) = lookup(table, &target) {
-                    // The single-codec legacy alias and the singleton list
-                    // have the same meaning. A several-codec request does not.
-                    let equal = if to == "objective.codecs" {
-                        let codecs = |value: &toml::Value| match value {
-                            toml::Value::Array(values) => values.clone(),
-                            value => vec![value.clone()],
-                        };
-                        codecs(current) == codecs(&value)
-                    } else {
-                        current == &value
-                    };
-                    if !equal {
-                        return Err(format!("`{key}` contradicts `{to}`; remove the retired alias or use the same value"));
-                    }
-                    warnings.push(format!(
-                        "`{key}` is replaced by `{to}`, which already has the same value: {reason}; remove the alias"
-                    ));
-                } else {
-                    insert(table, &target, value);
-                    warnings.push(format!(
-                        "`{key}` is replaced by `{to}`, which takes its value: {reason}; rename it"
-                    ));
-                }
-                continue;
-            }
-            Retirement::Refused(reason) => return Err(format!("`{key}` is refused: {reason}")),
-            Retirement::RefusedUnless {
-                value: allowed,
-                then,
-                refused,
-            } => {
-                if !allowed.matches(value) {
-                    return Err(format!("`{key} = {value}` is refused: {refused}"));
-                }
-                match then {
-                    None => continue,
-                    Some(reason) => reason,
-                }
-            }
-            Retirement::NoEffectUnless {
-                value: kept,
-                reason,
-            } => {
-                if kept.matches(value) {
-                    continue;
-                }
-                reason
-            }
-        };
-        remove(table, &path);
-        warnings.push(format!(
-            "`{key}` has no effect in this compiler: {no_effect}; remove it"
-        ));
-    }
-    for (key, retired, reason) in [
-        (
-            "compression",
-            RETIRED_COMPRESSION_DECISIONS,
-            "they chose old-compiler emission and search families",
-        ),
-        (
-            "optimizations",
-            RETIRED_JAVASCRIPT_OPTIMIZATIONS,
-            "they named old-compiler search families",
-        ),
-    ] {
-        let Some(toml::Value::Array(entries)) = table
-            .get_mut("javascript")
-            .and_then(toml::Value::as_table_mut)
-            .and_then(|javascript| javascript.get_mut(key))
-        else {
-            continue;
-        };
-        let mut removed = Vec::new();
-        entries.retain(|entry| match entry.as_str() {
-            Some(name) if retired.contains(&name) => {
-                if !removed.contains(&name.to_string()) {
-                    removed.push(name.to_string());
-                }
-                false
-            }
-            _ => true,
-        });
-        if !removed.is_empty() {
-            let names = removed
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            warnings.push(format!(
-                "`javascript.{key}` entries {names} have no effect in this compiler: {reason}, which were deleted; remove them"
-            ));
-        }
-    }
-    // A table left empty by the removals, such as `[compiler]`, goes too: its
-    // section no longer exists.
-    for &(key, _) in RETIRED_KEYS {
-        let path = key.split('.').collect::<Vec<_>>();
-        for depth in (1..path.len()).rev() {
-            if lookup(table, &path[..depth])
-                .and_then(toml::Value::as_table)
-                .is_some_and(toml::Table::is_empty)
-            {
-                remove(table, &path[..depth]);
-            }
-        }
-    }
-    Ok(warnings)
-}
-
-fn lookup<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
-    let (last, parents) = path.split_last()?;
-    let mut current = table;
-    for part in parents {
-        current = current.get(*part)?.as_table()?;
-    }
-    current.get(*last)
-}
-
-/// Set `path` to `value`, creating its tables. An existing non-table on the
-/// way is left alone: strict reading then reports the configuration.
-fn insert(table: &mut toml::Table, path: &[&str], value: toml::Value) {
-    let Some((last, parents)) = path.split_last() else {
-        return;
-    };
-    let mut current = table;
-    for part in parents {
-        let next = current
-            .entry(part.to_string())
-            .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-        match next.as_table_mut() {
-            Some(next) => current = next,
-            None => return,
-        }
-    }
-    current.insert(last.to_string(), value);
-}
-
-fn remove(table: &mut toml::Table, path: &[&str]) {
-    let Some((last, parents)) = path.split_last() else {
-        return;
-    };
-    let mut current = table;
-    for part in parents {
-        match current.get_mut(*part).and_then(toml::Value::as_table_mut) {
-            Some(next) => current = next,
-            None => return,
-        }
-    }
-    current.remove(*last);
-}
-
-const PLACEMENT_FOLLOWS_REACHABILITY: &str =
-    "placement follows entry reachability and the objective's codec judges every merge (L8)";
-const ONE_CODEC_PRICES_FILES: &str = "the objective's codec prices every delivered file (A6)";
-
-/// What became of each `[bundle]` key when the table became `[delivery]`
-/// (plan M3.3): a new key, or no effect.
-const BUNDLE_KEYS: &[(&str, Option<&str>, &str)] = &[
-    ("mode", Some("mode"), ""),
-    ("preload", Some("preload"), ""),
-    ("host_modules", Some("host_modules"), ""),
-    ("min_chunk_bytes", None, PLACEMENT_FOLLOWS_REACHABILITY),
-    ("shared_min_imports", None, PLACEMENT_FOLLOWS_REACHABILITY),
-    ("max_chunks", None, PLACEMENT_FOLLOWS_REACHABILITY),
-    ("cost.raw_weight", None, ONE_CODEC_PRICES_FILES),
-    ("cost.gzip_weight", None, ONE_CODEC_PRICES_FILES),
-    ("cost.brotli_weight", None, ONE_CODEC_PRICES_FILES),
-    (
-        "cost.preload_request_discount_percent",
-        None,
-        ONE_CODEC_PRICES_FILES,
-    ),
-    (
-        "cost.cache_reuse_discount_percent",
-        None,
-        ONE_CODEC_PRICES_FILES,
-    ),
-    ("cost.request_overhead_bytes", Some("request_bytes"), ""),
-    (
-        "cost.dependency_depth_penalty_bytes",
-        Some("depth_bytes"),
-        "",
-    ),
-];
-
-/// Translate `[bundle]` into `[delivery]`, one warning per key. A key set in
-/// both tables, or a `[bundle]` key the table never had, is refused.
-pub fn translate_bundle_table(table: &mut toml::Table) -> Result<Vec<String>, String> {
-    let Some(bundle) = table.remove("bundle") else {
-        return Ok(Vec::new());
-    };
-    let toml::Value::Table(mut bundle) = bundle else {
-        return Err("`bundle` must be a table".to_string());
-    };
-    let mut warnings = Vec::new();
-    let mut moved = toml::Table::new();
-    for &(key, target, reason) in BUNDLE_KEYS {
-        let path = key.split('.').collect::<Vec<_>>();
-        let Some(value) = lookup(&bundle, &path).cloned() else {
-            continue;
-        };
-        remove(&mut bundle, &path);
-        match target {
-            Some(target) => {
-                moved.insert(target.to_string(), value);
-                warnings.push(format!(
-                    "`bundle.{key}` is now `delivery.{target}`; rename it"
-                ));
-            }
-            None => warnings.push(format!(
-                "`bundle.{key}` has no effect in this compiler: {reason}; remove it"
-            )),
-        }
-    }
-    if let Some(toml::Value::Table(cost)) = bundle.get("cost") {
-        if cost.is_empty() {
-            bundle.remove("cost");
-        }
-    }
-    if let Some(key) = bundle.keys().next() {
-        let mut path = format!("bundle.{key}");
-        let mut value = &bundle[key];
-        while let toml::Value::Table(table) = value {
-            let Some((key, child)) = table.iter().next() else {
-                break;
-            };
-            path.push('.');
-            path.push_str(key);
-            value = child;
-        }
-        return Err(format!("invalid config: unknown key `{path}`"));
-    }
-    if moved.is_empty() {
-        return Ok(warnings);
-    }
-    let delivery = table
-        .entry("delivery")
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    let toml::Value::Table(delivery) = delivery else {
-        return Err("`delivery` must be a table".to_string());
-    };
-    for (key, value) in moved {
-        if delivery.contains_key(&key) {
-            return Err(format!(
-                "`delivery.{key}` is set, and so is its old spelling in `[bundle]`; keep `delivery.{key}`"
-            ));
-        }
-        delivery.insert(key, value);
-    }
-    Ok(warnings)
-}
-
-/// A configuration read from TOML, with a warning for every retired key it set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedConfig {
-    pub config: ProjectConfig,
-    pub warnings: Vec<String>,
-}
-
-/// Read a configuration: retired keys first (`apply_retired_keys`), then
-/// strict deserialization and validation.
-pub fn parse_project_config(source: &str) -> Result<ParsedConfig, String> {
-    let mut table = source
-        .parse::<toml::Table>()
-        .map_err(|error| format!("invalid config: {error}"))?;
-    let mut warnings = apply_retired_keys(&mut table)?;
-    warnings.extend(translate_bundle_table(&mut table)?);
-    let explicit_effort = table.contains_key("effort");
-    let mut config =
-        ProjectConfig::deserialize(table).map_err(|error| format!("invalid config: {error}"))?;
-    if let Some(profile) = config.profile {
-        config.apply_profile(profile, !explicit_effort);
-    }
-    config.validate()?;
-    Ok(ParsedConfig { config, warnings })
-}
-
-/// Source contracts are independent of target, effort and optional tactics.
-/// Legacy defaults remain available until the qualified port release transition.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct LanguageConfig {
-    /// Required exact evaluation limits; independent of optimization effort.
-    pub const_evaluation: ConstEvaluation,
-    /// `explicit` requires an ABI declaration before an enum can be observed
-    /// by host/string/JSON operations. Legacy keeps ordinal observations while
-    /// ports migrate. Declared ABI enums have the same contract in both modes.
-    pub enum_abi: EnumAbiContract,
-    /// `legacy` returns an int32, using zero outside the UTF-16 string.
-    /// `number` keeps ECMAScript's number/NaN result. Apply the char-code
-    /// migration lint before opting in; this never depends on optimization.
-    pub char_code_at: CharCodeAtContract,
-    /// `legacy` preserves the migration-era null-normalized internal values.
-    /// `unified` permits either absent spelling internally and refuses operations
-    /// that distinguish them without narrowing. Public types pin null/undefined
-    /// at crossings. Independent of target, optimization flags and effort.
-    pub absence: AbsenceContract,
-    /// `legacy` (default during port migration) supplies implicit class-field
-    /// defaults. `explicit` requires assignment on every normal constructor
-    /// path before reading/capturing `this`, or a declared field initializer.
-    /// Use the migration/implicit-default lint fix before opting in. Checked
-    /// on both targets at every effort; no optimization permission bypasses it.
-    /// The conservative flow proof can require explicit defaults around
-    /// exception paths. It adds bounded checking work, not codec judgments.
-    pub field_initialization: FieldInitialization,
+pub struct CompilerConfig {
+    pub resources: CompilerResourceConfig,
 }
 
-/// Explicit compile-time execution is bounded even when global work is unlimited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct ConstEvaluation {
-    pub steps: u32,
-    pub depth: u16,
-    pub bytes: u64,
+pub struct CompilerResourceConfig {
+    /// Total Rayon workers for one configured JavaScript compilation. When
+    /// omitted, Rayon keeps its process/global `RAYON_NUM_THREADS` or host
+    /// default rather than creating a per-compilation pool.
+    pub threads: Option<NonZeroUsize>,
+    /// Maximum terminal Brotli plan finalizers. The effective value is also
+    /// capped by the active Rayon pool.
+    pub codec_workers: NonZeroUsize,
 }
-impl Default for ConstEvaluation {
+
+impl Default for CompilerResourceConfig {
     fn default() -> Self {
         Self {
-            steps: 65_536,
-            depth: 32,
-            bytes: 8 * 1024 * 1024,
+            threads: None,
+            codec_workers: NonZeroUsize::new(4).expect("four is nonzero"),
         }
     }
 }
-impl ConstEvaluation {
-    fn validated(self) -> Result<Self, String> {
-        if self.steps == 0 || !(1..=256).contains(&self.depth) || self.bytes == 0 {
-            return Err("`language.const_evaluation` requires positive steps/bytes and depth between 1 and 256".into());
-        }
-        Ok(self)
+
+impl CompilerResourceConfig {
+    pub fn effective_codec_workers(&self, active_threads: usize) -> usize {
+        self.codec_workers.get().min(active_threads.max(1))
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AbsenceContract {
-    #[default]
-    Legacy,
-    Unified,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CharCodeAtContract {
-    #[default]
-    Legacy,
-    Number,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EnumAbiContract {
-    #[default]
-    Legacy,
-    Explicit,
-}
-
-impl LanguageConfig {
-    pub(crate) fn unified_absence(self) -> bool {
-        self.absence == AbsenceContract::Unified
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FieldInitialization {
-    #[default]
-    Legacy,
-    Explicit,
-}
-
-/// Scalar TOML values for checked `define T NAME=default` declarations.
-/// Number bits preserve negative zero and give receipts/cache keys exact identity.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DefineValue {
-    Boolean(bool),
-    Integer(i64),
-    Number(u64),
-    String(String),
-}
-impl<'de> Deserialize<'de> for DefineValue {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match toml::Value::deserialize(deserializer)? {
-            toml::Value::Boolean(value) => Self::Boolean(value),
-            toml::Value::Integer(value) => Self::Integer(value),
-            toml::Value::Float(value) => Self::Number(value.to_bits()),
-            toml::Value::String(value) => Self::String(value),
-            _ => {
-                return Err(serde::de::Error::custom(
-                    "a define value must be bool, integer, float or string",
-                ))
-            }
-        })
-    }
-}
-impl serde::Serialize for DefineValue {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Tagged receipt values avoid losing -0/NaN payloads in JSON fingerprints.
-        use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(1))?;
-        match self {
-            Self::Boolean(value) => map.serialize_entry("bool", value)?,
-            Self::Integer(value) => map.serialize_entry("int", value)?,
-            Self::Number(bits) => map.serialize_entry("float_bits", bits)?,
-            Self::String(value) => map.serialize_entry("string", value)?,
-        }
-        map.end()
-    }
-}
-pub type Defines = BTreeMap<String, DefineValue>;
-
-/// High-level build preset collapsing effort, policy version, and tactic
-/// defaults into four clear profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum BuildProfile {
-    /// Instant, readable development output: skips search and heavy compaction.
-    Dev,
-    /// Fast local production builds (Policy v3, effort 4).
-    Fast,
-    /// Single-pass all-move production builds (Policy v3, effort 12).
-    Balanced,
-    /// Full multi-start production size optimization (Policy v3, effort 13).
-    Max,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ProjectConfig {
-    /// Optional high-level preset (`dev`, `fast`, `balanced`, `max`).
-    pub profile: Option<BuildProfile>,
-    /// Checked compile-time bindings; independent of effort and optimization flags.
-    pub defines: Defines,
-    pub language: LanguageConfig,
-    pub host: HostConfig,
-    /// Versioned policy overlay; absent versions preserve legacy permission semantics.
-    pub policy: Option<crate::compilation_policy::PolicyConfig>,
     pub package: Option<PackageMetadata>,
     pub dependencies: BTreeMap<String, DependencyConfig>,
+    pub compiler: CompilerConfig,
     pub optimization: OptimizationConfig,
-    /// `[objective]`: the codecs the build is judged and reported under, and
-    /// their settings (schema v3).
-    pub objective: ObjectiveConfig,
-    /// `[effort]`: the level, a work budget with a versioned schedule.
-    pub effort: EffortConfig,
-    /// Physical build/analysis/codec reuse; never an optimization permission.
-    pub cache: CacheConfig,
-    pub execution: ExecutionConfig,
-    /// Explicit saved search assignments; optional, independent of transparent caches.
-    pub decisions: DecisionsConfig,
     pub javascript: JavaScriptConfig,
     pub mangle: MangleConfig,
-    pub target: TargetConfig,
-    pub delivery: DeliveryConfig,
+    pub bundle: BundleConfig,
+    pub profile: OptimizationProfileConfig,
+    pub native: NativeConfig,
     pub lint: LintConfig,
     pub format: FormatConfig,
     #[serde(skip)]
@@ -822,858 +87,525 @@ pub struct ProjectConfig {
 }
 
 impl ProjectConfig {
-    /// Apply a high-level build profile. Explicit `[policy.tactics]` entries
-    /// always take precedence over profile defaults.
-    pub fn apply_profile(&mut self, profile: BuildProfile, set_effort: bool) {
-        use crate::compilation_policy::{
-            PolicyConfig, TacticId, TacticPermission, POLICY_SCHEMA_VERSION,
-        };
-        self.profile = Some(profile);
-        let policy = self.policy.get_or_insert_with(|| PolicyConfig {
-            version: POLICY_SCHEMA_VERSION,
-            ..PolicyConfig::default()
-        });
-        if policy.version < POLICY_SCHEMA_VERSION {
-            policy.version = POLICY_SCHEMA_VERSION;
-        }
-        match profile {
-            BuildProfile::Dev => {
-                if set_effort {
-                    self.effort.level = 0;
-                }
-                self.javascript.candidate_search = CandidateSearch::Off;
-                self.javascript.compression = None;
-                self.javascript.optimizations = None;
-                self.optimization.inlining = None;
-                self.optimization.scalar_replacement = None;
-                self.optimization.call_site_specialization = None;
-                self.optimization.parameterized_function_merging = None;
-                self.mangle.identifiers = None;
-                self.mangle.properties = None;
-                self.mangle.pool_strings = None;
-                for tactic in [
-                    TacticId::TargetCompaction,
-                    TacticId::Inlining,
-                    TacticId::LoopUnrolling,
-                    TacticId::ScalarReplacement,
-                    TacticId::CallSpecialization,
-                    TacticId::HelperSharing,
-                    TacticId::IdentifierMangling,
-                    TacticId::PropertyMangling,
-                    TacticId::StringPooling,
-                    TacticId::StringArrayPacking,
-                    TacticId::NamingSearch,
-                ] {
-                    policy
-                        .tactics
-                        .entry(tactic)
-                        .or_insert(TacticPermission::Off);
-                }
-            }
-            BuildProfile::Fast => {
-                if set_effort {
-                    self.effort.level = 4;
-                }
-                self.javascript.candidate_search = CandidateSearch::Production;
-            }
-            BuildProfile::Balanced => {
-                if set_effort {
-                    self.effort.level = 12;
-                }
-                self.javascript.candidate_search = CandidateSearch::Production;
-            }
-            BuildProfile::Max => {
-                if set_effort {
-                    self.effort.level = 13;
-                }
-                self.javascript.candidate_search = CandidateSearch::Production;
-            }
-        }
+    pub fn optimizer_options(&self) -> OptimizationOptions {
+        self.optimization.resolve()
     }
 
-    /// Accelerate `--mode development`: skip candidate search and optional heavy
-    /// optimization tactics unless explicitly enabled in `[policy.tactics]`.
-    pub fn apply_fast_development(&mut self) {
-        use crate::compilation_policy::{
-            PolicyConfig, TacticId, TacticPermission, POLICY_SCHEMA_VERSION,
-        };
-        self.javascript.candidate_search = CandidateSearch::Off;
-        self.javascript.compression = None;
-        self.javascript.optimizations = None;
-        self.optimization.inlining = None;
-        self.optimization.scalar_replacement = None;
-        self.optimization.call_site_specialization = None;
-        self.optimization.parameterized_function_merging = None;
-        self.mangle.properties = None;
-        self.mangle.pool_strings = None;
-        let policy = self.policy.get_or_insert_with(|| PolicyConfig {
-            version: POLICY_SCHEMA_VERSION,
-            ..PolicyConfig::default()
-        });
-        for tactic in [
-            TacticId::TargetCompaction,
-            TacticId::Inlining,
-            TacticId::LoopUnrolling,
-            TacticId::ScalarReplacement,
-            TacticId::CallSpecialization,
-            TacticId::HelperSharing,
-            TacticId::PropertyMangling,
-            TacticId::StringPooling,
-            TacticId::StringArrayPacking,
-            TacticId::NamingSearch,
-        ] {
-            policy
-                .tactics
-                .entry(tactic)
-                .or_insert(TacticPermission::Off);
-        }
-    }
-}
-
-/// Physical scoring workers. The deterministic batch width is fixed by the
-/// compiler, so jobs controls concurrency rather than exploration or bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ExecutionConfig {
-    /// 1 through 4, default 1. Only independent delivered files score together.
-    pub jobs: usize,
-}
-impl Default for ExecutionConfig {
-    fn default() -> Self {
-        Self { jobs: 1 }
-    }
-}
-impl ExecutionConfig {
-    fn validated(self) -> Result<Self, String> {
-        if !(1..=4).contains(&self.jobs) {
-            return Err("`execution.jobs` must be between 1 and 4".into());
-        }
-        Ok(self)
-    }
-}
-
-/// Saved complete JavaScript assignments, re-proved and re-judged in the
-/// terminal walk. Omitted paths disable IO. Paths are relative to the TOML file.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct DecisionsConfig {
-    /// Read an optional fingerprinted lock. A missing, malformed or stale file
-    /// reports a miss. Replay spends the current walk's normal work/size budget.
-    pub read: Option<PathBuf>,
-    /// Write the selected per-objective assignments after a successful build.
-    /// Adds IO, not search; failure is an error. Same path as read is supported.
-    pub write: Option<PathBuf>,
-}
-
-/// Physical reuse of compilation and compression. These controls do not
-/// change candidate permissions, search order or cold logical resource bills.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct CacheConfig {
-    /// Reuse parsed sources and dependency-scheduled elaboration in graph sessions.
-    /// False forces fresh parsing/checking for editor parity audits.
-    pub elaboration_reuse: bool,
-    /// Soft session epoch limit. Editors replace their arena between requests
-    /// after this many retained source/syntax bytes (not a compiler output limit).
-    pub frontend_cache_bytes: u64,
-    /// Reuse completed builds when directory is set (default true). Full input,
-    /// configuration, compiler and limits must match. False forces compilation.
-    pub build_reuse: bool,
-    /// Reuse stable local normalization proofs (default true). False audits
-    /// physical rule execution with the same logical work and admission.
-    pub normalization_reuse: bool,
-    /// Reuse completed family tails inside a candidate (default true). False
-    /// executes the same cold formation with identical ordered admission.
-    pub formation_reuse: bool,
-    /// Reuse exact-byte codec receipts across artifacts (default true). False
-    /// encodes each newly scored artifact for reproducibility audits; logical work and
-    /// cache-table admission stay the same, so it buys no extra search.
-    pub codec_reuse: bool,
-    /// Optional persistent cache directory, relative to this config file.
-    /// Omitted keeps all reuse within the build and writes nothing to disk.
-    /// Fixed slot files bound build and codec storage. Complete build hits
-    /// retain the cold logical receipt; codec hits replay work/scratch.
-    /// IO errors and invalid records fall back to cold execution.
-    pub directory: Option<PathBuf>,
-}
-
-impl Default for CacheConfig {
-    fn default() -> Self {
-        Self {
-            elaboration_reuse: true,
-            frontend_cache_bytes: 64 * 1024 * 1024,
-            build_reuse: true,
-            normalization_reuse: true,
-            formation_reuse: true,
-            codec_reuse: true,
-            directory: None,
-        }
-    }
-}
-
-impl CacheConfig {
-    fn resolved(&self, base: Option<&Path>) -> Result<Self, String> {
-        let mut result = self.clone();
-        if let Some(directory) = &self.directory {
-            if directory.as_os_str().is_empty() {
-                return Err("`cache.directory` must not be empty".into());
-            }
-            result.directory = Some(base.unwrap_or_else(|| Path::new(".")).join(directory));
-        }
-        Ok(result)
-    }
-}
-
-impl ProjectConfig {
-    /// Resolve configuration once at a public compilation boundary: the one
-    /// place the compiler's contract, objective, effort and tactic permissions
-    /// are built.
-    pub fn resolve_policy(
-        &self,
-        request: crate::compilation_policy::CompilationRequest,
-    ) -> Result<crate::compilation_policy::ResolvedPolicy, String> {
-        self.resolve_policy_with_ceilings(
-            request,
-            crate::compilation_policy::ResourceLimits::default(),
-        )
+    pub fn native_profile_guided_optimization(&self) -> bool {
+        self.optimization.profile_guided.unwrap_or(matches!(
+            self.optimization.preset,
+            OptimizationPreset::Maximum
+        ))
     }
 
-    pub(crate) fn resolve_policy_with_ceilings(
-        &self,
-        request: crate::compilation_policy::CompilationRequest,
-        ceilings: crate::compilation_policy::ResourceLimits,
-    ) -> Result<crate::compilation_policy::ResolvedPolicy, String> {
-        self.resolve_policy_for_objective(request, ceilings, None)
-    }
-
-    /// An API objective override passes through the same configuration owner;
-    /// its walk, spelling and fingerprint must agree with the requested codec.
-    pub(crate) fn resolve_policy_for_objective(
-        &self,
-        request: crate::compilation_policy::CompilationRequest,
-        ceilings: crate::compilation_policy::ResourceLimits,
-        codec: Option<CompressionCostModel>,
-    ) -> Result<crate::compilation_policy::ResolvedPolicy, String> {
-        use crate::compilation_contract::{
-            JavaScriptAbiContract, JavaScriptCompilationContract, JavaScriptEffectPolicy,
-            JavaScriptExecution, JavaScriptUnsafeAssumptions, JavaScriptWorld,
-        };
-        use crate::compilation_policy::{
-            CompilationContract, CompilationRequest, ObjectiveRank, OptimizationObjective,
-            PolicyConfig, ResolvedPolicy, ResolvedTactic, TacticId, TacticOrigin, TacticPermission,
-        };
-        self.validate()?;
-        let defaults = PolicyConfig::default();
-        let policy = self.policy.as_ref().unwrap_or(&defaults);
-        let javascript = matches!(request, CompilationRequest::JavaScript { .. });
-        let effort = if javascript { self.effort.level } else { 0 };
-        let codec = codec.unwrap_or_else(|| self.objective.codec());
-        let mut diagnostics = Vec::new();
-        if self.policy.is_none() {
-            diagnostics.push("legacy optimizer configuration uses policy version 2; select [policy] version = 3 for explicit runtime-risk permissions independently of effort".into());
-        }
-        let mut tactics = [ResolvedTactic {
-            permission: TacticPermission::Auto,
-            enabled: false,
-        }; TacticId::ALL.len()];
-        let mut origins = [TacticOrigin::Default; TacticId::ALL.len()];
-        let maximum_preset = self.optimization.preset == OptimizationPreset::Maximum;
-        for tactic in TacticId::ALL {
-            let spec = tactic.spec();
-            let (legacy_explicit, configured_default) =
-                self.configured_tactic(tactic, javascript)?;
-            let default = configured_default.unwrap_or(spec.default.enabled(maximum_preset));
-            let configured = policy
-                .tactics
-                .get(&tactic)
-                .copied()
-                .unwrap_or(TacticPermission::Auto);
-            if let Some(legacy) = legacy_explicit {
-                if matches!(
-                    (configured, legacy),
-                    (TacticPermission::On, false) | (TacticPermission::Off, true)
-                ) {
-                    return Err(format!("`policy.tactics.{}` contradicts its explicit legacy setting; remove the legacy setting or use the same permission", spec.name));
-                }
-            }
-            let permission = match (configured, legacy_explicit) {
-                (TacticPermission::Auto, Some(true)) => TacticPermission::On,
-                (TacticPermission::Auto, Some(false)) => TacticPermission::Off,
-                _ => configured,
-            };
-            origins[tactic as usize] = if configured != TacticPermission::Auto {
-                TacticOrigin::Policy
-            } else if legacy_explicit.is_some() {
-                TacticOrigin::LegacyAlias
-            } else if policy.tactics.contains_key(&tactic) {
-                TacticOrigin::Policy
-            } else if spec.default == crate::compilation_policy::TacticDefault::Preset {
-                TacticOrigin::Preset
-            } else {
-                TacticOrigin::Default
-            };
-            let available = !spec.producers.is_empty() && (!spec.javascript_only || javascript);
-            if permission == TacticPermission::On && !available {
-                diagnostics.push(format!(
-                    "`policy.tactics.{}` was requested on but has no implementation for {}; it remains unavailable",
-                    spec.name, if javascript { "JavaScript" } else { "native" }
-                ));
-            }
-            let enabled = available
-                && match permission {
-                    TacticPermission::Off => false,
-                    TacticPermission::On => true,
-                    TacticPermission::Auto => {
-                        default
-                            && (!javascript || effort >= spec.minimum_effort)
-                            && !(policy.version >= 3 && spec.startup_at_level_16)
-                    }
-                };
-            tactics[tactic as usize] = ResolvedTactic {
-                permission,
-                enabled,
-            };
-        }
-        // Registry order is deliberately not a dependency-order contract.
-        // Propagate vetoes to a fixed point; dependencies can only disable.
-        loop {
-            let mut changed = false;
-            for tactic in TacticId::ALL {
-                if tactics[tactic as usize].enabled {
-                    if let Some(required) = tactic
-                        .spec()
-                        .prerequisites
-                        .iter()
-                        .find(|id| !tactics[**id as usize].enabled)
-                    {
-                        tactics[tactic as usize].enabled = false;
-                        diagnostics.push(format!(
-                            "`policy.tactics.{}` is unavailable because required tactic `{}` is disabled",
-                            tactic.spec().name, required.spec().name
-                        ));
-                        changed = true;
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        for tactic in TacticId::ALL {
-            let state = tactics[tactic as usize];
-            if state.enabled
-                && state.permission == TacticPermission::Auto
-                && effort >= 16
-                && tactic.spec().startup_at_level_16
-                && policy.version == crate::compilation_policy::LEGACY_POLICY_VERSION
-            {
-                diagnostics.push(format!(
-                    "compatibility: effort 16 grants startup reconstruction to `{}`; set `policy.tactics.{}` explicitly to `on` to permit its runtime tradeoffs or `off` to veto it independently of effort",
-                    tactic.spec().name, tactic.spec().name
-                ));
-            }
-        }
-        let (contract, objective) = match request {
-            CompilationRequest::Native => (
-                CompilationContract::Native {
-                    abi_version: crate::package::LILSCRIPT_ABI_VERSION,
-                },
-                None,
-            ),
-            CompilationRequest::JavaScript {
-                preserve_root_exports,
-            } => {
-                let language = JavaScriptCompilationContract {
-                    // The request's export flag also selects module output.
-                    // Record that execution promise explicitly; world and
-                    // visibility are no proof that an artifact executes in
-                    // strict mode.
-                    execution: if preserve_root_exports {
-                        JavaScriptExecution::Module
-                    } else {
-                        JavaScriptExecution::Script
-                    },
-                    world: if preserve_root_exports {
-                        JavaScriptWorld::ReusableLibrary
-                    } else {
-                        JavaScriptWorld::ClosedApplication
-                    },
-                    ecmascript: self.javascript.resolved_ecmascript(),
-                    abi: JavaScriptAbiContract {
-                        preserve_root_exports,
-                        keep_function_names: self.javascript.keep_function_names,
-                        keep_published_function_names: self
-                            .javascript
-                            .keep_published_function_names,
-                    },
-                    assumptions: JavaScriptUnsafeAssumptions {
-                        pristine_builtins: self.javascript.assume_pristine_builtins,
-                        pure_property_reads: self.javascript.assume_pure_property_reads,
-                        unconstructed_callbacks: self.javascript.assume_unconstructed_callbacks,
-                        private_underscore_properties: self
-                            .javascript
-                            .assume_private_underscore_properties,
-                        no_document_all: self.javascript.assume_no_document_all,
-                        no_proto_keys: self.javascript.assume_no_proto_keys,
-                        numeric_lengths: self
-                            .javascript
-                            .compression_enabled(CompressionDecision::LengthToNumberElision),
-                    },
-                    effects: JavaScriptEffectPolicy {
-                        strip_debug: self.javascript.strip_debug,
-                        strip_console_calls: self.javascript.strip_console_calls,
-                    },
-                    checks: self.javascript.checks,
-                };
-                let mut preserved_properties =
-                    self.mangle.preserve_properties.clone().unwrap_or_default();
-                preserved_properties.sort();
-                preserved_properties.dedup();
-                // The walk's budget and the structural search's are the
-                // effort level's schedule (M3.5, AM2); `candidate_search =
-                // "off"` keeps its meaning, no walk and no search.
-                let walk = if self.javascript.candidate_search == CandidateSearch::Off {
-                    crate::compilation_policy::WalkSchedule::OFF
-                } else {
-                    crate::compilation_policy::WalkSchedule::at(self.effort.level, codec)
-                };
-                let structural =
-                    crate::compilation_policy::StructuralSchedule::at(self.effort.level);
-                let objective = OptimizationObjective {
-                    codec,
-                    codec_settings: self.objective.settings(),
-                    rank: ObjectiveRank {
-                        priority: self.javascript.priority,
-                    },
-                    // Optional work exists whenever the walk does; whether
-                    // the structural search runs is the walk's
-                    // (`walk.starts`).
-                    optional_alternatives: if walk == crate::compilation_policy::WalkSchedule::OFF {
-                        0
-                    } else {
-                        self.javascript
-                            .candidate_proposal_limit
-                            .unwrap_or(structural.proposals)
-                    },
-                    optional_codec_probes: if walk == crate::compilation_policy::WalkSchedule::OFF {
-                        0
-                    } else {
-                        self.javascript
-                            .terminal_codec_probe_limit
-                            .unwrap_or(structural.codec_probes)
-                    },
-                    retained_candidates: self
-                        .javascript
-                        .candidate_limit
-                        .unwrap_or(structural.candidates),
-                    retained_candidate_bytes: self
-                        .javascript
-                        .candidate_byte_budget
-                        .unwrap_or(structural.bytes),
-                    beam_width: self
-                        .javascript
-                        .candidate_beam_width
-                        .unwrap_or(structural.width),
-                    walk,
-                    search: policy.search,
-                };
-                let delivery = self.delivery_contract(preserve_root_exports)?;
-                (
-                    CompilationContract::JavaScript {
-                        language,
-                        preserved_properties,
-                        delivery,
-                    },
-                    Some(objective),
-                )
-            }
-        };
-        Ok(ResolvedPolicy::new(
-            self.language,
-            contract,
-            objective,
-            effort,
-            tactics,
-            policy.version,
-            origins,
-            policy.resources.restricted_by(ceilings),
-            policy.constraints,
-            diagnostics,
-        )
-        .with_native_interface(
-            self.target.native.artifact,
-            self.target.native.symbol_prefix.clone(),
-        )
-        .with_native_static_data(self.target.native.static_data)
-        .with_native_stack_storage(self.target.native.stack_storage)
-        .with_native_generic_specialization(self.target.native.generic_specialization)
-        .with_native_cycle_threshold(self.target.native.cycle_collection_threshold)
-        .with_native_regex_limits(
-            self.target.native.regex_stack_limit,
-            self.target.native.regex_poll_limit,
-        )
-        .with_defines(self.defines.clone())
-        .with_hosts(self.host.clone())
-        .with_cache(self.cache.resolved(self.config_dir.as_deref())?)
-        .with_execution({
-            self.language.const_evaluation.validated()?;
-            self.execution.validated()?
-        })
-        .with_effort_overrides([
-            self.javascript.candidate_proposal_limit,
-            self.javascript.terminal_codec_probe_limit,
-            self.javascript.candidate_limit,
-            self.javascript.candidate_byte_budget,
-            self.javascript.candidate_beam_width,
-        ]))
-    }
-
-    /// The delivery part of the contract (plan M3.3). `library` is the
-    /// world: a library's chunk names default to their plan position, the
-    /// shortest delivered bytes; an application's to a content hash, which
-    /// caches safely across releases.
-    pub fn delivery_contract(
-        &self,
-        library: bool,
-    ) -> Result<crate::compilation_policy::DeliveryContract, String> {
-        let delivery = &self.delivery;
-        let format = match self.target.javascript.format {
-            JavaScriptFormat::Auto if library => JavaScriptFormat::Esm,
-            JavaScriptFormat::Auto => JavaScriptFormat::Iife,
-            format => format,
-        };
-        use JavaScriptFormat as F;
-        if delivery.annotations != ConsumerAnnotations::Off && (format != F::Esm || !library) {
-            return Err(
-                "`delivery.annotations` requires an ESM library intended for a consuming bundler"
-                    .into(),
-            );
-        }
-        if delivery.export_placement == ExportPlacement::Facade
-            && (!library || format != F::Esm || delivery.mode == DeliveryMode::Single)
-        {
-            return Err("`delivery.export_placement = \"facade\"` requires a split or preserved ESM library".into());
-        }
-        if library && format == F::Bare {
-            return Err(
-                "`bare` is an application script; use iife with delivery.global for a library"
-                    .into(),
-            );
-        }
-        if matches!(format, F::Iife | F::Umd) && library && delivery.global.is_none() {
-            return Err("library IIFE/UMD requires `delivery.global`".into());
-        }
-        if let Some(template) = &delivery.global {
-            let expanded = template.replace("[name]", "entry").replace("[index]", "0");
-            let global = expanded.as_str();
-            if !crate::js::identifier(global)
-                || matches!(global, "eval" | "arguments")
-                || (delivery.global_binding == GlobalBinding::Var
-                    && matches!(
-                        global,
-                        "module"
-                            | "exports"
-                            | "require"
-                            | "define"
-                            | "Object"
-                            | "globalThis"
-                            | "self"
-                    ))
-            {
-                return Err("`delivery.global` must be a JavaScript binding identifier, optionally containing [name] or [index]".into());
-            }
-        }
-        for path in delivery.globals.values() {
-            if path.is_empty()
-                || path
-                    .split('.')
-                    .any(|part| !crate::js::identifier_name(part))
-            {
-                return Err(
-                    "`delivery.globals` values must be dotted JavaScript global paths".into(),
-                );
-            }
-        }
-        if delivery.external_specifiers.iter().any(|(source, target)| {
-            source.is_empty() || target.is_empty() || source.contains('\0') || target.contains('\0')
-        }) {
-            return Err(
-                "`delivery.external_specifiers` requires nonempty module specifiers without NUL"
-                    .into(),
-            );
-        }
-        if !matches!(format, F::Esm | F::Cjs) && delivery.mode != DeliveryMode::Single {
-            return Err("IIFE, UMD and bare delivery require `delivery.mode = 'single'`".into());
-        }
-        if format != F::Esm
-            && delivery.mode != DeliveryMode::Single
-            && delivery.preload != PreloadPolicy::None
-        {
-            return Err("module preloading requires ESM delivery; set `delivery.preload = 'none'` for CommonJS".into());
-        }
-        if format == F::Umd && !library {
-            return Err("UMD publishes a library: use `--target js-module`".into());
-        }
-        if !library && format == JavaScriptFormat::Esm {
-            return Err("`format = \"esm\"` requires module execution: use `--target js-module`, or choose `iife`/`bare` for a classic script".into());
-        }
-        if delivery.mode != DeliveryMode::Single && !library && format != F::Cjs {
-            return Err(format!(
-                "`delivery.mode = \"{}\"` needs module execution, whose files import each other: build with `--target js-module`",
-                delivery.mode.name()
-            ));
-        }
-        if !delivery.groups.is_empty() {
-            if delivery.mode != DeliveryMode::Split {
-                return Err("`[[delivery.groups]]` requires `delivery.mode = \"split\"`".into());
-            }
-            let mut seen = std::collections::BTreeSet::new();
-            for group in &delivery.groups {
-                if !valid_entry_name(&group.name) {
-                    return Err(format!(
-                        "`delivery.groups` chunk name `{}` must be a plain path segment",
-                        group.name
-                    ));
-                }
-                if !seen.insert(group.name.as_str()) {
-                    return Err(format!(
-                        "duplicate `delivery.groups` chunk name `{}`",
-                        group.name
-                    ));
-                }
-                if delivery.entries.contains_key(&group.name) {
-                    return Err(format!(
-                        "`delivery.groups` chunk name `{}` conflicts with entry `{}`",
-                        group.name, group.name
-                    ));
-                }
-                if group.patterns.is_empty() || group.patterns.iter().any(|p| p.trim().is_empty()) {
-                    return Err(format!(
-                        "`delivery.groups` chunk `{}` requires at least one non-empty `match` pattern",
-                        group.name
-                    ));
-                }
-            }
-        }
-        Ok(crate::compilation_policy::DeliveryContract {
-            select: {
-                let mut selected = delivery.select.clone();
-                selected.sort();
-                selected
-            },
-            mode: delivery.mode,
-            export_placement: delivery.export_placement,
-            format,
-            preload: if delivery.mode == DeliveryMode::Single {
-                PreloadPolicy::None
-            } else {
-                delivery.preload
-            },
-            entry_names: delivery.entry_names.clone(),
-            chunk_names: delivery.chunk_names.clone(),
-            module_names: delivery.module_names.clone(),
-            library,
-            request_bytes: delivery.request_bytes,
-            depth_bytes: delivery.depth_bytes,
-            host_modules: delivery.host_modules,
-            groups: delivery.groups.clone(),
-            container: crate::compilation_policy::ContainerContract {
-                global: delivery.global.clone(),
-                globals: delivery
-                    .globals
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-                external_specifiers: delivery
-                    .external_specifiers
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect(),
-                global_binding: delivery.global_binding,
-                es_module_marker: delivery.es_module_marker,
-                exports: delivery.exports,
-                default_interop: delivery.default_interop,
-                strict: library,
-                annotations: delivery.annotations,
-                lazy_functions: delivery.lazy_functions,
-                lazy_functions_min_bytes: delivery.lazy_functions_min_bytes,
-                source_maps: delivery.source_maps,
-                sources_content: delivery.sources_content,
-                source_root: delivery.source_root.clone(),
-            },
-        })
-    }
-
-    /// The sole bridge from the older per-tactic keys and allowlists into the
-    /// tactic registry: an explicit setting, and a default that replaces the
-    /// spec row's where the configured priority decides it. Explicit omission
-    /// from an allowlist means off; it must not reappear through a different
-    /// aggregate producer.
-    fn configured_tactic(
-        &self,
-        tactic: crate::compilation_policy::TacticId,
-        javascript: bool,
-    ) -> Result<(Option<bool>, Option<bool>), String> {
-        use crate::compilation_policy::TacticId as T;
-        let consistent = |left: (&str, Option<bool>), right: (&str, Option<bool>)| {
-            if let (Some(a), Some(b)) = (left.1, right.1) {
-                if a != b {
-                    return Err(format!(
-                        "`{}` contradicts `{}` for `policy.tactics.{}`; remove one alias or use the same permission",
-                        left.0, right.0, tactic.spec().name
-                    ));
-                }
-            }
-            Ok(left.1.or(right.1))
-        };
-        let compression = |decision| {
-            (
-                self.javascript
-                    .compression
-                    .as_ref()
-                    .map(|list| list.contains(&decision)),
-                Some(self.javascript.compression_enabled(decision)),
+    pub fn js_profile_guided_optimization(&self) -> bool {
+        self.native_profile_guided_optimization()
+            && self.javascript_optimization_configured(
+                JavaScriptOptimization::ProfileGuidedOptimization,
             )
-        };
-        Ok(match tactic {
-            T::DeadCodeElimination => (self.optimization.dead_code_elimination, None),
-            T::ConstantFolding => (self.optimization.constant_folding, None),
-            T::Inlining => (self.optimization.inlining, None),
-            T::ScalarReplacement => (self.optimization.scalar_replacement, None),
-            T::CallSpecialization => {
-                let listed = if javascript {
+    }
+
+    pub fn js_optimizer_options(&self) -> OptimizationOptions {
+        let mut options = self.optimization.resolve();
+        options.specialize_tagged_constants = self
+            .optimization
+            .specialize_tagged_constants
+            .unwrap_or(true);
+        options.call_site_specialization &= self
+            .javascript
+            .optimization_enabled(JavaScriptOptimization::CallSiteSpecialization, None);
+        options.capture_signature_cloning &= self
+            .javascript
+            .optimization_enabled(JavaScriptOptimization::CaptureSignatureCloning, None);
+        options.identical_function_folding &= self
+            .javascript
+            .optimization_enabled(JavaScriptOptimization::IdenticalFunctionFolding, None);
+        options.function_subsumption &= self
+            .javascript
+            .optimization_enabled(JavaScriptOptimization::IrFunctionSubsumptionVariants, None);
+        let compress = self.compress_pass_options();
+        options.pipeline_fusion = compress.pipeline_fusion;
+        options.partial_escape_sinking = compress.partial_escape_sinking;
+        options.region_outlining = compress.region_outlining;
+        options.expression_superopt = compress.expression_superopt;
+        options.path_sensitive_propagation = compress.path_sensitive_propagation;
+        options.parameterized_function_merging = self.js_parameterized_function_merging_enabled();
+        if !options.inlining {
+            return options;
+        }
+        let policy = self.javascript.priority.policy();
+        options.inline_instruction_limit = self
+            .javascript
+            .inline_instruction_limit
+            .unwrap_or(policy.inline_instruction_limit);
+        options.inline_control_flow_limit = self
+            .javascript
+            .inline_control_flow_limit
+            .unwrap_or(policy.inline_control_flow_limit);
+        options.inline_growth_limit =
+            self.javascript
+                .max_inline_growth
+                .map(Some)
+                .unwrap_or_else(|| {
                     self.javascript
-                        .optimizations
-                        .as_ref()
-                        .map(|v| v.contains(&JavaScriptOptimization::CallSiteSpecialization))
-                } else {
-                    None
-                };
-                let explicit = consistent(
-                    (
-                        "optimization.call_site_specialization",
-                        self.optimization.call_site_specialization,
-                    ),
-                    ("javascript.optimizations", listed),
-                )?;
-                (explicit, None)
-            }
-            T::HelperSharing => {
-                let (legacy, _) = compression(CompressionDecision::ParameterizedFunctionMerging);
-                let default = self
-                    .optimization
-                    .parameterized_function_merging
-                    .unwrap_or(self.optimization.preset != OptimizationPreset::None)
-                    && self
-                        .javascript
-                        .compression_enabled(CompressionDecision::ParameterizedFunctionMerging);
-                (
-                    consistent(
-                        (
-                            "optimization.parameterized_function_merging",
-                            self.optimization.parameterized_function_merging,
-                        ),
-                        ("javascript.compression", legacy),
-                    )?,
-                    Some(default),
+                        .compression_enabled(CompressionDecision::SizeAwareInlining)
+                        .then_some(policy.max_inline_growth)
+                });
+        options
+    }
+
+    pub fn js_function_subsumption_variants_enabled(&self) -> bool {
+        if self.optimization.function_subsumption == Some(false)
+            || !self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::IrFunctionSubsumptionVariants, None)
+        {
+            return false;
+        }
+        self.optimization.function_subsumption == Some(true)
+            || self.javascript.optimizations.is_some()
+            || matches!(self.javascript.priority, JavaScriptPriority::SizeFirst)
+    }
+
+    pub fn load_optimization_profile(&self) -> Result<OptimizationProfile, String> {
+        let mut profile = if let Some(path) = &self.profile.path {
+            let path = if path.is_absolute() {
+                path.clone()
+            } else {
+                self.config_dir
+                    .as_deref()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join(path)
+            };
+            let source = fs::read_to_string(&path).map_err(|error| {
+                format!(
+                    "failed to read optimization profile `{}`: {error}",
+                    path.display()
                 )
-            }
-            T::TargetCompaction => (
-                (!self.javascript.operand_order_fusion).then_some(false),
-                None,
+            })?;
+            serde_json::from_str::<OptimizationProfile>(&source).map_err(|error| {
+                format!("invalid optimization profile `{}`: {error}", path.display())
+            })?
+        } else {
+            OptimizationProfile::default()
+        };
+        profile.merge(&OptimizationProfile {
+            version: 1,
+            functions: self.profile.functions.clone(),
+            loops: self.profile.loops.clone(),
+        });
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    pub const fn javascript_performance_weights(&self) -> JavaScriptPerformanceWeights {
+        JavaScriptPerformanceWeights {
+            deoptimization: self.javascript.performance.deoptimization_weight,
+            allocation: self.javascript.performance.allocation_weight,
+            indirect_call: self.javascript.performance.indirect_call_weight,
+            hot_code: self.javascript.performance.hot_code_weight,
+        }
+    }
+
+    pub const fn native_options(&self) -> NativeOptions {
+        NativeOptions {
+            partial_escape_analysis: self.native.partial_escape_analysis,
+            stack_allocation: self.native.stack_allocation,
+            region_allocation: self.native.region_allocation,
+            stack_array_element_limit: self.native.stack_array_element_limit,
+        }
+    }
+
+    pub fn js_options(&self) -> IrJsOptions {
+        IrJsOptions {
+            mangle_identifiers: self.mangle.identifiers.unwrap_or_else(|| {
+                self.javascript
+                    .compression_enabled(CompressionDecision::IdentifierMangling)
+            }),
+            mangle_properties: self.mangle.properties.unwrap_or_else(|| {
+                self.javascript
+                    .compression_enabled(CompressionDecision::PropertyMangling)
+            }),
+            mangle_exports: self.mangle.exports.unwrap_or_else(|| {
+                self.javascript
+                    .compression_enabled(CompressionDecision::ExportMangling)
+            }),
+            mangle_extern_fields: self.mangle.extern_fields.unwrap_or(true),
+            public_aggregate_fields: matches!(
+                self.javascript.public_aggregate_abi,
+                PublicAggregateAbi::Named
             ),
-            T::IdentifierMangling => {
-                let (legacy, _) = compression(CompressionDecision::IdentifierMangling);
-                (
-                    consistent(
-                        ("mangle.identifiers", self.mangle.identifiers),
-                        ("javascript.compression", legacy),
-                    )?,
-                    None,
-                )
-            }
-            T::PropertyMangling => {
-                let (legacy, default) = compression(CompressionDecision::PropertyMangling);
-                (
-                    consistent(
-                        ("mangle.properties", self.mangle.properties),
-                        ("javascript.compression", legacy),
-                    )?,
-                    default,
-                )
-            }
-            T::StringPooling => {
-                let (legacy, default) = compression(CompressionDecision::StringPooling);
-                (
-                    consistent(
-                        ("mangle.pool_strings", self.mangle.pool_strings),
-                        ("javascript.compression", legacy),
-                    )?,
-                    default,
-                )
-            }
-            T::StringArrayPacking => compression(CompressionDecision::StringArrayPacking),
-            T::LoopUnrolling
-            | T::StartupReconstruction
-            | T::RecurringReconstruction
-            | T::NamingAlphabet
-            | T::NamingCompaction
-            | T::RepresentationJoints
-            | T::StatementSpellings
-            | T::DeclarationOrder
-            | T::ReceiverAliases => (None, None),
-            T::NamingSearch => {
-                let explicit = self
+            named_aggregate_fields: matches!(
+                self.javascript.aggregate_layout,
+                AggregateLayout::Named
+            ),
+            pool_strings: self.mangle.pool_strings.unwrap_or_else(|| {
+                self.javascript
+                    .compression_enabled(CompressionDecision::StringPooling)
+            }),
+            string_pool_minimum_savings: 1,
+            pool_numeric_literals: self.javascript.pool_numeric_literals,
+            ordinary_record_literals: false,
+            elide_safe_integer_coercions: !self.javascript.keep_integer_coercions(),
+            elide_length_tonumber: self
+                .javascript
+                .compression_enabled(CompressionDecision::LengthToNumberElision),
+            compact_boolean_literals: self
+                .javascript
+                .compression_enabled(CompressionDecision::CompactBooleanLiterals),
+            elide_block_terminal_semicolons: self
+                .javascript
+                .compression_enabled(CompressionDecision::StandardGrammarElision),
+            elide_new_parentheses: self
+                .javascript
+                .compression_enabled(CompressionDecision::StandardGrammarElision),
+            elide_call_chain_parentheses: self
+                .javascript
+                .compression_enabled(CompressionDecision::StandardGrammarElision),
+            inline_structured_closures: self
+                .javascript
+                .compression_enabled(CompressionDecision::StructuredClosureInlining),
+            struct_method_shorthand: true,
+            truthy_nullable_checks: true,
+            pack_string_arrays: self
+                .javascript
+                .compression_enabled(CompressionDecision::StringArrayPacking),
+            regex_literals: self.javascript.assume_pristine_builtins
+                && self
                     .javascript
-                    .optimizations
-                    .as_ref()
-                    .map(|v| v.contains(&JavaScriptOptimization::EntropyCrossScopeReuse));
-                (explicit, None)
-            }
-        })
+                    .compression_enabled(CompressionDecision::RegexLiterals),
+            unused_catch_binding_elision: self
+                .javascript
+                .compression_enabled(CompressionDecision::UnusedCatchBindingElision)
+                && self
+                    .javascript
+                    .resolved_ecmascript()
+                    .allows(JsSyntaxFeature::OptionalCatchBinding),
+            compact_generator_star: self
+                .javascript
+                .compression_enabled(CompressionDecision::CompactGeneratorStar),
+            // Candidate search can introduce this whole-program
+            // representation when structured-function compression is enabled.
+            // Keeping the configured baseline named preserves predictable
+            // development output and lets the exact transfer codec decide.
+            inline_single_use_functions: false,
+            inline_exclusive_closures: true,
+            iife_private_callee_clusters: self.javascript.iife_private_callee_clusters,
+            nested_once_run_helpers: self.javascript.nested_once_run_helpers,
+            batch_property_assigns: true,
+            batch_property_assign_minimum: 2,
+            // Fresh-literal factory substitution changes complete-artifact
+            // repetition history, so candidate search scores it separately.
+            inline_fresh_empty_array_factories: false,
+            // Complete constructor-literal fusion is scored as a distinct
+            // local-codegen candidate; the configured baseline stays dense and
+            // source-shaped for predictable output and codec comparison.
+            constructor_initializer_fusion: false,
+            pure_helper_inlining: crate::codegen_ir_js::PureHelperInliningPolicy::None,
+            // The configured artifact remains source-shaped. Candidate search
+            // introduces the dense representation only when its dedicated
+            // compression decision is enabled and exact codec scoring wins.
+            dense_string_return_tables: false,
+            host_alias_spelling: HostAliasSpelling::Shared,
+            callee_default_arguments: self
+                .javascript
+                .compression_enabled(CompressionDecision::CalleeDefaultArguments),
+            scalar_phi_copies: self
+                .javascript
+                .compression_enabled(CompressionDecision::ScalarPhiCopies),
+            local_name_coalescing: self.javascript.local_name_coalescing,
+            phi_affinity_mode: if self
+                .javascript
+                .compression_enabled(CompressionDecision::PhiAffinityCoalescing)
+            {
+                PhiAffinityMode::Grouped
+            } else {
+                PhiAffinityMode::Conservative
+            },
+            control_flow_spelling: ControlFlowSpelling::Auto,
+            state_machine_spelling: StateMachineSpelling::Switch,
+            conditional_expressions: self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::ConditionalExpressionVariants, None),
+            expression_phi_regions: self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::ExpressionPhiRegionVariants, None),
+            // Statement-authored phi recovery is raw-positive in the common
+            // case, but may disrupt Brotli's larger-context repetitions. Use
+            // a codec-aware canonical state and let candidate search score the
+            // opposite state over the complete artifact.
+            local_phi_expression_regions: self.javascript.optimization_enabled(
+                JavaScriptOptimization::LocalPhiExpressionRegionVariants,
+                None,
+            ) && !matches!(
+                self.javascript.cost_model,
+                CompressionCostModel::Brotli
+            ),
+            phi_edge_value_forwarding: self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::PhiEdgeValueForwardingVariants, None)
+                && !matches!(self.javascript.cost_model, CompressionCostModel::Brotli),
+            operand_order_fusion: self.javascript.operand_order_fusion,
+            aggregate_operand_order_fusion: self.javascript.aggregate_operand_order_fusion,
+            sink_entry_function_declarations: self.javascript.sink_entry_function_declarations,
+            comma_expressions: false,
+            update_loop_layout: true,
+            cross_scope_name_reuse: self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::EntropyCrossScopeReuse, None),
+            // Keep the mandatory emission conservative. Production search
+            // scores exact transitive nested-function shadowing separately.
+            transitive_nested_shadowing: false,
+            // The precise regime is an aggressive scored proposal. Keep the
+            // configured/pinned emission conservative so an incomplete
+            // transitive-reference proof can be rejected without making the
+            // compiler's mandatory fallback invalid.
+            precise_cross_scope_shadowing: false,
+            reserved_local_name_prefix: false,
+            local_name_reserve: self.javascript.local_name_reserve,
+            stable_local_names: self.javascript.stable_local_names,
+            frequency_order_local_names: false,
+            entropy_property_names: self
+                .javascript
+                .optimization_enabled(JavaScriptOptimization::EntropyPropertyAssignment, None),
+            function_layout: FunctionLayout::Source,
+            function_layout_exact_limit: self.javascript.function_layout_exact_limit,
+            function_spelling: self.javascript.function_spelling.unwrap_or(
+                if matches!(self.javascript.cost_model, CompressionCostModel::Brotli) {
+                    FunctionSpelling::Function
+                } else {
+                    FunctionSpelling::Arrow
+                },
+            ),
+            public_function_arrows: matches!(
+                self.javascript.function_spelling,
+                Some(FunctionSpelling::Arrow)
+            ),
+            loop_spelling: LoopSpelling::Auto,
+            mutation_spelling: MutationSpelling::Assignment,
+            identifier_alphabet: IdentifierAlphabet::canonical(),
+            string_quote: StringQuote::Double,
+            pool_window_roots: true,
+            bare_window_root: false,
+            alias_array_prototype_methods: !matches!(
+                self.javascript.cost_model,
+                CompressionCostModel::Brotli
+            ),
+            ecmascript: self.javascript.resolved_ecmascript(),
+            indexed_char_at: false,
+            effect_ternary: true,
+        }
+    }
+
+    pub fn entropy_aware_mangling_enabled(&self) -> bool {
+        self.javascript
+            .compression_enabled(CompressionDecision::EntropyAwareMangling)
+    }
+
+    pub fn quote_style_selection_enabled(&self) -> bool {
+        self.javascript
+            .compression_enabled(CompressionDecision::QuoteStyleSelection)
+    }
+
+    pub fn single_use_function_expression_candidates_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::StructuredClosureInlining)
+    }
+
+    pub fn pure_helper_inlining_candidates_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::PureHelperInlining)
+    }
+
+    pub fn dense_string_return_table_candidates_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::DenseStringReturnTables)
+    }
+
+    pub fn host_alias_spelling_candidates_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::HostAliasSpelling)
+    }
+
+    pub fn ir_inlining_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::IrInliningVariants,
+                Some(CompressionDecision::IrInliningVariants),
+            )
+    }
+
+    pub fn ir_closure_factory_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::IrClosureFactoryVariants,
+                Some(CompressionDecision::IrClosureFactoryVariants),
+            )
+    }
+
+    pub fn ir_phase_ordering_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::IrPhaseOrderingVariants,
+                Some(CompressionDecision::IrPhaseOrderingVariants),
+            )
+    }
+
+    pub fn javascript_optimization_enabled(&self, feature: JavaScriptOptimization) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(feature, None)
+    }
+
+    pub fn js_scalar_phi_copy_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::SsaDestructionVariants,
+                Some(CompressionDecision::ScalarPhiCopies),
+            )
+    }
+
+    pub fn js_phi_affinity_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::SsaDestructionVariants,
+                Some(CompressionDecision::PhiAffinityCoalescing),
+            )
+    }
+
+    /// The full coalesced/uncoalesced spelling is another bounded
+    /// SSA-destruction variant. It intentionally shares the existing
+    /// phi-affinity allowlist for backward-compatible configuration, while
+    /// callers can distinguish it from choosing an affinity mode.
+    pub fn js_local_name_coalescing_variants_enabled(&self) -> bool {
+        self.js_phi_affinity_variants_enabled()
+    }
+
+    pub fn javascript_optimization_configured(&self, feature: JavaScriptOptimization) -> bool {
+        self.javascript.optimization_enabled(feature, None)
+    }
+
+    pub fn loop_spelling_selection_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::StructuralLoopVariants,
+                Some(CompressionDecision::LoopSpellingSelection),
+            )
+    }
+
+    pub fn mutation_spelling_selection_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::CompoundMutationVariants,
+                Some(CompressionDecision::MutationSpellingSelection),
+            )
+    }
+
+    pub fn indexed_char_at_candidates_enabled(&self) -> bool {
+        self.javascript
+            .search_compression_enabled(CompressionDecision::IndexedCharAt)
+    }
+
+    pub fn effect_ternary_candidates_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::EffectTernary)
+    }
+
+    pub fn compress_pass_options(&self) -> crate::compress_passes::CompressPassOptions {
+        let allow_profile_defaults = self.optimization.preset != OptimizationPreset::None;
+        crate::compress_passes::CompressPassOptions {
+            pipeline_fusion: self
+                .optimization
+                .pipeline_fusion
+                .unwrap_or(allow_profile_defaults)
+                && self
+                    .javascript
+                    .compression_enabled(CompressionDecision::ArrayPipelineFusion),
+            partial_escape_sinking: self
+                .optimization
+                .partial_escape_sinking
+                .unwrap_or(allow_profile_defaults)
+                && self
+                    .javascript
+                    .compression_enabled(CompressionDecision::PartialEscapeSinking),
+            // Default off: helpers often win raw while losing gzip/Brotli. A
+            // codec-scored search may reintroduce outlining only when the
+            // compression policy permits that decision.
+            region_outlining: self.optimization.region_outlining.unwrap_or(false)
+                && self
+                    .javascript
+                    .compression_enabled(CompressionDecision::RegionOutlining),
+            expression_superopt: self
+                .optimization
+                .expression_superopt
+                .unwrap_or(allow_profile_defaults)
+                && self
+                    .javascript
+                    .compression_enabled(CompressionDecision::ExpressionSuperoptimization),
+            path_sensitive_propagation: self
+                .optimization
+                .path_sensitive_propagation
+                .unwrap_or(allow_profile_defaults)
+                && self
+                    .javascript
+                    .compression_enabled(CompressionDecision::PathSensitivePropagation),
+        }
+    }
+
+    pub fn js_joint_chunk_symbol_search_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::JointChunkSymbolSearch,
+                Some(CompressionDecision::JointChunkSymbolSearch),
+            )
+    }
+
+    pub fn js_region_outlining_candidate_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.optimization.region_outlining != Some(false)
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::RegionOutlining)
+    }
+
+    pub fn js_joint_representation_search_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::JointRepresentationSearch,
+                Some(CompressionDecision::JointRepresentationSearch),
+            )
+    }
+
+    pub fn js_default_argument_variants_enabled(&self) -> bool {
+        self.javascript.candidate_search_enabled()
+            && self.javascript.optimization_enabled(
+                JavaScriptOptimization::DefaultArgumentVariants,
+                Some(CompressionDecision::CalleeDefaultArguments),
+            )
+    }
+
+    pub fn js_parameterized_function_merging_enabled(&self) -> bool {
+        let allow_profile_defaults = self.optimization.preset != OptimizationPreset::None;
+        self.optimization
+            .parameterized_function_merging
+            .unwrap_or(allow_profile_defaults)
+            && self
+                .javascript
+                .compression_enabled(CompressionDecision::ParameterizedFunctionMerging)
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        self.target.native.validate()?;
-        if self.delivery.directory.as_ref().is_some_and(|path| {
-            path.components().any(|part| {
-                !matches!(
-                    part,
-                    std::path::Component::Normal(_) | std::path::Component::CurDir
-                )
-            })
-        }) {
-            return Err("`delivery.directory` must stay within the output directory".into());
-        }
-        if self.delivery.also.len() >= MAX_DELIVERY_OUTPUTS {
-            return Err(format!("at most {MAX_DELIVERY_OUTPUTS} delivery outputs are supported, including the primary"));
-        }
-        let mut names = HashSet::new();
-        for output in &self.delivery.also {
-            if !valid_entry_name(&output.name)
-                || output.name == "primary"
-                || !names.insert(&output.name)
-            {
-                return Err(
-                    "`delivery.also.name` must be a unique entry name other than `primary`".into(),
-                );
-            }
-            output
-                .configuration(self)
-                .validate()
-                .map_err(|error| format!("delivery output `{}`: {error}", output.name))?;
-        }
-        let mut selected = HashSet::new();
-        for entry in &self.delivery.select {
-            if !valid_entry_name(entry) || !selected.insert(entry) {
-                return Err("`delivery.select` must contain unique entry names".into());
-            }
-        }
-        self.language.const_evaluation.validated()?;
-        self.execution.validated()?;
-        self.host.validate()?;
-        if let Some(policy) = &self.policy {
-            policy.validate()?;
+        if self.bundle.min_chunk_bytes == 0 {
+            return Err("`bundle.min_chunk_bytes` must be greater than zero".to_string());
         }
         if let Some(package) = &self.package {
             validate_package_name(&package.name)?;
@@ -1706,34 +638,27 @@ impl ProjectConfig {
                 ));
             }
         }
-        for name in self.delivery.entries.keys() {
-            if !valid_entry_name(name) {
-                return Err(format!(
-                    "`delivery.entries` name `{name}` must be letters, digits, `_`, `.` or `-`"
-                ));
-            }
+        if self.bundle.max_chunks == 0 {
+            return Err("`bundle.max_chunks` must be greater than zero".to_string());
         }
-        for (key, template) in [
-            ("entry_names", &self.delivery.entry_names),
-            ("chunk_names", &self.delivery.chunk_names),
-            ("module_names", &self.delivery.module_names),
-        ] {
-            if let Some(template) = template {
-                crate::js::names::check_template(key, template)?;
-            }
+        if self.bundle.shared_min_imports < 2 {
+            return Err("`bundle.shared_min_imports` must be at least 2".to_string());
         }
-        // A declared deployment cost is bytes per request or import level;
-        // a row adds one per file and level, so bound it where rows cannot
-        // overflow (design §10).
-        for (key, bytes) in [
-            ("request_bytes", self.delivery.request_bytes),
-            ("depth_bytes", self.delivery.depth_bytes),
-        ] {
-            if bytes > MAX_DECLARED_COST_BYTES {
-                return Err(format!(
-                    "`delivery.{key} = {bytes}` exceeds {MAX_DECLARED_COST_BYTES} bytes"
-                ));
-            }
+        if self.bundle.cost.raw_weight == 0
+            && self.bundle.cost.gzip_weight == 0
+            && self.bundle.cost.brotli_weight == 0
+        {
+            return Err("`bundle.cost` must enable at least one byte-cost weight".to_string());
+        }
+        if self.bundle.cost.preload_request_discount_percent > 100 {
+            return Err(
+                "`bundle.cost.preload_request_discount_percent` must be at most 100".to_string(),
+            );
+        }
+        if self.bundle.cost.cache_reuse_discount_percent > 100 {
+            return Err(
+                "`bundle.cost.cache_reuse_discount_percent` must be at most 100".to_string(),
+            );
         }
         if let Some(decisions) = &self.javascript.compression {
             let mut unique = HashSet::with_capacity(decisions.len());
@@ -1747,33 +672,32 @@ impl ProjectConfig {
             }
         }
         resolve_ecmascript_target(self.javascript.ecmascript, &self.javascript.browsers)?;
-        for (key, value) in [
-            ("candidate_limit", self.javascript.candidate_limit),
-            (
-                "candidate_byte_budget",
-                self.javascript.candidate_byte_budget,
-            ),
-            ("candidate_beam_width", self.javascript.candidate_beam_width),
-        ] {
-            if value == Some(0) {
-                return Err(format!("`javascript.{key}` must be greater than zero"));
-            }
+        if self.javascript.candidate_limit == 0 {
+            return Err("`javascript.candidate_limit` must be greater than zero".to_string());
         }
-        if self.effort.level > 16 {
-            return Err("`effort.level` must be between 0 and 16".to_string());
+        if self.javascript.candidate_byte_budget == 0 {
+            return Err("`javascript.candidate_byte_budget` must be greater than zero".to_string());
         }
-        if self.objective.codecs.is_empty() {
-            return Err("`objective.codecs` names no codec".to_string());
+        if self.javascript.candidate_beam_width == 0 {
+            return Err("`javascript.candidate_beam_width` must be greater than zero".to_string());
         }
-        for (index, codec) in self.objective.codecs.iter().enumerate() {
-            if self.objective.codecs[..index].contains(codec) {
-                return Err(format!(
-                    "`objective.codecs` contains duplicate `{}`",
-                    codec.name()
-                ));
-            }
+        if self.javascript.max_candidate_raw_growth_percent > 1000 {
+            return Err(
+                "`javascript.max_candidate_raw_growth_percent` must be at most 1000".to_string(),
+            );
         }
-        self.objective.settings().validate()?;
+        if self.javascript.function_layout_exact_limit > 18 {
+            return Err("`javascript.function_layout_exact_limit` must be at most 18".to_string());
+        }
+        if self.javascript.local_name_reserve > 256 {
+            return Err("`javascript.local_name_reserve` must be at most 256".to_string());
+        }
+        if self.javascript.startup.max_nesting == Some(0) {
+            return Err("`javascript.startup.max_nesting` must be greater than zero".to_string());
+        }
+        if self.javascript.optimization_level > 15 {
+            return Err("`javascript.optimization_level` must be between 0 and 15".to_string());
+        }
         if let Some(features) = &self.javascript.optimizations {
             let mut unique = HashSet::with_capacity(features.len());
             for feature in features {
@@ -1785,13 +709,66 @@ impl ProjectConfig {
                 }
             }
         }
+        if self.javascript.performance.deoptimization_weight == 0
+            && self.javascript.performance.allocation_weight == 0
+            && self.javascript.performance.indirect_call_weight == 0
+            && self.javascript.performance.hot_code_weight == 0
+        {
+            return Err(
+                "`javascript.performance` must enable at least one cost weight".to_string(),
+            );
+        }
+        if self.javascript.performance.max_regression_percent > 1_000 {
+            return Err(
+                "`javascript.performance.max_regression_percent` must be at most 1000".to_string(),
+            );
+        }
+        if self.profile.specialization_min_count == 0 {
+            return Err("`profile.specialization_min_count` must be greater than zero".to_string());
+        }
+        if self.profile.max_specializations_per_function == 0 {
+            return Err(
+                "`profile.max_specializations_per_function` must be greater than zero".to_string(),
+            );
+        }
+        if self.profile.max_clone_instructions == 0 {
+            return Err("`profile.max_clone_instructions` must be greater than zero".to_string());
+        }
+        if self.native.stack_array_element_limit == 0 {
+            return Err("`native.stack_array_element_limit` must be greater than zero".to_string());
+        }
+        OptimizationProfile {
+            version: 1,
+            functions: self.profile.functions.clone(),
+            loops: self.profile.loops.clone(),
+        }
+        .validate()?;
+        for (name, percent) in [
+            (
+                "parse_overhead_limit_percent",
+                self.javascript.startup.parse_overhead_limit_percent,
+            ),
+            (
+                "compile_overhead_limit_percent",
+                self.javascript.startup.compile_overhead_limit_percent,
+            ),
+            (
+                "memory_overhead_limit_percent",
+                self.javascript.startup.memory_overhead_limit_percent,
+            ),
+        ] {
+            if percent > 1_000 {
+                return Err(format!("`javascript.startup.{name}` must be at most 1000"));
+            }
+        }
         if self.format.line_width < 40 {
             return Err("`format.line_width` must be at least 40".to_string());
         }
-        for rule in self.lint.rules.keys() {
+        for (rule, severity) in &self.lint.rules {
             if rule.trim().is_empty() {
                 return Err("`lint.rules` contains an empty rule name".to_string());
             }
+            let _ = severity;
         }
         if let Some(providers) = &self.lint.providers {
             let mut unique = HashSet::with_capacity(providers.len());
@@ -1874,148 +851,181 @@ pub enum JavaScriptPriority {
 }
 
 impl JavaScriptPriority {
-    /// Whether the priority enables a compression decision when
-    /// `javascript.compression` is omitted. Only `size-first` passes the
-    /// configuration loader; the others remain for the ranking machinery
-    /// that runtime estimators will need.
+    const fn policy(self) -> JavaScriptPolicy {
+        match self {
+            Self::PerformanceFirst => JavaScriptPolicy::new(24, 60, 32),
+            Self::RealisticPerformanceFirst => JavaScriptPolicy::new(18, 45, 16),
+            Self::Balanced => JavaScriptPolicy::new(12, 30, 4),
+            Self::SizeFirst => JavaScriptPolicy::new(12, 30, 16),
+        }
+    }
+
+    const fn keeps_integer_coercions(self) -> bool {
+        matches!(
+            self,
+            Self::PerformanceFirst | Self::RealisticPerformanceFirst
+        )
+    }
+
     const fn enables_compression(self, decision: CompressionDecision) -> bool {
         match decision {
             CompressionDecision::IdentifierMangling => true,
+            CompressionDecision::EntropyAwareMangling => !matches!(self, Self::PerformanceFirst),
+            CompressionDecision::QuoteStyleSelection => !matches!(self, Self::PerformanceFirst),
             CompressionDecision::StringPooling => !matches!(self, Self::PerformanceFirst),
-            CompressionDecision::LengthToNumberElision
-            | CompressionDecision::StringArrayPacking
-            | CompressionDecision::PropertyMangling
-            | CompressionDecision::ParameterizedFunctionMerging => matches!(self, Self::SizeFirst),
+            CompressionDecision::SizeAwareInlining => !matches!(self, Self::PerformanceFirst),
+            // `|0` never helps gzip/Brotli. Size-first and balanced drop
+            // proven-redundant coercions. Emission still follows
+            // `javascript.integer_coercions` / performance-first, not this
+            // allowlist: exact `compression = []` must not reintroduce `|0`.
+            CompressionDecision::SafeIntegerCoercionElision => !self.keeps_integer_coercions(),
+            CompressionDecision::LengthToNumberElision => matches!(self, Self::SizeFirst),
+            CompressionDecision::CompactBooleanLiterals => !matches!(self, Self::PerformanceFirst),
+            CompressionDecision::StandardGrammarElision => true,
+            CompressionDecision::StructuredClosureInlining => {
+                !matches!(self, Self::PerformanceFirst)
+            }
+            CompressionDecision::PureHelperInlining
+            | CompressionDecision::DenseStringReturnTables
+            | CompressionDecision::HostAliasSpelling => matches!(self, Self::SizeFirst),
+            CompressionDecision::StringArrayPacking => matches!(self, Self::SizeFirst),
+            CompressionDecision::RegexLiterals => !matches!(self, Self::PerformanceFirst),
+            CompressionDecision::UnusedCatchBindingElision => true,
+            CompressionDecision::CompactGeneratorStar => true,
+            CompressionDecision::CalleeDefaultArguments => !matches!(self, Self::PerformanceFirst),
+            CompressionDecision::ScalarPhiCopies => matches!(self, Self::SizeFirst),
+            CompressionDecision::PhiAffinityCoalescing => true,
+            CompressionDecision::IrInliningVariants => matches!(self, Self::SizeFirst),
+            CompressionDecision::IrClosureFactoryVariants => matches!(self, Self::SizeFirst),
+            CompressionDecision::IrPhaseOrderingVariants => matches!(self, Self::SizeFirst),
+            CompressionDecision::LoopSpellingSelection => {
+                matches!(self, Self::SizeFirst | Self::Balanced)
+            }
+            CompressionDecision::MutationSpellingSelection | CompressionDecision::IndexedCharAt => {
+                matches!(self, Self::SizeFirst)
+            }
+            CompressionDecision::EffectTernary => false,
+            CompressionDecision::PropertyMangling => matches!(self, Self::SizeFirst),
+            CompressionDecision::ExportMangling => false,
+            CompressionDecision::ArrayPipelineFusion
+            | CompressionDecision::PartialEscapeSinking
+            | CompressionDecision::RegionOutlining
+            | CompressionDecision::JointRepresentationSearch
+            | CompressionDecision::JointChunkSymbolSearch
+            | CompressionDecision::ParameterizedFunctionMerging => {
+                matches!(self, Self::SizeFirst)
+            }
+            CompressionDecision::ExpressionSuperoptimization
+            | CompressionDecision::PathSensitivePropagation => {
+                matches!(self, Self::SizeFirst | Self::Balanced)
+            }
         }
     }
 }
 
-/// The `javascript.compression` decisions this compiler reads. Each maps onto
-/// a tactic permission or a contract assumption; an explicit list that omits
-/// one turns it off. The retired decisions are in
-/// `RETIRED_COMPRESSION_DECISIONS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct JavaScriptPolicy {
+    inline_instruction_limit: usize,
+    inline_control_flow_limit: usize,
+    max_inline_growth: usize,
+}
+
+impl JavaScriptPolicy {
+    const fn new(
+        inline_instruction_limit: usize,
+        inline_control_flow_limit: usize,
+        max_inline_growth: usize,
+    ) -> Self {
+        Self {
+            inline_instruction_limit,
+            inline_control_flow_limit,
+            max_inline_growth,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CompressionDecision {
-    /// The `identifier-mangling` tactic.
     IdentifierMangling,
-    /// The `property-mangling` tactic.
+    EntropyAwareMangling,
+    QuoteStyleSelection,
     PropertyMangling,
-    /// The `string-pooling` tactic.
+    ExportMangling,
     StringPooling,
-    /// The contract assumption that a host value's `length` is an int32 Number.
+    SizeAwareInlining,
+    SafeIntegerCoercionElision,
     LengthToNumberElision,
-    /// The `string-array-packing` tactic.
+    CompactBooleanLiterals,
+    StandardGrammarElision,
+    StructuredClosureInlining,
+    PureHelperInlining,
+    DenseStringReturnTables,
+    HostAliasSpelling,
     StringArrayPacking,
-    /// The `helper-sharing` tactic.
+    RegexLiterals,
+    UnusedCatchBindingElision,
+    CompactGeneratorStar,
+    CalleeDefaultArguments,
+    ScalarPhiCopies,
+    PhiAffinityCoalescing,
+    IrInliningVariants,
+    IrClosureFactoryVariants,
+    IrPhaseOrderingVariants,
+    LoopSpellingSelection,
+    MutationSpellingSelection,
+    IndexedCharAt,
+    EffectTernary,
+    ArrayPipelineFusion,
+    PartialEscapeSinking,
+    RegionOutlining,
+    ExpressionSuperoptimization,
+    PathSensitivePropagation,
+    JointRepresentationSearch,
+    JointChunkSymbolSearch,
     ParameterizedFunctionMerging,
 }
 
 impl CompressionDecision {
-    pub const ALL: [Self; 6] = [
-        Self::IdentifierMangling,
-        Self::PropertyMangling,
-        Self::StringPooling,
-        Self::LengthToNumberElision,
-        Self::StringArrayPacking,
-        Self::ParameterizedFunctionMerging,
-    ];
-
-    pub const fn name(self) -> &'static str {
+    const fn name(self) -> &'static str {
         match self {
             Self::IdentifierMangling => "identifier-mangling",
+            Self::EntropyAwareMangling => "entropy-aware-mangling",
+            Self::QuoteStyleSelection => "quote-style-selection",
             Self::PropertyMangling => "property-mangling",
+            Self::ExportMangling => "export-mangling",
             Self::StringPooling => "string-pooling",
+            Self::SizeAwareInlining => "size-aware-inlining",
+            Self::SafeIntegerCoercionElision => "safe-integer-coercion-elision",
             Self::LengthToNumberElision => "length-to-number-elision",
+            Self::CompactBooleanLiterals => "compact-boolean-literals",
+            Self::StandardGrammarElision => "standard-grammar-elision",
+            Self::StructuredClosureInlining => "structured-closure-inlining",
+            Self::PureHelperInlining => "pure-helper-inlining",
+            Self::DenseStringReturnTables => "dense-string-return-tables",
+            Self::HostAliasSpelling => "host-alias-spelling",
             Self::StringArrayPacking => "string-array-packing",
+            Self::RegexLiterals => "regex-literals",
+            Self::UnusedCatchBindingElision => "unused-catch-binding-elision",
+            Self::CompactGeneratorStar => "compact-generator-star",
+            Self::CalleeDefaultArguments => "callee-default-arguments",
+            Self::ScalarPhiCopies => "scalar-phi-copies",
+            Self::PhiAffinityCoalescing => "phi-affinity-coalescing",
+            Self::IrInliningVariants => "ir-inlining-variants",
+            Self::IrClosureFactoryVariants => "ir-closure-factory-variants",
+            Self::IrPhaseOrderingVariants => "ir-phase-ordering-variants",
+            Self::LoopSpellingSelection => "loop-spelling-selection",
+            Self::MutationSpellingSelection => "mutation-spelling-selection",
+            Self::IndexedCharAt => "indexed-char-at",
+            Self::EffectTernary => "effect-ternary",
+            Self::ArrayPipelineFusion => "array-pipeline-fusion",
+            Self::PartialEscapeSinking => "partial-escape-sinking",
+            Self::RegionOutlining => "region-outlining",
+            Self::ExpressionSuperoptimization => "expression-superoptimization",
+            Self::PathSensitivePropagation => "path-sensitive-propagation",
+            Self::JointRepresentationSearch => "joint-representation-search",
+            Self::JointChunkSymbolSearch => "joint-chunk-symbol-search",
             Self::ParameterizedFunctionMerging => "parameterized-function-merging",
-        }
-    }
-}
-
-/// `[objective]` (schema v3, architecture §14.1): the codecs the build is
-/// judged and reported under, and their settings (law B2).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ObjectiveConfig {
-    /// A nonempty, duplicate-free set of independently optimized codecs,
-    /// such as `["raw", "gzip", "brotli"]`, or one codec as a string.
-    #[serde(deserialize_with = "one_or_many_codecs")]
-    pub codecs: Vec<CompressionCostModel>,
-    /// `[objective.brotli]`: `quality` 0–11 (11), `window` 10–24 (22) and
-    /// `mode` `generic`, `text` or `font` (`generic`).
-    pub brotli: crate::compression::BrotliSettings,
-    /// `[objective.gzip]`: `level` 1–9 (9) and `window` 9–15 (15).
-    pub gzip: crate::compression::GzipSettings,
-}
-
-impl Default for ObjectiveConfig {
-    fn default() -> Self {
-        Self {
-            codecs: vec![CompressionCostModel::Brotli],
-            brotli: crate::compression::BrotliSettings::CANONICAL,
-            gzip: crate::compression::GzipSettings::CANONICAL,
-        }
-    }
-}
-
-impl ObjectiveConfig {
-    /// Primary codec for single-policy consumers, in canonical order. Builds
-    /// resolve every configured coordinate independently; list order is inert.
-    pub fn codec(&self) -> CompressionCostModel {
-        [
-            CompressionCostModel::Raw,
-            CompressionCostModel::Gzip,
-            CompressionCostModel::Brotli,
-        ]
-        .into_iter()
-        .find(|codec| self.codecs.contains(codec))
-        .unwrap_or(CompressionCostModel::Brotli)
-    }
-
-    pub fn settings(&self) -> crate::compression::CodecSettings {
-        crate::compression::CodecSettings {
-            brotli: self.brotli,
-            gzip: self.gzip,
-        }
-    }
-}
-
-fn one_or_many_codecs<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<CompressionCostModel>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum OneOrMany {
-        One(CompressionCostModel),
-        Many(Vec<CompressionCostModel>),
-    }
-    Ok(match OneOrMany::deserialize(deserializer)? {
-        OneOrMany::One(codec) => vec![codec],
-        OneOrMany::Many(codecs) => codecs,
-    })
-}
-
-/// `[effort]` (schema v3, architecture §13.4, §14.1): the level, 0 to 16, a
-/// work budget with a versioned schedule that grants no permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct EffortConfig {
-    /// The effort level, 0 to 16: the walk's and the structural search's
-    /// versioned schedule (`--print-policy` prints it).
-    pub level: u8,
-}
-
-impl Default for EffortConfig {
-    fn default() -> Self {
-        Self {
-            // Level 13, not the ceiling: the last walk level before the
-            // structural beam (`WalkSchedule::at`). The beam is an order of
-            // magnitude more compile time for about a percent; a project that
-            // wants that percent asks for 14 or above, and it should not be the
-            // price of not having an opinion. The measurements that set the
-            // default are in finer/hypotheses/007-level-13-sweet-spot.
-            level: 13,
         }
     }
 }
@@ -2023,114 +1033,78 @@ impl Default for EffortConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct JavaScriptConfig {
-    /// The objective's priority. Only `size-first` is accepted: size is the
-    /// objective, and runtime priorities need runtime estimators that do not
-    /// exist yet.
     pub priority: JavaScriptPriority,
-    /// The ECMAScript edition the output may use.
     pub ecmascript: EcmaScriptEdition,
-    /// Browser floors; the output uses the newest edition all of them support,
-    /// capped by `ecmascript`.
     pub browsers: Vec<String>,
-    /// An exact allowlist of search families. This compiler reads two entries:
-    /// `call-site-specialization` (the `call-specialization` tactic) and
-    /// `entropy-cross-scope-reuse` (the `naming-search` tactic); an explicit
-    /// list that omits one turns that tactic off.
+    pub optimization_level: u8,
     pub optimizations: Option<Vec<JavaScriptOptimization>>,
-    /// An exact allowlist of compression decisions (`CompressionDecision`);
-    /// omitted, `priority` decides. An explicit list that omits a decision
-    /// turns it off.
     pub compression: Option<Vec<CompressionDecision>>,
-    /// `off` delivers the level-0 artifact whatever the level: no walk and no
-    /// beam (`--mode development` sets it). Its other values have no effect:
-    /// the effort level's schedule budgets the search (M3.5).
+    pub pool_numeric_literals: bool,
+    /// Keep signed-i32 `|0` even when range analysis proves it redundant.
+    /// Omitted: size-first and balanced drop proven `|0` (`|0` does not help
+    /// gzip/Brotli); performance-first and realistic-performance-first keep it.
+    pub integer_coercions: Option<bool>,
+    pub inline_instruction_limit: Option<usize>,
+    pub inline_control_flow_limit: Option<usize>,
+    pub max_inline_growth: Option<usize>,
+    pub cost_model: CompressionCostModel,
     pub candidate_search: CandidateSearch,
-    /// Retired (M3.5), with `candidate_byte_budget`, `candidate_beam_width`,
-    /// `candidate_proposal_limit` and `terminal_codec_probe_limit`: a product
-    /// configuration drops these keys with a warning (`RETIRED_KEYS`), and
-    /// the structural search runs at the level's schedule
-    /// (`StructuralSchedule`). Only the structural search's own unit tests,
-    /// which deserialize a configuration directly, set them to shape the
-    /// search they test. They go with the beam (M9.1).
-    pub candidate_limit: Option<usize>,
-    pub candidate_byte_budget: Option<usize>,
-    pub candidate_beam_width: Option<usize>,
+    pub candidate_limit: usize,
+    pub candidate_byte_budget: usize,
+    pub candidate_beam_width: usize,
+    /// Maximum optional structural emission plans admitted after the scored
+    /// context seeds are installed. Omitted values also honor
+    /// `candidate_limit`, so a deliberately tiny retained frontier stays a
+    /// tiny-work search. An explicit value decouples attempted work from that
+    /// survivor count while remaining bounded by the level/search tier.
+    /// Zero keeps only scored seeds and the reserved terminal challenger tail.
     pub candidate_proposal_limit: Option<usize>,
+    /// Maximum whole-artifact work units in terminal syntax/name search. A
+    /// unit is charged before optional repair/validation and bounds one exact
+    /// codec call. Omitted values derive from level and artifact size; zero
+    /// disables optional terminal search while retaining the incumbent.
     pub terminal_codec_probe_limit: Option<usize>,
+    pub max_candidate_raw_growth_percent: u16,
+    pub function_layout_exact_limit: usize,
+    pub local_name_reserve: usize,
+    pub stable_local_names: bool,
+    /// Reuse bindings for noninterfering SSA values in identifier-mangled
+    /// output. Candidate search may still score the opposite spelling because
+    /// fewer names can require more assignment and parenthesis syntax in the
+    /// final JavaScript. Unmangled output preserves source-oriented names and
+    /// does not use this switch.
+    pub local_name_coalescing: bool,
+    /// Wrap exclusive callees of a named root in a once-run IIFE so those
+    /// helpers can reuse short names. Off only for oracles that need the
+    /// three-address helper spelling their fixture was written against.
+    pub iife_private_callee_clusters: bool,
+    /// Declare helpers whose every reference lives in one named host as nested
+    /// `function` bindings in that host. Off only for oracles that need the
+    /// module-scope helper spelling their fixture was written against.
+    pub nested_once_run_helpers: bool,
     /// Rebuild a nested expression when a run of single-use producers all feed
-    /// one consumer that reads them in production order. `false` turns the
-    /// `target-compaction` tactic off.
+    /// one consumer that reads them in production order. Off only for oracles
+    /// that need the three-address spelling their fixture was written against.
     pub operand_order_fusion: bool,
+    /// Nest single-use calls into array/record literals across inert literals.
+    /// Off by default; projects that repeat that shape can opt in.
+    pub aggregate_operand_order_fusion: bool,
+    /// Declare a defaulted function at its only entry Closure instead of in
+    /// the hoisted function group. Off by default.
+    pub sink_entry_function_declarations: bool,
+    pub function_spelling: Option<FunctionSpelling>,
+    pub public_aggregate_abi: PublicAggregateAbi,
+    pub aggregate_layout: AggregateLayout,
     /// Allow representations that bypass ambient JavaScript constructor
-    /// bindings. This is false for open-world library output.
+    /// bindings. This is false for open-world library output. At present it
+    /// gates only `new RegExp(...)` to regular-expression literal candidates.
     pub assume_pristine_builtins: bool,
-    /// Treat a dynamic member read as free of coercion hooks, the way Terser's
-    /// `pure_getters` does. A read like `o[k]` is otherwise a hook: a getter
-    /// could run user code while the value is being evaluated, so the value is
-    /// unstable and has to take its own statement instead of nesting into its
-    /// consumer. Ports whose objects are plain data say so here and measure it;
-    /// it is false by default because a library cannot assume its callers'
-    /// objects have no accessors.
-    pub assume_pure_property_reads: bool,
-    /// A function made from a lambda is never constructed (with `new`) nor its
-    /// `prototype` read, except through the variable the program declared it
-    /// in, the way Terser's `unsafe_arrows` assumes. A lambda that ignores its
-    /// receiver may then be an arrow wherever it goes; one the program
-    /// constructs or whose `prototype` it reads through its variable stays a
-    /// function either way. False by default: a library cannot know what its
-    /// callers do with its callbacks.
-    pub assume_unconstructed_callbacks: bool,
-    /// Every static occurrence of a property name that matches `^_(?!_)` and is
-    /// not in `mangle.preserve_properties` is private to the program: member
-    /// reads and writes on any value, object-literal keys and class members are
-    /// renamed through one program-wide map, the way Terser's
-    /// `mangle.properties.regex` treats them. Dynamic keys (`o[k]`, `"_x" in o`,
-    /// strings passed to host functions) are not renamed. False by default: it
-    /// is a naming contract the port states, never something the compiler can
-    /// prove.
-    pub assume_private_underscore_properties: bool,
-    /// No value the program meets is `document.all`, the one host object
-    /// that is `== null` (HTMLDDA). A loose null test is then exactly a test
-    /// for `null` or `undefined`, so `x == null ? undefined : x.a.b()` prints
-    /// as the optional chain `x?.a.b()` (ES2020). Terser's compress makes the
-    /// same assumption when it folds `x === null || x === undefined` into
-    /// `null == x`, and so do down-levelling compilers that lower `x?.a` to
-    /// `x == null ? void 0 : x.a`. False by default.
-    pub assume_no_document_all: bool,
-    /// No object the program copies has an own `__proto__` property: the only
-    /// difference between `Object.assign({}, a, {k: v})` (whose copy would set
-    /// the prototype through Object.prototype's setter) and the object spread
-    /// `{...a, k: v}` (which defines an own property), so the call prints as
-    /// the spread (ES2018) where the sources after the first and the literal's
-    /// values have no effects. False by default.
-    pub assume_no_proto_keys: bool,
-    /// Keep the exact source `name` of every function whose name some code
-    /// could read, not only of published exports. Off by default: an exported
-    /// function always keeps its source name (D2), while an internal function
-    /// that escapes through a `JsValue` gets whatever name its binding has, as
-    /// Terser's mangling gives it. Turn it on for code that reads `fn.name` of
-    /// callbacks it did not export.
-    pub keep_function_names: bool,
-    /// Keep the exact source `name` of published functions (D2). On by
-    /// default. A library whose contract is its export names, not the
-    /// reflected `fn.name` of what it exports, may turn it off: its published
-    /// functions are then named like any other, as a minifier's top-level
-    /// mangling names them.
-    pub keep_published_function_names: bool,
-    /// Drop calls of the host `debugLog` extern from JavaScript, keeping the
-    /// evaluation of their arguments (the `debug` effect class of plan M10.11
-    /// generalizes it). Off by default: a library's logging is its behavior.
-    /// `print` is a program effect and is never stripped.
-    pub strip_debug: bool,
-    /// Drop calls of the host `console` object's methods (`console.warn(x)`
-    /// through an extern `console`), keeping the evaluation of their
-    /// arguments: a declared relaxation of host console output (D3.4). Off by
-    /// default.
-    pub strip_console_calls: bool,
-    /// `"development"` checks the program's preconditions (an index read in
-    /// range, R11), throwing where `"production"`, the default, gives an
-    /// unspecified result. A contract axis, independent of effort.
-    pub checks: crate::compilation_contract::PreconditionChecks,
+    /// Drop `print()` / `debugLog` from JavaScript. On by default so production
+    /// builds do not ship `console.log`. Test oracles set false. Does not strip
+    /// `console.warn` (observable library behavior).
+    pub strip_console: bool,
+    pub startup: StartupCostConfig,
+    pub performance: JavaScriptPerformanceConfig,
 }
 
 impl Default for JavaScriptConfig {
@@ -2139,68 +1113,256 @@ impl Default for JavaScriptConfig {
             priority: JavaScriptPriority::SizeFirst,
             ecmascript: EcmaScriptEdition::Es2022,
             browsers: Vec::new(),
+            optimization_level: 15,
             optimizations: None,
             compression: None,
+            pool_numeric_literals: true,
+            integer_coercions: None,
+            inline_instruction_limit: None,
+            inline_control_flow_limit: None,
+            max_inline_growth: None,
+            cost_model: CompressionCostModel::Brotli,
             candidate_search: CandidateSearch::Production,
-            candidate_limit: None,
-            candidate_byte_budget: None,
-            candidate_beam_width: None,
+            candidate_limit: 1536,
+            candidate_byte_budget: 1024 * 1024,
+            candidate_beam_width: 12,
             candidate_proposal_limit: None,
             terminal_codec_probe_limit: None,
+            max_candidate_raw_growth_percent: 0,
+            function_layout_exact_limit: 13,
+            local_name_reserve: 16,
+            stable_local_names: true,
+            local_name_coalescing: true,
+            iife_private_callee_clusters: true,
+            nested_once_run_helpers: true,
             operand_order_fusion: true,
+            aggregate_operand_order_fusion: false,
+            sink_entry_function_declarations: false,
+            function_spelling: None,
+            public_aggregate_abi: PublicAggregateAbi::Named,
+            aggregate_layout: AggregateLayout::default(),
             assume_pristine_builtins: false,
-            assume_pure_property_reads: false,
-            assume_unconstructed_callbacks: false,
-            assume_private_underscore_properties: false,
-            assume_no_document_all: false,
-            assume_no_proto_keys: false,
-            keep_function_names: false,
-            keep_published_function_names: true,
-            strip_debug: false,
-            strip_console_calls: false,
-            checks: crate::compilation_contract::PreconditionChecks::Production,
+            strip_console: true,
+            startup: StartupCostConfig::default(),
+            performance: JavaScriptPerformanceConfig::default(),
         }
     }
 }
 
-/// The `javascript.optimizations` entries this compiler reads. The retired
-/// entries are in `RETIRED_JAVASCRIPT_OPTIMIZATIONS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum JavaScriptOptimization {
-    /// The `call-specialization` tactic.
-    CallSiteSpecialization,
-    /// The `naming-search` tactic.
+    IrInliningVariants,
+    IrClosureFactoryVariants,
+    IrPhaseOrderingVariants,
+    IrFunctionSubsumptionVariants,
+    IrSpecializationVariants,
+    StructuralControlFlowVariants,
+    SsaDestructionVariants,
+    ConditionalExpressionVariants,
+    ExpressionPhiRegionVariants,
+    LocalPhiExpressionRegionVariants,
+    PhiEdgeValueForwardingVariants,
+    ConstructorInitializerFusionVariants,
+    FreshLiteralFactoryInliningVariants,
+    DefaultArgumentVariants,
+    CommaExpressionVariants,
+    OperandOrderFusionVariants,
+    StructuralLoopVariants,
+    DoLoopVariants,
+    UpdateLoopVariants,
+    SwitchLoweringVariants,
+    CompoundMutationVariants,
     EntropyCrossScopeReuse,
+    EntropyPropertyAssignment,
+    ParsedPeephole,
+    StartupCostGuard,
+    PerformanceShapeModel,
+    ProfileGuidedOptimization,
+    CallSiteSpecialization,
+    CaptureSignatureCloning,
+    IdenticalFunctionFolding,
+    FunctionLayoutVariants,
+    IrCompressPassVariants,
+    JointChunkSymbolSearch,
+    JointRepresentationSearch,
 }
 
 impl JavaScriptOptimization {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::CallSiteSpecialization => "call-site-specialization",
+            Self::IrInliningVariants => "ir-inlining-variants",
+            Self::IrClosureFactoryVariants => "ir-closure-factory-variants",
+            Self::IrPhaseOrderingVariants => "ir-phase-ordering-variants",
+            Self::IrFunctionSubsumptionVariants => "ir-function-subsumption-variants",
+            Self::IrSpecializationVariants => "ir-specialization-variants",
+            Self::StructuralControlFlowVariants => "structural-control-flow-variants",
+            Self::SsaDestructionVariants => "ssa-destruction-variants",
+            Self::ConditionalExpressionVariants => "conditional-expression-variants",
+            Self::ExpressionPhiRegionVariants => "expression-phi-region-variants",
+            Self::LocalPhiExpressionRegionVariants => "local-phi-expression-region-variants",
+            Self::PhiEdgeValueForwardingVariants => "phi-edge-value-forwarding-variants",
+            Self::ConstructorInitializerFusionVariants => "constructor-initializer-fusion-variants",
+            Self::FreshLiteralFactoryInliningVariants => "fresh-literal-factory-inlining-variants",
+            Self::DefaultArgumentVariants => "default-argument-variants",
+            Self::CommaExpressionVariants => "comma-expression-variants",
+            Self::OperandOrderFusionVariants => "operand-order-fusion-variants",
+            Self::StructuralLoopVariants => "structural-loop-variants",
+            Self::DoLoopVariants => "do-loop-variants",
+            Self::UpdateLoopVariants => "update-loop-variants",
+            Self::SwitchLoweringVariants => "switch-lowering-variants",
+            Self::CompoundMutationVariants => "compound-mutation-variants",
             Self::EntropyCrossScopeReuse => "entropy-cross-scope-reuse",
+            Self::EntropyPropertyAssignment => "entropy-property-assignment",
+            Self::ParsedPeephole => "parsed-peephole",
+            Self::StartupCostGuard => "startup-cost-guard",
+            Self::PerformanceShapeModel => "performance-shape-model",
+            Self::ProfileGuidedOptimization => "profile-guided-optimization",
+            Self::CallSiteSpecialization => "call-site-specialization",
+            Self::CaptureSignatureCloning => "capture-signature-cloning",
+            Self::IdenticalFunctionFolding => "identical-function-folding",
+            Self::FunctionLayoutVariants => "function-layout-variants",
+            Self::IrCompressPassVariants => "ir-compress-pass-variants",
+            Self::JointChunkSymbolSearch => "joint-chunk-symbol-search",
+            Self::JointRepresentationSearch => "joint-representation-search",
+        }
+    }
+
+    const fn minimum_level(self) -> u8 {
+        match self {
+            Self::ConditionalExpressionVariants => 4,
+            Self::ExpressionPhiRegionVariants => 4,
+            Self::LocalPhiExpressionRegionVariants => 4,
+            Self::PhiEdgeValueForwardingVariants => 4,
+            Self::DefaultArgumentVariants => 7,
+            Self::UpdateLoopVariants
+            | Self::CompoundMutationVariants
+            | Self::ConstructorInitializerFusionVariants
+            | Self::FreshLiteralFactoryInliningVariants => 5,
+            Self::CommaExpressionVariants | Self::SsaDestructionVariants => 7,
+            Self::OperandOrderFusionVariants => 4,
+            Self::EntropyCrossScopeReuse | Self::EntropyPropertyAssignment => 8,
+            Self::StructuralLoopVariants | Self::ParsedPeephole => 9,
+            Self::IrInliningVariants
+            | Self::IrSpecializationVariants
+            | Self::StructuralControlFlowVariants => 10,
+            Self::IrClosureFactoryVariants | Self::DoLoopVariants => 11,
+            Self::SwitchLoweringVariants => 12,
+            Self::StartupCostGuard => 1,
+            Self::PerformanceShapeModel => 3,
+            Self::ProfileGuidedOptimization => 10,
+            Self::CallSiteSpecialization => 11,
+            Self::CaptureSignatureCloning => 12,
+            Self::IdenticalFunctionFolding => 13,
+            Self::FunctionLayoutVariants => 13,
+            Self::JointRepresentationSearch => 13,
+            Self::IrFunctionSubsumptionVariants
+            | Self::IrPhaseOrderingVariants
+            | Self::IrCompressPassVariants
+            | Self::JointChunkSymbolSearch => 14,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct JavaScriptPerformanceConfig {
+    pub deoptimization_weight: u32,
+    pub allocation_weight: u32,
+    pub indirect_call_weight: u32,
+    pub hot_code_weight: u32,
+    pub max_regression_percent: u32,
+}
+
+impl Default for JavaScriptPerformanceConfig {
+    fn default() -> Self {
+        Self {
+            deoptimization_weight: 32,
+            allocation_weight: 12,
+            indirect_call_weight: 24,
+            hot_code_weight: 1,
+            max_regression_percent: 25,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OptimizationProfileConfig {
+    pub path: Option<PathBuf>,
+    pub functions: BTreeMap<String, u64>,
+    pub loops: BTreeMap<String, u64>,
+    pub specialization_min_count: u64,
+    pub max_specializations_per_function: usize,
+    pub max_clone_instructions: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NativeConfig {
+    pub partial_escape_analysis: bool,
+    pub stack_allocation: bool,
+    pub region_allocation: bool,
+    pub stack_array_element_limit: usize,
+}
+
+impl Default for NativeConfig {
+    fn default() -> Self {
+        Self {
+            partial_escape_analysis: true,
+            stack_allocation: true,
+            region_allocation: true,
+            stack_array_element_limit: 64,
+        }
+    }
+}
+
+impl Default for OptimizationProfileConfig {
+    fn default() -> Self {
+        Self {
+            path: None,
+            functions: BTreeMap::new(),
+            loops: BTreeMap::new(),
+            specialization_min_count: 100,
+            max_specializations_per_function: 8,
+            max_clone_instructions: 64,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StartupCostConfig {
+    pub parse_weight: u32,
+    pub compile_weight: u32,
+    pub memory_weight: u32,
+    pub max_nesting: Option<usize>,
+    pub parse_overhead_limit_percent: u32,
+    pub compile_overhead_limit_percent: u32,
+    pub memory_overhead_limit_percent: u32,
+}
+
+impl Default for StartupCostConfig {
+    fn default() -> Self {
+        Self {
+            parse_weight: 1,
+            compile_weight: 1,
+            memory_weight: 1,
+            max_nesting: None,
+            parse_overhead_limit_percent: 30,
+            compile_overhead_limit_percent: 30,
+            memory_overhead_limit_percent: 35,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CompressionCostModel {
     Raw,
     Gzip,
     #[default]
     Brotli,
-}
-
-impl CompressionCostModel {
-    /// The configuration spelling.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Raw => "raw",
-            Self::Gzip => "gzip",
-            Self::Brotli => "brotli",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -2286,6 +1448,11 @@ impl Default for FormatConfig {
 }
 
 impl JavaScriptConfig {
+    fn keep_integer_coercions(&self) -> bool {
+        self.integer_coercions
+            .unwrap_or_else(|| self.priority.keeps_integer_coercions())
+    }
+
     pub fn resolved_ecmascript(&self) -> EcmaScriptEdition {
         resolve_ecmascript_target(self.ecmascript, &self.browsers).unwrap_or(self.ecmascript)
     }
@@ -2295,6 +1462,193 @@ impl JavaScriptConfig {
             || self.priority.enables_compression(decision),
             |enabled| enabled.contains(&decision),
         )
+    }
+
+    fn search_compression_enabled(&self, decision: CompressionDecision) -> bool {
+        self.candidate_search_enabled()
+            && match &self.compression {
+                None => self.priority.enables_compression(decision),
+                Some(enabled) if enabled.is_empty() => false,
+                Some(enabled) => {
+                    enabled.contains(&decision) || self.priority.enables_compression(decision)
+                }
+            }
+    }
+
+    pub const fn candidate_search_enabled(&self) -> bool {
+        !matches!(self.candidate_search, CandidateSearch::Off)
+    }
+
+    fn optimization_enabled(
+        &self,
+        feature: JavaScriptOptimization,
+        legacy: Option<CompressionDecision>,
+    ) -> bool {
+        self.optimizations.as_ref().map_or_else(
+            || self.optimization_level >= feature.minimum_level(),
+            |features| features.contains(&feature),
+        ) && legacy.is_none_or(|decision| self.compression_enabled(decision))
+    }
+
+    pub fn effective_candidate_limit(&self) -> usize {
+        let level_limit = match self.optimization_level {
+            0..=2 => 1,
+            3..=4 => 16,
+            5..=6 => 64,
+            7..=8 => 192,
+            9..=10 => 384,
+            11..=12 => 768,
+            13..=14 => 1_024,
+            _ => usize::MAX,
+        };
+        let search_limit = match self.candidate_search {
+            CandidateSearch::Off => 1,
+            CandidateSearch::Production => 384,
+            CandidateSearch::Always => usize::MAX,
+        };
+        self.candidate_limit.min(level_limit).min(search_limit)
+    }
+
+    /// The configured byte pool is a ceiling, while the optimization level
+    /// supplies a progressively larger default work tier. The configured root
+    /// can always exceed this value: the arena raises its effective byte floor
+    /// to retain that mandatory incumbent.
+    pub fn effective_candidate_byte_budget(&self) -> usize {
+        let level_limit = match self.optimization_level {
+            0..=2 => 64 * 1024,
+            3..=4 => 128 * 1024,
+            5..=6 => 192 * 1024,
+            7..=8 => 256 * 1024,
+            9..=10 => 384 * 1024,
+            11..=12 => 512 * 1024,
+            13 => 768 * 1024,
+            14 => 896 * 1024,
+            _ => usize::MAX,
+        };
+        let search_limit = match self.candidate_search {
+            CandidateSearch::Off => 1,
+            CandidateSearch::Production | CandidateSearch::Always => usize::MAX,
+        };
+        self.candidate_byte_budget
+            .min(level_limit)
+            .min(search_limit)
+    }
+
+    /// Beam width participates in the effort ladder too. Previously every
+    /// nonzero level inherited the level-15 width of twelve even when its
+    /// candidate cap was intentionally small.
+    pub fn effective_candidate_beam_width(&self) -> usize {
+        let level_limit = match self.optimization_level {
+            0..=2 => 1,
+            3..=4 => 2,
+            5..=6 => 3,
+            7..=8 => 4,
+            9..=10 => 6,
+            11..=12 => 8,
+            13 => 10,
+            14 => 11,
+            _ => usize::MAX,
+        };
+        self.candidate_beam_width
+            .min(level_limit)
+            .min(self.effective_candidate_limit())
+            .max(1)
+    }
+
+    /// Hard ceiling for optional structural whole-artifact proposals after
+    /// the already-scored IR context seeds have been installed. Survivor and
+    /// byte limits cannot provide this guarantee: hundreds of rejected plans
+    /// may be emitted before a small survivor frontier is chosen.
+    fn candidate_proposal_level_limit(&self) -> usize {
+        let level_limit = match self.optimization_level {
+            0..=2 => 0,
+            3..=4 => 16,
+            5..=6 => 64,
+            7..=8 => 192,
+            9..=10 => 384,
+            11..=12 => 768,
+            13..=14 => 1_024,
+            _ => 1_536,
+        };
+        match self.candidate_search {
+            CandidateSearch::Off => 0,
+            CandidateSearch::Production => level_limit.min(384),
+            CandidateSearch::Always => level_limit,
+        }
+    }
+
+    pub fn effective_candidate_proposal_limit(&self) -> usize {
+        let level_limit = self.candidate_proposal_level_limit();
+        self.candidate_proposal_limit.map_or_else(
+            || self.effective_candidate_limit().min(level_limit),
+            |configured| configured.min(level_limit),
+        )
+    }
+
+    /// Default proposal work scales down for broad artifacts because every
+    /// admitted identity can require a complete IR-to-JavaScript emission and
+    /// selected-model score. Without an explicit proposal limit, the retained
+    /// candidate limit is an additional ceiling. An explicit value can exceed
+    /// the survivor count and bypasses artifact scaling, but remains bounded
+    /// by the level and search tier.
+    pub fn effective_candidate_proposal_limit_for_artifact(&self, raw_size: usize) -> usize {
+        let level_limit = self.candidate_proposal_level_limit();
+        if level_limit == 0 {
+            return 0;
+        }
+        let artifact_limit = match raw_size {
+            0..=16_384 => level_limit,
+            16_385..=65_536 => level_limit.div_ceil(4),
+            _ => level_limit.div_ceil(12),
+        };
+        self.candidate_proposal_limit.map_or_else(
+            || self.effective_candidate_limit().min(artifact_limit),
+            |configured| configured.min(level_limit),
+        )
+    }
+
+    /// Hard ceiling for optional whole-artifact work after structural
+    /// candidates have been ranked. This is deliberately independent of
+    /// survivor count: one large survivor can expose thousands of proposals.
+    fn terminal_codec_probe_level_limit(&self) -> usize {
+        let level_limit = match self.optimization_level {
+            0..=7 => 0,
+            8 => 24,
+            9..=10 => 64,
+            11..=12 => 128,
+            13 => 192,
+            14 => 256,
+            _ => 384,
+        };
+        match self.candidate_search {
+            CandidateSearch::Off => 0,
+            CandidateSearch::Production | CandidateSearch::Always => level_limit,
+        }
+    }
+
+    pub fn effective_terminal_codec_probe_limit(&self) -> usize {
+        let level_limit = self.terminal_codec_probe_level_limit();
+        self.terminal_codec_probe_limit
+            .unwrap_or(level_limit)
+            .min(level_limit)
+    }
+
+    /// Default terminal work scales down for broad artifacts because every
+    /// syntax validation and Brotli-11 call is whole-artifact work. An
+    /// explicit value bypasses artifact scaling but cannot raise the level or
+    /// search tier.
+    pub fn effective_terminal_codec_probe_limit_for_artifact(&self, raw_size: usize) -> usize {
+        let level_limit = self.terminal_codec_probe_level_limit();
+        if level_limit == 0 {
+            return 0;
+        }
+        let artifact_limit = match raw_size {
+            0..=16_384 => level_limit,
+            16_385..=65_536 => level_limit.div_ceil(4),
+            _ => level_limit.div_ceil(12),
+        };
+        self.terminal_codec_probe_limit
+            .map_or(artifact_limit, |configured| configured.min(level_limit))
     }
 }
 
@@ -2306,156 +1660,155 @@ pub enum OptimizationPreset {
     Maximum,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OptimizationConfig {
-    /// `maximum` (the default) or `none`: the default of every tactic whose
-    /// spec row follows the preset.
     pub preset: OptimizationPreset,
-    /// The `constant-folding` tactic, when set.
     pub constant_folding: Option<bool>,
-    /// The `inlining` tactic, when set.
+    pub algebraic_simplification: Option<bool>,
+    pub common_subexpression_elimination: Option<bool>,
+    pub finite_value_propagation: Option<bool>,
+    pub global_optimization: Option<bool>,
     pub inlining: Option<bool>,
-    /// The `scalar-replacement` tactic, when set.
+    pub inline_closure_factories: Option<bool>,
+    pub constant_parameter_specialization: Option<bool>,
+    pub specialize_tagged_constants: Option<bool>,
     pub scalar_replacement: Option<bool>,
-    /// The `dead-code-elimination` tactic, when set.
+    pub dead_store_elimination: Option<bool>,
     pub dead_code_elimination: Option<bool>,
-    /// The `call-specialization` tactic, when set.
     pub call_site_specialization: Option<bool>,
-    /// The `helper-sharing` tactic, when set.
+    pub capture_signature_cloning: Option<bool>,
+    pub identical_function_folding: Option<bool>,
+    pub function_subsumption: Option<bool>,
+    pub pipeline_fusion: Option<bool>,
+    pub partial_escape_sinking: Option<bool>,
+    pub region_outlining: Option<bool>,
+    pub expression_superopt: Option<bool>,
+    pub path_sensitive_propagation: Option<bool>,
     pub parameterized_function_merging: Option<bool>,
+    pub profile_guided: Option<bool>,
+    pub for_of_specialize_family: Option<usize>,
+}
+
+impl Default for OptimizationConfig {
+    fn default() -> Self {
+        Self {
+            preset: OptimizationPreset::Maximum,
+            constant_folding: None,
+            algebraic_simplification: None,
+            common_subexpression_elimination: None,
+            finite_value_propagation: None,
+            global_optimization: None,
+            inlining: None,
+            inline_closure_factories: None,
+            constant_parameter_specialization: None,
+            specialize_tagged_constants: None,
+            scalar_replacement: None,
+            dead_store_elimination: None,
+            dead_code_elimination: None,
+            call_site_specialization: None,
+            capture_signature_cloning: None,
+            identical_function_folding: None,
+            function_subsumption: None,
+            pipeline_fusion: None,
+            partial_escape_sinking: None,
+            region_outlining: None,
+            expression_superopt: None,
+            path_sensitive_propagation: None,
+            parameterized_function_merging: None,
+            profile_guided: None,
+            for_of_specialize_family: None,
+        }
+    }
+}
+
+impl OptimizationConfig {
+    pub fn for_of_specialize_family(&self) -> usize {
+        self.for_of_specialize_family.unwrap_or(0)
+    }
+
+    pub fn resolve(&self) -> OptimizationOptions {
+        let base = match self.preset {
+            OptimizationPreset::None => OptimizationOptions::disabled(),
+            OptimizationPreset::Maximum => OptimizationOptions::default(),
+        };
+        OptimizationOptions {
+            constant_folding: self.constant_folding.unwrap_or(base.constant_folding),
+            algebraic_simplification: self
+                .algebraic_simplification
+                .unwrap_or(base.algebraic_simplification),
+            common_subexpression_elimination: self
+                .common_subexpression_elimination
+                .unwrap_or(base.common_subexpression_elimination),
+            finite_value_propagation: self
+                .finite_value_propagation
+                .unwrap_or(base.finite_value_propagation),
+            global_optimization: self.global_optimization.unwrap_or(base.global_optimization),
+            inlining: self.inlining.unwrap_or(base.inlining),
+            inline_closure_factories: self
+                .inline_closure_factories
+                .unwrap_or(base.inline_closure_factories),
+            scalar_replacement: self.scalar_replacement.unwrap_or(base.scalar_replacement),
+            dead_store_elimination: self
+                .dead_store_elimination
+                .unwrap_or(base.dead_store_elimination),
+            dead_code_elimination: self
+                .dead_code_elimination
+                .unwrap_or(base.dead_code_elimination),
+            constant_parameter_specialization: self
+                .constant_parameter_specialization
+                .unwrap_or(base.constant_parameter_specialization),
+            specialize_tagged_constants: self
+                .specialize_tagged_constants
+                .unwrap_or(base.specialize_tagged_constants),
+            call_site_specialization: self
+                .call_site_specialization
+                .unwrap_or(base.call_site_specialization),
+            capture_signature_cloning: self
+                .capture_signature_cloning
+                .unwrap_or(base.capture_signature_cloning),
+            identical_function_folding: self
+                .identical_function_folding
+                .unwrap_or(base.identical_function_folding),
+            function_subsumption: self
+                .function_subsumption
+                .unwrap_or(base.function_subsumption),
+            pipeline_fusion: self.pipeline_fusion.unwrap_or(base.pipeline_fusion),
+            partial_escape_sinking: self
+                .partial_escape_sinking
+                .unwrap_or(base.partial_escape_sinking),
+            region_outlining: self.region_outlining.unwrap_or(base.region_outlining),
+            expression_superopt: self.expression_superopt.unwrap_or(base.expression_superopt),
+            path_sensitive_propagation: self
+                .path_sensitive_propagation
+                .unwrap_or(base.path_sensitive_propagation),
+            parameterized_function_merging: self
+                .parameterized_function_merging
+                .unwrap_or(base.parameterized_function_merging),
+            inline_instruction_limit: base.inline_instruction_limit,
+            inline_control_flow_limit: base.inline_control_flow_limit,
+            inline_growth_limit: base.inline_growth_limit,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MangleConfig {
-    /// The `identifier-mangling` tactic, when set.
     pub identifiers: Option<bool>,
-    /// The `property-mangling` tactic, when set.
     pub properties: Option<bool>,
-    /// Property names this port's public API exchanges with its callers, which
-    /// the compiler cannot see because they are read in code it never compiles:
-    /// options a caller sets on an object it authors, fields a callback reads
-    /// off a context the program hands it, members of a value the program
-    /// returns. A contract: these names are never renamed. The host surface is
-    /// already known (the operation catalog); this is the part only the port knows.
-    /// Nothing renames properties yet, so the contract holds for every name;
-    /// typed property renaming (plan M9.6) reads it.
-    pub preserve_properties: Option<Vec<String>>,
-    /// The `string-pooling` tactic, when set.
+    pub exports: Option<bool>,
+    pub extern_fields: Option<bool>,
     pub pool_strings: Option<bool>,
-}
-
-/// How the program's root statements are placed in files (plan M3.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DeliveryMode {
-    /// One file per entry: every statement an entry reaches, in its
-    /// evaluation order.
-    #[default]
-    Single,
-    /// Files by entry reachability: code several entries share lives once.
-    Split,
-    /// Every source module is a file, as ES modules evaluate the source.
-    PreserveModules,
-}
-
-impl DeliveryMode {
-    /// The configuration spelling.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Single => "single",
-            Self::Split => "split",
-            Self::PreserveModules => "preserve-modules",
-        }
-    }
-}
-
-/// The container a delivered file is written in (architecture §14
-/// `[target.javascript] format`). Placement never depends on it; only the
-/// link spellings and the frame around program code do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum JavaScriptFormat {
-    /// ESM for a library; a private IIFE for a classic application script.
-    #[default]
-    Auto,
-    /// ES modules: `import`/`export`, `import()`.
-    Esm,
-    /// CommonJS: `require`, `exports`.
-    Cjs,
-    /// Private application frame, with the classic script's strictness.
-    Iife,
-    /// Universal AMD/CommonJS/browser library.
-    Umd,
-    /// Unwrapped code for an embedding that owns its private root scope.
-    Bare,
-}
-
-impl JavaScriptFormat {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Esm => "esm",
-            Self::Cjs => "cjs",
-            Self::Iife => "iife",
-            Self::Umd => "umd",
-            Self::Bare => "bare",
-        }
-    }
-    /// The `[ext]` of a delivered file in this container.
-    pub const fn extension(self) -> &'static str {
-        match self {
-            Self::Auto | Self::Esm | Self::Iife | Self::Umd | Self::Bare => "js",
-            Self::Cjs => "cjs",
-        }
-    }
-}
-
-/// Browser namespace publication; property works when the script is embedded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum GlobalBinding {
-    #[default]
-    Var,
-    Property,
-}
-/// CommonJS interoperability marker; never changes a source export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum EsModuleMarker {
-    #[default]
-    IfDefault,
-    Always,
-    Never,
-}
-/// Default-only is an explicit snapshot export; named exports remain live.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CjsExports {
-    #[default]
-    Named,
-    Default,
-}
-/// A foreign provider's default-import calling convention.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DefaultInterop {
-    #[default]
-    Node,
-    EsModule,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum HostModules {
-    /// Import them from their original specifiers.
+pub enum BundleMode {
     #[default]
-    External,
-    /// Carry them when every one can be delivered; otherwise import them.
-    Auto,
-    /// Carry them, and refuse the build when one cannot be delivered.
-    Embed,
+    Single,
+    Split,
+    PreserveModules,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -2467,305 +1820,60 @@ pub enum PreloadPolicy {
     All,
 }
 
-impl PreloadPolicy {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Entry => "entry",
-            Self::All => "all",
-        }
-    }
-}
-
-impl HostModules {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::External => "external",
-            Self::Auto => "auto",
-            Self::Embed => "embed",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ConsumerAnnotations {
-    #[default]
-    Off,
-    Calls,
-    Functions,
-    All,
-}
-impl ConsumerAnnotations {
-    pub(crate) fn calls(self) -> bool {
-        matches!(self, Self::Calls | Self::All)
-    }
-    pub(crate) fn functions(self) -> bool {
-        matches!(self, Self::Functions | Self::All)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum SourceMaps {
-    #[default]
-    Off,
-    Inline,
-    External,
-}
-
-/// Retain an entry's public export facade for consumers that want a stable
-/// surface distinct from implementation chunks. Auto permits proved folding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ExportPlacement {
-    #[default]
-    Auto,
-    Facade,
-}
-
-/// `[delivery]` (architecture §14): how the one program is placed in files
-/// and named. Entries are the program's roots; every other key is contract.
-/// Declarative manual chunk group (`[[delivery.groups]]`). Modules whose
-/// relative source path or stem matches any glob pattern (`*`, `**`, `?`) are
-/// placed into a dedicated chunk verified by the DL1-DL10 order simulator.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct ChunkGroupConfig {
-    /// Chunk name (plain path segment; becomes `<name>.[ext]` or fills `[name]` in `chunk_names`).
-    pub name: String,
-    /// Glob patterns matched against module paths/stems (supports `*`, `**`, `?`).
-    #[serde(rename = "match")]
-    pub patterns: Vec<String>,
-    /// Higher priority wins when a module matches multiple groups (ties break by order).
-    pub priority: i32,
+pub struct ChunkCostConfig {
+    pub raw_weight: u32,
+    pub gzip_weight: u32,
+    pub brotli_weight: u32,
+    pub request_overhead_bytes: usize,
+    pub dependency_depth_penalty_bytes: usize,
+    pub preload_request_discount_percent: u32,
+    pub cache_reuse_discount_percent: u32,
+}
+
+impl Default for ChunkCostConfig {
+    fn default() -> Self {
+        Self {
+            raw_weight: 0,
+            gzip_weight: 1,
+            brotli_weight: 2,
+            request_overhead_bytes: 1_000,
+            dependency_depth_penalty_bytes: 160,
+            preload_request_discount_percent: 70,
+            cache_reuse_discount_percent: 20,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct DeliveryConfig {
-    /// Optional directory beneath the CLI output root. Multi-format builds
-    /// default to the output name; use "." with distinct file templates to
-    /// publish several formats beside each other without moving their bytes.
-    pub directory: Option<PathBuf>,
-    /// Empty selects all configured source entries. Selection is a delivery
-    /// boundary; discovery/checking still validates the complete shared graph.
-    pub select: Vec<String>,
-    /// Additional compiler-written outputs, sharing source work and budgets.
-    pub also: Vec<AdditionalOutput>,
-    /// Consumer hints, only when semantic discardability is proven. These
-    /// comments add bytes to a standalone artifact; choose them for bundlers.
-    pub annotations: ConsumerAnnotations,
-    /// Spell the functions a file creates while it loads as `function`, never
-    /// as arrows, so engines defer parsing their bodies to the first call:
-    /// V8 parses an arrow's body together with the code that creates it.
-    /// Costs bytes (`function` against `=>`); off by default.
-    pub lazy_functions: bool,
-    /// Minimum estimated function body weight (in bytes) when `lazy_functions`
-    /// is enabled. `0` (default) converts every load-time arrow; positive
-    /// values keep tiny hot helpers as arrows while deferring large cold bodies.
-    pub lazy_functions_min_bytes: usize,
-    pub export_placement: ExportPlacement,
-    pub source_maps: SourceMaps,
-    pub sources_content: bool,
-    pub source_root: Option<String>,
-    /// IIFE/UMD namespace, with optional [name]/[index] entry placeholders.
-    pub global: Option<String>,
-    pub global_binding: GlobalBinding,
-    pub globals: BTreeMap<String, String>,
-    /// External module requests, mapped at delivery. Relative destinations are
-    /// rooted at the output directory and rebased for each delivered file.
-    pub external_specifiers: BTreeMap<String, String>,
-    pub es_module_marker: EsModuleMarker,
-    pub exports: CjsExports,
-    pub default_interop: DefaultInterop,
-    /// Single file per entry, shared files, or preserved source modules.
-    pub mode: DeliveryMode,
-    /// Entry name to source path, relative to this file. Sorted by name:
-    /// entry `i` is bit `i` of every reachability label.
-    pub entries: BTreeMap<String, PathBuf>,
-    /// Entry file names, a template over `[name]` (entry), `[index]` (plan
-    /// position), `[hash:N]` (content hash), `[path]` (source module path)
-    /// and `[ext]`; `[name].[ext]` when unset.
-    pub entry_names: Option<String>,
-    /// Names of the other files (shared, lazily loaded, internal):
-    /// `[index].[ext]` for a library, `[hash:8].[ext]` for an application.
-    pub chunk_names: Option<String>,
-    /// Names of `preserve-modules` module files: `[path].[ext]`, the source
-    /// path relative to the common source directory.
-    pub module_names: Option<String>,
-    /// Which lazily loaded files an entry preloads.
+pub struct BundleConfig {
+    pub mode: BundleMode,
+    pub min_chunk_bytes: usize,
+    pub max_chunks: usize,
+    pub shared_min_imports: usize,
     pub preload: PreloadPolicy,
-    /// Whether relative host modules travel with the output.
-    pub host_modules: HostModules,
-    /// Declared deployment cost (L12): bytes per file an entry's row loads
-    /// beyond its first.
-    pub request_bytes: u64,
-    /// Declared deployment cost (L12): bytes per static import level of an
-    /// entry beyond the first.
-    pub depth_bytes: u64,
-    /// Manual chunk groups (`[[delivery.groups]]`) for `delivery.mode = "split"`.
-    pub groups: Vec<ChunkGroupConfig>,
+    pub cost: ChunkCostConfig,
 }
 
-impl Default for DeliveryConfig {
+impl Default for BundleConfig {
     fn default() -> Self {
         Self {
-            directory: None,
-            select: Vec::new(),
-            also: Vec::new(),
-            annotations: ConsumerAnnotations::Off,
-            lazy_functions: false,
-            lazy_functions_min_bytes: 0,
-            export_placement: ExportPlacement::Auto,
-            source_maps: SourceMaps::Off,
-            sources_content: true,
-            source_root: None,
-            global: None,
-            global_binding: GlobalBinding::default(),
-            globals: BTreeMap::new(),
-            external_specifiers: BTreeMap::new(),
-            es_module_marker: EsModuleMarker::default(),
-            exports: CjsExports::default(),
-            default_interop: DefaultInterop::default(),
-            mode: DeliveryMode::Single,
-            entries: BTreeMap::new(),
-            entry_names: None,
-            chunk_names: None,
-            module_names: None,
+            mode: BundleMode::Single,
+            min_chunk_bytes: 16 * 1024,
+            max_chunks: 32,
+            shared_min_imports: 2,
             preload: PreloadPolicy::None,
-            host_modules: HostModules::External,
-            request_bytes: 0,
-            depth_bytes: 0,
-            groups: Vec::new(),
+            cost: ChunkCostConfig::default(),
         }
     }
-}
-
-/// The largest declared deployment cost, per request or import level (1 GiB).
-pub const MAX_DECLARED_COST_BYTES: u64 = 1 << 30;
-
-/// At most eight formats/subsets (including the primary) and three codecs each.
-/// All mandatory incumbents coexist before optional search begins.
-pub const MAX_DELIVERY_OUTPUTS: usize = 8;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AdditionalOutput {
-    pub name: String,
-    pub directory: Option<PathBuf>,
-    pub format: Option<JavaScriptFormat>,
-    pub mode: Option<DeliveryMode>,
-    pub entries: Vec<String>,
-    #[serde(deserialize_with = "one_or_many_codecs")]
-    pub codecs: Vec<CompressionCostModel>,
-    pub entry_names: Option<String>,
-    pub chunk_names: Option<String>,
-    pub module_names: Option<String>,
-    pub global: Option<String>,
-    pub global_binding: Option<GlobalBinding>,
-    pub globals: Option<BTreeMap<String, String>>,
-    pub external_specifiers: Option<BTreeMap<String, String>>,
-    pub es_module_marker: Option<EsModuleMarker>,
-    pub exports: Option<CjsExports>,
-    pub default_interop: Option<DefaultInterop>,
-    pub annotations: Option<ConsumerAnnotations>,
-    pub lazy_functions: Option<bool>,
-    pub lazy_functions_min_bytes: Option<usize>,
-    pub export_placement: Option<ExportPlacement>,
-    pub source_maps: Option<SourceMaps>,
-    pub sources_content: Option<bool>,
-    pub source_root: Option<String>,
-    pub preload: Option<PreloadPolicy>,
-    pub groups: Option<Vec<ChunkGroupConfig>>,
-}
-
-impl AdditionalOutput {
-    /// Only packaging and objective selection vary. Source contracts, host
-    /// assumptions, effort and hard tactic vetoes belong to the shared build.
-    pub fn configuration(&self, shared: &ProjectConfig) -> ProjectConfig {
-        let mut config = shared.clone();
-        config.delivery.also.clear();
-        config.delivery.select = self.entries.clone();
-        if let Some(format) = self.format {
-            config.target.javascript.format = format;
-        }
-        if !self.codecs.is_empty() {
-            config.objective.codecs = self.codecs.clone();
-        }
-        macro_rules! inherit {
-            ($($field:ident),*) => { $(if let Some(value) = &self.$field { config.delivery.$field = value.clone(); })* };
-        }
-        macro_rules! inherit_optional {
-            ($($field:ident),*) => { $(if let Some(value) = &self.$field { config.delivery.$field = Some(value.clone()); })* };
-        }
-        inherit!(
-            mode,
-            global_binding,
-            globals,
-            external_specifiers,
-            es_module_marker,
-            exports,
-            default_interop,
-            annotations,
-            lazy_functions,
-            lazy_functions_min_bytes,
-            export_placement,
-            source_maps,
-            sources_content,
-            preload,
-            groups
-        );
-        inherit_optional!(
-            entry_names,
-            chunk_names,
-            module_names,
-            global,
-            source_root,
-            directory
-        );
-        config
-    }
-}
-
-/// Whether `name` may name an entry: it becomes a file name and an entry
-/// label, so it is a plain path segment.
-pub fn valid_entry_name(name: &str) -> bool {
-    !name.is_empty()
-        && name != "."
-        && name != ".."
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
-}
-
-/// `[target]`: the contract axes of schema v3 this compiler reads so far.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TargetConfig {
-    /// `[target.javascript]`: the JavaScript contract's axes.
-    pub javascript: TargetJavaScriptConfig,
-    /// The external C toolchain contract. It never changes JavaScript policy.
-    pub native: TargetNativeConfig,
-}
-
-/// `[target.javascript]`: only `format` so far (plan M3.1 brings the
-/// other axes here).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TargetJavaScriptConfig {
-    /// `auto`: ESM for libraries, private IIFE for application scripts.
-    /// Explicit containers are checked against the requested execution.
-    pub format: JavaScriptFormat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadedConfig {
     pub config: ProjectConfig,
     pub path: Option<PathBuf>,
-    /// One warning for each retired key the file set (`RETIRED_KEYS`). The
-    /// CLI prints them and `--print-policy` reports them.
-    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2791,52 +1899,34 @@ pub fn load_project_config(
         return Ok(LoadedConfig {
             config: ProjectConfig::default(),
             path: None,
-            warnings: Vec::new(),
         });
     };
     let source = fs::read_to_string(&path).map_err(|error| ConfigError {
         path: path.clone(),
         message: format!("failed to read config: {error}"),
     })?;
-    let ParsedConfig {
-        mut config,
-        warnings,
-    } = parse_project_config(&source).map_err(|message| ConfigError {
+    let mut config = toml::from_str::<ProjectConfig>(&source).map_err(|error| ConfigError {
         path: path.clone(),
-        message,
+        message: format!("invalid config: {error}"),
     })?;
     config.config_dir = path
         .parent()
         .and_then(|directory| directory.canonicalize().ok());
+    config.validate().map_err(|message| ConfigError {
+        path: path.clone(),
+        message,
+    })?;
     Ok(LoadedConfig {
         config,
         path: Some(path),
-        warnings,
     })
-}
-
-/// The directory a project-config search starts from, for an input that is a
-/// file rather than a directory.
-///
-/// `Path::parent()` of a bare relative filename is `Some("")`, not `None`, and
-/// the empty path does not canonicalize. Treating that as "no project config"
-/// made `lilscript main.lil` silently drop every setting in the
-/// `lilscript.toml` sitting beside it while `lilscript ./main.lil` honoured it —
-/// two different programs from one source, with no diagnostic. Every key was
-/// affected, including `function_spelling` (which rebinds `this`) and
-/// `strip_console` (which decides whether the program produces output at all).
-fn config_search_parent(input: &Path) -> &Path {
-    match input.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
 }
 
 fn discover(input: &Path) -> Option<PathBuf> {
     let start = if input.is_dir() {
         input
     } else {
-        config_search_parent(input)
+        input.parent().unwrap_or_else(|| Path::new("."))
     };
     let mut directory = start.canonicalize().ok()?;
     loop {
@@ -2853,353 +1943,956 @@ fn discover(input: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compilation_policy::{CompilationRequest, TacticId, TacticPermission};
 
-    fn parse(source: &str) -> ParsedConfig {
-        parse_project_config(source).unwrap()
-    }
-
-    fn refusal(source: &str) -> String {
-        parse_project_config(source).unwrap_err()
-    }
-
-    /// A bare relative filename must find the same project config as the same
-    /// file spelled `./name`. `Path::parent()` returns `Some("")` for the bare
-    /// spelling, and the empty path does not canonicalize, so treating it as
-    /// "no config" silently dropped every setting -- including `strip_console`,
-    /// which decides whether the program produces output at all.
     #[test]
-    fn a_bare_filename_searches_the_same_directory_as_a_dotted_one() {
-        assert_eq!(config_search_parent(Path::new("main.lil")), Path::new("."));
+    fn parses_typed_compiler_resource_limits() {
+        let defaults = ProjectConfig::default();
+        assert_eq!(defaults.compiler.resources.threads, None);
+        assert_eq!(defaults.compiler.resources.codec_workers.get(), 4);
+
+        let configured: ProjectConfig =
+            toml::from_str("[compiler.resources]\nthreads=12\ncodec_workers=8\n").unwrap();
+        assert_eq!(configured.compiler.resources.threads.unwrap().get(), 12);
+        assert_eq!(configured.compiler.resources.codec_workers.get(), 8);
+        assert_eq!(configured.compiler.resources.effective_codec_workers(6), 6);
+        assert_eq!(configured.compiler.resources.effective_codec_workers(16), 8);
+
+        assert!(toml::from_str::<ProjectConfig>(
+            "[compiler.resources]\nthreads=0\ncodec_workers=4\n"
+        )
+        .is_err());
+        assert!(
+            toml::from_str::<ProjectConfig>("[compiler.resources]\ncodec_workers=0\n").is_err()
+        );
+    }
+
+    #[test]
+    fn resolves_presets_and_fine_grained_overrides() {
+        let config: ProjectConfig = toml::from_str(
+            r#"
+[optimization]
+preset = "none"
+constant_folding = true
+finite_value_propagation = true
+inline_closure_factories = true
+
+[javascript]
+priority = "size-first"
+
+[mangle]
+identifiers = false
+properties = true
+exports = true
+
+[bundle]
+mode = "split"
+min_chunk_bytes = 4096
+max_chunks = 8
+shared_min_imports = 3
+"#,
+        )
+        .unwrap();
+        let optimizer = config.optimizer_options();
+        assert!(optimizer.constant_folding);
+        assert!(optimizer.finite_value_propagation);
+        assert!(optimizer.inline_closure_factories);
+        assert!(!optimizer.inlining);
+        assert_eq!(config.javascript.priority, JavaScriptPriority::SizeFirst);
+        assert!(config.javascript.strip_console);
+        assert!(!config.js_options().mangle_identifiers);
+        assert!(config.js_options().mangle_properties);
+        assert_eq!(config.bundle.mode, BundleMode::Split);
+        assert_eq!(config.bundle.min_chunk_bytes, 4096);
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn parses_javascript_strip_console() {
+        let enabled: ProjectConfig = toml::from_str("[javascript]\nstrip_console=true\n").unwrap();
+        assert!(enabled.javascript.strip_console);
+        let disabled: ProjectConfig =
+            toml::from_str("[javascript]\nstrip_console=false\n").unwrap();
+        assert!(!disabled.javascript.strip_console);
+        assert!(ProjectConfig::default().javascript.strip_console);
+    }
+
+    #[test]
+    fn regex_literals_require_an_explicit_pristine_builtin_contract() {
+        let open_world: ProjectConfig =
+            toml::from_str("[javascript]\npriority='size-first'\ncompression=['regex-literals']\n")
+                .unwrap();
+        assert!(!open_world.js_options().regex_literals);
+
+        let pristine: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='size-first'\ncompression=['regex-literals']\nassume_pristine_builtins=true\n",
+        )
+        .unwrap();
+        assert!(pristine.js_options().regex_literals);
+        assert!(!ProjectConfig::default().javascript.assume_pristine_builtins);
+    }
+
+    #[test]
+    fn maps_javascript_priorities_to_concrete_policies() {
+        let performance: ProjectConfig =
+            toml::from_str("[javascript]\npriority='performance-first'\n").unwrap();
+        let performance_optimizer = performance.js_optimizer_options();
+        assert_eq!(performance_optimizer.inline_instruction_limit, 24);
+        assert_eq!(performance_optimizer.inline_control_flow_limit, 60);
+        assert_eq!(performance_optimizer.inline_growth_limit, None);
+        assert!(!performance.js_options().pool_strings);
+        assert!(!performance.js_options().elide_safe_integer_coercions);
+        assert!(!performance.js_options().elide_length_tonumber);
+        assert!(
+            ProjectConfig::default()
+                .js_options()
+                .elide_safe_integer_coercions
+        );
+
+        let realistic: ProjectConfig =
+            toml::from_str("[javascript]\npriority='realistic-performance-first'\n").unwrap();
+        let realistic_optimizer = realistic.js_optimizer_options();
         assert_eq!(
-            config_search_parent(Path::new("./main.lil")),
-            Path::new(".")
+            realistic.javascript.priority,
+            JavaScriptPriority::RealisticPerformanceFirst
+        );
+        assert_eq!(realistic_optimizer.inline_instruction_limit, 18);
+        assert_eq!(realistic_optimizer.inline_control_flow_limit, 45);
+        assert_eq!(realistic_optimizer.inline_growth_limit, Some(16));
+        assert!(realistic.js_options().mangle_identifiers);
+        assert!(realistic.entropy_aware_mangling_enabled());
+        assert!(realistic.js_options().pool_strings);
+        assert!(!realistic.js_options().elide_safe_integer_coercions);
+        assert!(realistic.js_options().compact_boolean_literals);
+        assert!(!realistic.js_options().pack_string_arrays);
+        assert_eq!(realistic.javascript.candidate_limit, 1536);
+        assert_eq!(
+            realistic.js_options().phi_affinity_mode,
+            PhiAffinityMode::Grouped
+        );
+
+        let alias: ProjectConfig =
+            toml::from_str("[javascript]\npriority='realisticperf-first'\n").unwrap();
+        assert_eq!(
+            alias.javascript.priority,
+            JavaScriptPriority::RealisticPerformanceFirst
+        );
+
+        let balanced: ProjectConfig =
+            toml::from_str("[javascript]\npriority='balanced'\n").unwrap();
+        let balanced_optimizer = balanced.js_optimizer_options();
+        assert_eq!(balanced_optimizer.inline_instruction_limit, 12);
+        assert_eq!(balanced_optimizer.inline_control_flow_limit, 30);
+        assert_eq!(balanced_optimizer.inline_growth_limit, Some(4));
+        assert!(balanced.js_options().pool_strings);
+        assert!(balanced.js_options().elide_safe_integer_coercions);
+        assert!(!balanced.js_options().pack_string_arrays);
+
+        let size: ProjectConfig = toml::from_str("[javascript]\npriority='size-first'\n").unwrap();
+        assert_eq!(size.js_optimizer_options().inline_growth_limit, Some(16));
+        assert!(size.js_options().pool_strings);
+        assert!(size.js_options().elide_safe_integer_coercions);
+        assert!(size.js_options().elide_length_tonumber);
+        assert!(!balanced.js_options().elide_length_tonumber);
+        assert!(size.js_options().inline_structured_closures);
+        assert!(size.js_options().pack_string_arrays);
+        assert!(size.js_options().scalar_phi_copies);
+        assert!(size.js_options().mangle_properties);
+        assert!(!size.js_options().mangle_exports);
+        assert!(size.ir_inlining_variants_enabled());
+        assert!(size.pure_helper_inlining_candidates_enabled());
+        assert!(size.dense_string_return_table_candidates_enabled());
+        assert!(size.host_alias_spelling_candidates_enabled());
+        assert!(size.ir_closure_factory_variants_enabled());
+        assert!(size.ir_phase_ordering_variants_enabled());
+        assert!(size.loop_spelling_selection_enabled());
+        assert!(size.mutation_spelling_selection_enabled());
+        assert!(size.indexed_char_at_candidates_enabled());
+        assert!(!size.effect_ternary_candidates_enabled());
+        assert!(size.js_joint_chunk_symbol_search_enabled());
+        assert!(size.js_joint_representation_search_enabled());
+        assert!(size.js_parameterized_function_merging_enabled());
+        let size_passes = size.compress_pass_options();
+        assert!(size_passes.pipeline_fusion);
+        assert!(size_passes.partial_escape_sinking);
+        assert!(!size_passes.region_outlining);
+        assert!(size_passes.expression_superopt);
+        assert!(size_passes.path_sensitive_propagation);
+        assert_eq!(
+            size.js_options().phi_affinity_mode,
+            PhiAffinityMode::Grouped
         );
         assert_eq!(
-            config_search_parent(Path::new("ports/main.lil")),
-            Path::new("ports")
-        );
-        assert_eq!(
-            config_search_parent(Path::new("/abs/ports/main.lil")),
-            Path::new("/abs/ports")
-        );
-    }
-
-    #[test]
-    fn the_route_selector_is_refused_with_an_actionable_message() {
-        for route in ["semantic", "legacy"] {
-            let error = refusal(&format!("[compiler]\nbackend = \"{route}\"\n"));
-            assert!(
-                error.contains("there is one compiler; remove [compiler] backend"),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn keys_with_no_effect_are_removed_with_one_warning_each() {
-        let parsed = parse(
-            "[compiler.resources]\nthreads=12\n[optimization]\nfinite_value_propagation=false\n\
-             [javascript]\nfunction_scope=true\nlocal_name_reserve=48\n\
-             [javascript.startup]\nparse_weight=1\n[mangle]\nexports=false\n\
-             [profile]\nspecialization_min_count=50\n[native]\nstack_allocation=false\n",
-        );
-        assert_eq!(parsed.config, ProjectConfig::default());
-        let keys = [
-            "compiler.resources",
-            "optimization.finite_value_propagation",
-            "javascript.local_name_reserve",
-            "javascript.function_scope",
-            "javascript.startup",
-            "mangle.exports",
-            "profile",
-            "native",
-        ];
-        assert_eq!(parsed.warnings.len(), keys.len(), "{:?}", parsed.warnings);
-        for key in keys {
-            assert!(
-                parsed.warnings.iter().any(|warning| warning
-                    .starts_with(&format!("`{key}` has no effect in this compiler: "))
-                    && warning.ends_with("; remove it")),
-                "{key}: {:?}",
-                parsed.warnings
-            );
-        }
-        assert!(parse("").warnings.is_empty());
-    }
-
-    /// The sibling line's knobs warn whatever their value, as every retired key does.
-    #[test]
-    fn sibling_line_knobs_are_retired_keys() {
-        let parsed = parse(
-            "[javascript]\nname_ordering = \"idiom-converged\"\nterminal_cleanup_chain = false\nwide_single_use_collapse = true\n",
-        );
-        assert_eq!(parsed.warnings.len(), 3, "{:?}", parsed.warnings);
-        assert!(parsed.warnings[0].contains("javascript.name_ordering"));
-        assert!(parsed.warnings[0].contains("migration/target-tree"));
-    }
-
-    #[test]
-    fn runtime_priorities_and_constraints_are_refused() {
-        for priority in [
-            "performance-first",
-            "realistic-performance-first",
-            "realisticperf-first",
-            "balanced",
-        ] {
-            let error = refusal(&format!("[javascript]\npriority = \"{priority}\"\n"));
-            assert!(
-                error.contains(&format!(
-                    "`javascript.priority = \"{priority}\"` is refused"
-                )),
-                "{error}"
-            );
-            assert!(error.contains("size is the objective"), "{error}");
-            assert!(error.contains("runtime estimators"), "{error}");
-        }
-        let size = parse("[javascript]\npriority = \"size-first\"\n");
-        assert!(size.warnings.is_empty());
-        assert_eq!(
-            size.config.javascript.priority,
+            ProjectConfig::default().javascript.priority,
             JavaScriptPriority::SizeFirst
         );
-        for limit in [
-            "max_startup_work",
-            "max_recurring_work",
-            "max_runtime_memory_bytes",
-            "max_performance_regression_percent",
-        ] {
-            let error = refusal(&format!("[policy.constraints]\n{limit} = 1\n"));
-            assert!(error.contains("`policy.constraints` is refused"), "{error}");
-            assert!(error.contains("runtime estimators"), "{error}");
-        }
-    }
 
-    #[test]
-    fn the_positional_public_shape_is_refused_and_named_has_no_effect() {
-        let error = refusal("[javascript]\npublic_aggregate_abi = \"positional\"\n");
-        assert!(
-            error.contains("plain objects with named fields (D2)"),
-            "{error}"
-        );
-        let named = parse("[javascript]\npublic_aggregate_abi = \"named\"\n");
-        assert_eq!(named.warnings.len(), 1);
-        assert!(named.warnings[0].contains("`javascript.public_aggregate_abi` has no effect"));
-    }
+        assert!(!performance.entropy_aware_mangling_enabled());
+        assert!(!performance.js_options().compact_boolean_literals);
+        assert!(performance.js_options().elide_block_terminal_semicolons);
+        assert!(!performance.js_options().mangle_properties);
+        assert!(!performance.ir_inlining_variants_enabled());
+        assert!(!performance.pure_helper_inlining_candidates_enabled());
+        assert!(!performance.dense_string_return_table_candidates_enabled());
+        assert!(!performance.host_alias_spelling_candidates_enabled());
+        assert!(!performance.ir_closure_factory_variants_enabled());
+        assert!(!performance.ir_phase_ordering_variants_enabled());
+        assert!(!performance.loop_spelling_selection_enabled());
+        assert!(!performance.mutation_spelling_selection_enabled());
+        assert!(!performance.indexed_char_at_candidates_enabled());
+        assert!(!performance.effect_ternary_candidates_enabled());
+        assert!(!performance.js_joint_chunk_symbol_search_enabled());
+        assert!(!performance.js_joint_representation_search_enabled());
+        assert!(!performance.js_parameterized_function_merging_enabled());
+        let performance_passes = performance.compress_pass_options();
+        assert!(!performance_passes.pipeline_fusion);
+        assert!(!performance_passes.partial_escape_sinking);
+        assert!(!performance_passes.region_outlining);
+        assert!(!performance_passes.expression_superopt);
+        assert!(!performance_passes.path_sensitive_propagation);
 
-    #[test]
-    fn a_for_of_family_specialization_is_refused() {
-        let error = refusal("[optimization]\nfor_of_specialize_family = 4\n");
-        assert!(error.contains("for_of_specialize_family = 4"), "{error}");
-        let zero = parse("[optimization]\nfor_of_specialize_family = 0\n");
-        assert_eq!(zero.warnings.len(), 1);
-    }
+        assert!(!balanced.js_options().mangle_properties);
+        assert!(balanced.loop_spelling_selection_enabled());
+        assert!(!balanced.mutation_spelling_selection_enabled());
+        assert!(!balanced.indexed_char_at_candidates_enabled());
+        assert!(!balanced.effect_ternary_candidates_enabled());
+        let balanced_passes = balanced.compress_pass_options();
+        assert!(!balanced_passes.pipeline_fusion);
+        assert!(!balanced_passes.partial_escape_sinking);
+        assert!(!balanced_passes.region_outlining);
+        assert!(balanced_passes.expression_superopt);
+        assert!(balanced_passes.path_sensitive_propagation);
+        assert!(!balanced.js_joint_chunk_symbol_search_enabled());
+        assert!(!balanced.js_joint_representation_search_enabled());
+        assert!(!balanced.js_parameterized_function_merging_enabled());
 
-    /// Retired list entries are dropped with one warning per list; the entries
-    /// this compiler reads keep their exact-allowlist meaning, and a misspelled
-    /// entry is still an error.
-    #[test]
-    fn retired_list_entries_warn_and_the_read_entries_keep_their_meaning() {
-        let parsed = parse(
-            "[javascript]\ncompression = [\"identifier-mangling\", \"quote-style-selection\", \"loop-spelling-selection\"]\n\
-             optimizations = [\"parsed-peephole\", \"call-site-specialization\"]\n",
-        );
-        assert_eq!(parsed.warnings.len(), 2, "{:?}", parsed.warnings);
-        assert!(parsed.warnings[0].contains("`quote-style-selection`, `loop-spelling-selection`"));
-        assert_eq!(
-            parsed.config.javascript.compression,
-            Some(vec![CompressionDecision::IdentifierMangling])
-        );
-        assert_eq!(
-            parsed.config.javascript.optimizations,
-            Some(vec![JavaScriptOptimization::CallSiteSpecialization])
-        );
-        let policy = parsed
-            .config
-            .resolve_policy(CompilationRequest::JavaScript {
-                preserve_root_exports: true,
-            })
-            .unwrap();
-        assert_eq!(
-            policy.tactic(TacticId::IdentifierMangling).permission,
-            TacticPermission::On
-        );
-        for omitted in [
-            TacticId::PropertyMangling,
-            TacticId::StringPooling,
-            TacticId::NamingSearch,
-        ] {
-            assert_eq!(
-                policy.tactic(omitted).permission,
-                TacticPermission::Off,
-                "{omitted:?}"
-            );
-        }
-        assert_eq!(
-            policy.tactic(TacticId::CallSpecialization).permission,
-            TacticPermission::On
-        );
-        assert!(
-            !policy
-                .javascript_contract()
-                .unwrap()
-                .assumptions
-                .numeric_lengths
-        );
-        assert!(
-            parse_project_config("[javascript]\ncompression = [\"string-poolin\"]\n")
-                .unwrap_err()
-                .contains("unknown variant")
-        );
-    }
-
-    #[test]
-    fn an_emptied_retired_section_goes_with_its_keys() {
-        let parsed = parse("[compiler]\n[compiler.resources]\ncodec_workers=8\n");
-        assert_eq!(parsed.warnings.len(), 1);
-        assert_eq!(parsed.config, ProjectConfig::default());
-    }
-
-    #[test]
-    fn strip_console_is_replaced_by_strip_debug_and_print_is_never_stripped() {
-        // `print` is a program effect: nothing strips it, and both keys
-        // that strip host logging are off by default.
-        let defaults = ProjectConfig::default().javascript;
-        assert!(!defaults.strip_debug && !defaults.strip_console_calls);
-        let parsed = parse("[javascript]\nstrip_debug=true\nstrip_console_calls=true\n");
-        assert!(parsed.warnings.is_empty());
-        assert!(parsed.config.javascript.strip_debug);
-        assert!(parsed.config.javascript.strip_console_calls);
-        // The retired key's value moves to `strip_debug`, with a warning that
-        // says what became of its `print` half.
-        let renamed = parse("[javascript]\nstrip_console=true\n");
-        assert!(renamed.config.javascript.strip_debug);
-        assert!(!renamed.config.javascript.strip_console_calls);
-        assert_eq!(renamed.warnings.len(), 1);
-        assert!(
-            renamed.warnings[0].contains("replaced by `javascript.strip_debug`")
-                && renamed.warnings[0].contains("never stripped"),
-            "{:?}",
-            renamed.warnings
-        );
-        let kept = parse("[javascript]\nstrip_console=false\n");
-        assert!(!kept.config.javascript.strip_debug);
-        assert_eq!(kept.warnings.len(), 1);
-        // Consistent aliases preserve the setting; a conflict is an error.
-        let both = parse("[javascript]\nstrip_console=false\nstrip_debug=false\n");
-        assert!(!both.config.javascript.strip_debug);
-        assert!(
-            both.warnings[0].contains("same value"),
-            "{:?}",
-            both.warnings
-        );
-        assert!(
-            parse_project_config("[javascript]\nstrip_console=true\nstrip_debug=false\n")
-                .unwrap_err()
-                .contains("contradicts")
-        );
-    }
-
-    #[test]
-    fn rejects_unknown_and_invalid_settings() {
-        assert!(parse_project_config("[mangle]\nmagic=true").is_err());
-        assert!(parse_project_config("[javascript]\nno_such_knob = true\n").is_err());
-        assert!(parse_project_config("[bundle]\nmagic=0")
-            .unwrap_err()
-            .contains("bundle.magic"));
-        assert!(
-            parse_project_config("[delivery]\nentries={\"a/b\"=\"x.lil\"}")
-                .unwrap_err()
-                .contains("delivery.entries")
-        );
-        assert!(parse_project_config(
-            "[javascript]\ncompression=['string-pooling','string-pooling']\n"
+        let explicit_pooling: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='performance-first'\n[mangle]\npool_strings=true\n",
         )
-        .unwrap_err()
-        .contains("duplicate"));
-        assert!(parse_project_config("[effort]\nlevel=17\n")
-            .unwrap_err()
-            .contains("between 0 and 16"));
-        assert!(parse_project_config(
-            "[javascript]\noptimizations=['call-site-specialization','call-site-specialization']\n"
+        .unwrap();
+        assert!(explicit_pooling.js_options().pool_strings);
+
+        let keep_coercions: ProjectConfig =
+            toml::from_str("[javascript]\npriority='size-first'\ninteger_coercions=true\n")
+                .unwrap();
+        assert!(!keep_coercions.js_options().elide_safe_integer_coercions);
+
+        let keep_balanced: ProjectConfig =
+            toml::from_str("[javascript]\npriority='balanced'\ninteger_coercions=true\n").unwrap();
+        assert!(!keep_balanced.js_options().elide_safe_integer_coercions);
+
+        let drop_on_performance: ProjectConfig =
+            toml::from_str("[javascript]\npriority='performance-first'\ninteger_coercions=false\n")
+                .unwrap();
+        assert!(
+            drop_on_performance
+                .js_options()
+                .elide_safe_integer_coercions
+        );
+    }
+
+    #[test]
+    fn applies_an_exact_custom_compression_decision_set() {
+        let custom: ProjectConfig = toml::from_str(
+            r#"
+[javascript]
+priority = "performance-first"
+compression = [
+  "string-pooling",
+  "size-aware-inlining",
+  "property-mangling",
+]
+inline_instruction_limit = 7
+inline_control_flow_limit = 9
+max_inline_growth = 3
+local_name_coalescing = false
+"#,
         )
-        .unwrap_err()
-        .contains("duplicate"));
+        .unwrap();
+        custom.validate().unwrap();
+        let optimizer = custom.js_optimizer_options();
+        let codegen = custom.js_options();
+
+        assert_eq!(optimizer.inline_instruction_limit, 7);
+        assert_eq!(optimizer.inline_control_flow_limit, 9);
+        assert_eq!(optimizer.inline_growth_limit, Some(3));
+        assert!(!codegen.mangle_identifiers);
+        assert!(codegen.mangle_properties);
+        assert!(!codegen.mangle_exports);
+        assert!(codegen.pool_strings);
+        assert!(!codegen.elide_safe_integer_coercions);
+        assert!(!codegen.elide_block_terminal_semicolons);
+        assert!(!codegen.elide_new_parentheses);
+        assert!(!codegen.elide_call_chain_parentheses);
+        assert!(!codegen.compact_generator_star);
+        assert!(!codegen.local_name_coalescing);
+        assert!(!custom.ir_inlining_variants_enabled());
+        assert!(!custom.ir_closure_factory_variants_enabled());
+        assert!(!custom.ir_phase_ordering_variants_enabled());
+        assert!(!custom.loop_spelling_selection_enabled());
+        assert!(!custom.mutation_spelling_selection_enabled());
+        assert!(!custom.indexed_char_at_candidates_enabled());
+        assert!(!custom.effect_ternary_candidates_enabled());
+
+        let size_overlay: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='size-first'\ncompression=['identifier-mangling']\n",
+        )
+        .unwrap();
+        assert!(size_overlay.indexed_char_at_candidates_enabled());
+        assert!(!size_overlay.js_options().indexed_char_at);
+        assert!(!size_overlay.effect_ternary_candidates_enabled());
+
+        let none: ProjectConfig = toml::from_str("[javascript]\ncompression=[]\n").unwrap();
+        let none_codegen = none.js_options();
+        assert_eq!(none.js_optimizer_options().inline_growth_limit, None);
+        assert!(!none_codegen.mangle_identifiers);
+        assert!(!none_codegen.mangle_properties);
+        assert!(!none_codegen.mangle_exports);
+        assert!(!none_codegen.pool_strings);
+        assert!(none_codegen.elide_safe_integer_coercions);
+        assert!(!none_codegen.compact_boolean_literals);
+        assert!(!none_codegen.elide_block_terminal_semicolons);
+        assert!(!none_codegen.elide_new_parentheses);
+        assert!(!none_codegen.elide_call_chain_parentheses);
+        assert!(!none_codegen.pack_string_arrays);
+        assert!(!none_codegen.compact_generator_star);
+        assert!(!none_codegen.scalar_phi_copies);
+        assert!(!none.indexed_char_at_candidates_enabled());
+        assert!(!none.effect_ternary_candidates_enabled());
+        assert!(!none.js_options().indexed_char_at);
+        assert!(none.js_options().effect_ternary);
+        assert_eq!(
+            none_codegen.phi_affinity_mode,
+            PhiAffinityMode::Conservative
+        );
+        assert!(!none.entropy_aware_mangling_enabled());
+        assert!(!none.js_region_outlining_candidate_enabled());
+        assert!(ProjectConfig::default().js_region_outlining_candidate_enabled());
+
+        let hard_disabled_outlining: ProjectConfig = toml::from_str(
+            "[optimization]\nregion_outlining=false\n[javascript]\ncompression=['region-outlining']\n",
+        )
+        .unwrap();
+        assert!(!hard_disabled_outlining.js_region_outlining_candidate_enabled());
+
+        let explicit_mangle: ProjectConfig = toml::from_str(
+            "[javascript]\ncompression=[]\n[mangle]\nidentifiers=true\npool_strings=true\n",
+        )
+        .unwrap();
+        assert!(explicit_mangle.js_options().mangle_identifiers);
+        assert!(explicit_mangle.js_options().pool_strings);
+        assert!(explicit_mangle.js_options().mangle_extern_fields);
+
+        let closed: ProjectConfig = toml::from_str("[mangle]\nextern_fields=false\n").unwrap();
+        assert!(!closed.js_options().mangle_extern_fields);
+        assert!(ProjectConfig::default().js_options().mangle_extern_fields);
     }
 
     #[test]
     fn resolves_javascript_ecmascript_and_browser_floors() {
         let defaults = ProjectConfig::default();
         assert_eq!(defaults.javascript.ecmascript, EcmaScriptEdition::Es2022);
-        assert!(parse_project_config("[javascript]\necmascript='es2014'\n").is_err());
-        assert!(parse_project_config("[javascript]\nbrowsers=['opera80']\n").is_err());
-        let intersected =
-            parse("[javascript]\necmascript='es2022'\nbrowsers=['chrome80','firefox78']\n").config;
+        assert_eq!(defaults.js_options().ecmascript, EcmaScriptEdition::Es2022);
+        assert!(!defaults.js_options().indexed_char_at);
+        assert!(defaults.js_options().effect_ternary);
+        assert!(defaults.indexed_char_at_candidates_enabled());
+        assert!(!defaults.effect_ternary_candidates_enabled());
+
+        assert!(toml::from_str::<ProjectConfig>("[javascript]\necmascript='es2014'\n").is_err());
+
+        let unknown_browser: ProjectConfig =
+            toml::from_str("[javascript]\nbrowsers=['opera80']\n").unwrap();
+        assert!(unknown_browser.validate().is_err());
+
+        let intersected: ProjectConfig = toml::from_str(
+            "[javascript]\necmascript='es2022'\nbrowsers=['chrome80','firefox78']\n",
+        )
+        .unwrap();
+        intersected.validate().unwrap();
         assert_eq!(
             intersected.javascript.resolved_ecmascript(),
             EcmaScriptEdition::Es2020
         );
+        assert_eq!(
+            intersected.js_options().ecmascript,
+            EcmaScriptEdition::Es2020
+        );
+
+        let balanced_listed: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='balanced'\ncompression=['indexed-char-at','effect-ternary']\n",
+        )
+        .unwrap();
+        assert!(balanced_listed.indexed_char_at_candidates_enabled());
+        assert!(balanced_listed.effect_ternary_candidates_enabled());
+        assert!(!balanced_listed.js_options().indexed_char_at);
+        assert!(balanced_listed.js_options().effect_ternary);
+
+        let omitted_balanced: ProjectConfig =
+            toml::from_str("[javascript]\npriority='balanced'\n").unwrap();
+        assert_eq!(
+            omitted_balanced.js_options().effect_ternary,
+            balanced_listed.js_options().effect_ternary
+        );
+        assert_eq!(
+            omitted_balanced.js_options().indexed_char_at,
+            balanced_listed.js_options().indexed_char_at
+        );
     }
 
     #[test]
-    fn the_effort_schedule_is_monotone_and_the_old_search_budgets_have_no_effect() {
-        use crate::compilation_policy::WalkSchedule;
-        // Every parameter is non-decreasing in the level (architecture §9.6).
-        for codec in [
-            CompressionCostModel::Raw,
-            CompressionCostModel::Gzip,
-            CompressionCostModel::Brotli,
-        ] {
-            for level in 0..16u8 {
-                let (low, high) = (
-                    WalkSchedule::at(level, codec),
-                    WalkSchedule::at(level + 1, codec),
-                );
-                assert!(low.prefix <= high.prefix, "{level} {codec:?}");
-                assert!(low.exact <= high.exact, "{level} {codec:?}");
-                assert!(!low.starts || high.starts, "{level} {codec:?}");
-                assert!(low.passes <= high.passes, "{level} {codec:?}");
-                assert!(low.margin <= high.margin, "{level} {codec:?}");
-            }
-            assert_eq!(WalkSchedule::at(0, codec), WalkSchedule::OFF);
-            assert!(WalkSchedule::at(13, codec).starts);
-            assert!(!WalkSchedule::at(12, codec).starts);
+    fn paired_variant_searches_require_both_exact_allowlists() {
+        fn states(config: &ProjectConfig) -> [bool; 11] {
+            [
+                config.ir_inlining_variants_enabled(),
+                config.ir_closure_factory_variants_enabled(),
+                config.ir_phase_ordering_variants_enabled(),
+                config.loop_spelling_selection_enabled(),
+                config.mutation_spelling_selection_enabled(),
+                config.js_joint_chunk_symbol_search_enabled(),
+                config.js_joint_representation_search_enabled(),
+                config.js_default_argument_variants_enabled(),
+                config.js_scalar_phi_copy_variants_enabled(),
+                config.js_phi_affinity_variants_enabled(),
+                config.js_local_name_coalescing_variants_enabled(),
+            ]
         }
-        // The structural search only widens with the level (AM2).
-        use crate::compilation_policy::StructuralSchedule;
-        for level in 0..16u8 {
-            let (low, high) = (
-                StructuralSchedule::at(level),
-                StructuralSchedule::at(level + 1),
-            );
-            assert!(low.proposals <= high.proposals, "{level}");
-            assert!(low.codec_probes <= high.codec_probes, "{level}");
-            assert!(low.candidates <= high.candidates, "{level}");
-            assert!(low.bytes <= high.bytes, "{level}");
-            assert!(low.width <= high.width, "{level}");
-        }
-        // The per-project budgets are retired: each warns and changes nothing.
-        for key in [
-            "candidate_limit=2",
-            "candidate_byte_budget=0",
-            "candidate_beam_width=0",
-            "candidate_proposal_limit=23",
-            "terminal_codec_probe_limit=1",
-            "candidate_search='always'",
-        ] {
-            let parsed = parse(&format!("[javascript]\n{key}\n"));
-            assert_eq!(parsed.config, ProjectConfig::default(), "{key}");
-            assert_eq!(parsed.warnings.len(), 1, "{key}");
-            assert!(parsed.warnings[0].contains("has no effect"), "{key}");
-        }
-        // `off` keeps its meaning: no walk and no structural search.
-        let off = parse("[javascript]\ncandidate_search='off'\n");
-        assert!(off.warnings.is_empty());
-        assert_eq!(off.config.javascript.candidate_search, CandidateSearch::Off);
+
+        let all_optimizations = vec![
+            JavaScriptOptimization::IrInliningVariants,
+            JavaScriptOptimization::IrClosureFactoryVariants,
+            JavaScriptOptimization::IrPhaseOrderingVariants,
+            JavaScriptOptimization::StructuralLoopVariants,
+            JavaScriptOptimization::CompoundMutationVariants,
+            JavaScriptOptimization::JointChunkSymbolSearch,
+            JavaScriptOptimization::JointRepresentationSearch,
+            JavaScriptOptimization::DefaultArgumentVariants,
+            JavaScriptOptimization::SsaDestructionVariants,
+        ];
+        let all_compression = vec![
+            CompressionDecision::IrInliningVariants,
+            CompressionDecision::IrClosureFactoryVariants,
+            CompressionDecision::IrPhaseOrderingVariants,
+            CompressionDecision::LoopSpellingSelection,
+            CompressionDecision::MutationSpellingSelection,
+            CompressionDecision::JointChunkSymbolSearch,
+            CompressionDecision::JointRepresentationSearch,
+            CompressionDecision::CalleeDefaultArguments,
+            CompressionDecision::ScalarPhiCopies,
+            CompressionDecision::PhiAffinityCoalescing,
+        ];
+
+        let mut enabled = ProjectConfig::default();
+        enabled.javascript.optimizations = Some(all_optimizations.clone());
+        enabled.javascript.compression = Some(all_compression.clone());
+        assert_eq!(states(&enabled), [true; 11]);
+
+        let mut no_compression = enabled.clone();
+        no_compression.javascript.compression = Some(Vec::new());
+        assert_eq!(states(&no_compression), [false; 11]);
+
+        let mut no_optimizations = enabled.clone();
+        no_optimizations.javascript.optimizations = Some(Vec::new());
+        assert_eq!(states(&no_optimizations), [false; 11]);
+
+        let mut exact_empty = ProjectConfig::default();
+        exact_empty.javascript.optimizations = Some(Vec::new());
+        exact_empty.javascript.compression = Some(Vec::new());
+        assert_eq!(states(&exact_empty), [false; 11]);
+
+        let mut mixed = ProjectConfig::default();
+        mixed.javascript.optimizations = Some(vec![
+            JavaScriptOptimization::IrInliningVariants,
+            JavaScriptOptimization::DefaultArgumentVariants,
+            JavaScriptOptimization::SsaDestructionVariants,
+        ]);
+        mixed.javascript.compression = Some(vec![
+            CompressionDecision::IrClosureFactoryVariants,
+            CompressionDecision::CalleeDefaultArguments,
+            CompressionDecision::ScalarPhiCopies,
+        ]);
+        assert_eq!(
+            states(&mixed),
+            [false, false, false, false, false, false, false, true, true, false, false,]
+        );
+
+        let mut legacy = ProjectConfig::default();
+        legacy.javascript.optimizations = None;
+        legacy.javascript.compression = Some(all_compression);
+        assert_eq!(states(&legacy), [true; 11]);
     }
 
     #[test]
-    fn discovers_the_nearest_project_config_and_reports_its_warnings() {
+    fn gates_helper_and_dense_table_search_with_independent_decisions() {
+        let helper_only: ProjectConfig =
+            toml::from_str("[javascript]\ncompression=['pure-helper-inlining']\n").unwrap();
+        assert!(helper_only.pure_helper_inlining_candidates_enabled());
+        assert!(!helper_only.dense_string_return_table_candidates_enabled());
+        assert!(!helper_only.single_use_function_expression_candidates_enabled());
+
+        let table_only: ProjectConfig =
+            toml::from_str("[javascript]\ncompression=['dense-string-return-tables']\n").unwrap();
+        assert!(!table_only.pure_helper_inlining_candidates_enabled());
+        assert!(table_only.dense_string_return_table_candidates_enabled());
+        assert!(!table_only.single_use_function_expression_candidates_enabled());
+
+        let legacy_closure_only: ProjectConfig =
+            toml::from_str("[javascript]\ncompression=['structured-closure-inlining']\n").unwrap();
+        assert!(!legacy_closure_only.pure_helper_inlining_candidates_enabled());
+        assert!(!legacy_closure_only.dense_string_return_table_candidates_enabled());
+        assert!(legacy_closure_only.single_use_function_expression_candidates_enabled());
+    }
+
+    #[test]
+    fn gates_host_alias_spelling_with_search_and_the_exact_compression_set() {
+        let enabled: ProjectConfig =
+            toml::from_str("[javascript]\ncompression=['host-alias-spelling']\n").unwrap();
+        assert!(enabled.host_alias_spelling_candidates_enabled());
+        assert_eq!(
+            enabled.js_options().host_alias_spelling,
+            HostAliasSpelling::Shared
+        );
+
+        let exact_empty: ProjectConfig = toml::from_str("[javascript]\ncompression=[]\n").unwrap();
+        assert!(!exact_empty.host_alias_spelling_candidates_enabled());
+
+        let search_off: ProjectConfig = toml::from_str(
+            "[javascript]\ncandidate_search='off'\ncompression=['host-alias-spelling']\n",
+        )
+        .unwrap();
+        assert!(!search_off.host_alias_spelling_candidates_enabled());
+
+        let explicit_override: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='performance-first'\ncompression=['host-alias-spelling']\n",
+        )
+        .unwrap();
+        assert!(explicit_override.host_alias_spelling_candidates_enabled());
+    }
+
+    #[test]
+    fn resolves_javascript_optimization_levels_and_exact_allowlists() {
+        let disabled: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=0\ncandidate_limit=1536\n").unwrap();
+        disabled.validate().unwrap();
+        assert_eq!(disabled.javascript.candidate_beam_width, 12);
+        assert_eq!(disabled.javascript.candidate_byte_budget, 1024 * 1024);
+        assert_eq!(disabled.javascript.candidate_proposal_limit, None);
+        assert_eq!(disabled.javascript.terminal_codec_probe_limit, None);
+        assert_eq!(disabled.javascript.max_candidate_raw_growth_percent, 0);
+        assert_eq!(disabled.javascript.function_layout_exact_limit, 13);
+        assert_eq!(disabled.javascript.local_name_reserve, 16);
+        assert!(disabled.javascript.stable_local_names);
+        assert_eq!(disabled.javascript.effective_candidate_limit(), 1);
+        assert_eq!(disabled.javascript.effective_candidate_beam_width(), 1);
+        assert_eq!(
+            disabled.javascript.effective_candidate_byte_budget(),
+            64 * 1024
+        );
+        assert_eq!(
+            disabled.javascript.effective_terminal_codec_probe_limit(),
+            0
+        );
+        assert_eq!(disabled.javascript.effective_candidate_proposal_limit(), 0);
+        assert!(!disabled.javascript_optimization_configured(
+            JavaScriptOptimization::ConditionalExpressionVariants
+        ));
+        assert!(
+            !disabled.javascript_optimization_configured(JavaScriptOptimization::StartupCostGuard)
+        );
+        assert!(!disabled.js_options().conditional_expressions);
+        assert!(!disabled.js_options().expression_phi_regions);
+        assert!(!disabled.js_options().local_phi_expression_regions);
+        assert!(!disabled.js_options().phi_edge_value_forwarding);
+        assert!(!disabled.js_options().constructor_initializer_fusion);
+        assert!(!disabled.js_options().inline_fresh_empty_array_factories);
+        assert!(!disabled.javascript_optimization_configured(
+            JavaScriptOptimization::ConstructorInitializerFusionVariants
+        ));
+        assert!(!disabled.javascript_optimization_configured(
+            JavaScriptOptimization::FreshLiteralFactoryInliningVariants
+        ));
+        assert!(!disabled.js_options().cross_scope_name_reuse);
+
+        let standard: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=9\n").unwrap();
+        assert_eq!(standard.javascript.effective_candidate_limit(), 384);
+        assert_eq!(standard.javascript.effective_candidate_beam_width(), 6);
+        assert_eq!(
+            standard.javascript.effective_candidate_byte_budget(),
+            384 * 1024
+        );
+        assert_eq!(
+            standard.javascript.effective_terminal_codec_probe_limit(),
+            64
+        );
+        assert_eq!(
+            standard.javascript.effective_candidate_proposal_limit(),
+            384
+        );
+        assert!(standard.javascript_optimization_configured(JavaScriptOptimization::ParsedPeephole));
+        assert!(standard
+            .javascript_optimization_configured(JavaScriptOptimization::EntropyPropertyAssignment));
+        assert!(standard.javascript_optimization_configured(
+            JavaScriptOptimization::ConstructorInitializerFusionVariants
+        ));
+        assert!(standard.javascript_optimization_configured(
+            JavaScriptOptimization::FreshLiteralFactoryInliningVariants
+        ));
+        assert!(!standard.js_options().constructor_initializer_fusion);
+        assert!(!standard.js_options().inline_fresh_empty_array_factories);
+        assert!(!standard
+            .javascript_optimization_configured(JavaScriptOptimization::IrInliningVariants));
+        assert!(!standard.js_options().local_phi_expression_regions);
+        assert!(!standard.js_options().phi_edge_value_forwarding);
+
+        let gzip: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=9\ncost_model='gzip'\n").unwrap();
+        assert!(gzip.js_options().local_phi_expression_regions);
+        assert!(gzip.js_options().phi_edge_value_forwarding);
+
+        let exhaustive: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=13\n").unwrap();
+        assert!(exhaustive
+            .javascript_optimization_configured(JavaScriptOptimization::FunctionLayoutVariants));
+        assert!(exhaustive
+            .javascript_optimization_configured(JavaScriptOptimization::IdenticalFunctionFolding));
+        assert!(exhaustive
+            .javascript_optimization_configured(JavaScriptOptimization::JointRepresentationSearch));
+        assert!(!exhaustive.javascript_optimization_configured(
+            JavaScriptOptimization::IrFunctionSubsumptionVariants
+        ));
+        assert!(!exhaustive
+            .javascript_optimization_configured(JavaScriptOptimization::IrCompressPassVariants));
+        assert!(!exhaustive
+            .javascript_optimization_configured(JavaScriptOptimization::JointChunkSymbolSearch));
+
+        let level_fourteen: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=14\n").unwrap();
+        assert_eq!(
+            level_fourteen.javascript.effective_candidate_beam_width(),
+            11
+        );
+        assert_eq!(
+            level_fourteen.javascript.effective_candidate_byte_budget(),
+            896 * 1024
+        );
+        assert_eq!(
+            level_fourteen
+                .javascript
+                .effective_terminal_codec_probe_limit(),
+            256
+        );
+        let level_fifteen: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=15\n").unwrap();
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(16 * 1024),
+            384
+        );
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(32 * 1024),
+            96
+        );
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(100 * 1024),
+            32
+        );
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(16 * 1024),
+            384
+        );
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(32 * 1024),
+            96
+        );
+        assert_eq!(
+            level_fifteen
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            32
+        );
+        let mut bounded_override = level_fifteen.clone();
+        bounded_override.javascript.terminal_codec_probe_limit = Some(17);
+        bounded_override.javascript.candidate_proposal_limit = Some(23);
+        assert_eq!(
+            bounded_override
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(100 * 1024),
+            17
+        );
+        assert_eq!(
+            bounded_override
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            23
+        );
+        bounded_override.javascript.terminal_codec_probe_limit = Some(999);
+        bounded_override.javascript.candidate_proposal_limit = Some(999);
+        assert_eq!(
+            bounded_override
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(100 * 1024),
+            384,
+            "an explicit ceiling bypasses artifact scaling but not the level tier"
+        );
+        assert_eq!(
+            bounded_override
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            384,
+            "production search remains a hard ceiling for an explicit proposal budget"
+        );
+        assert!(level_fourteen.javascript_optimization_configured(
+            JavaScriptOptimization::IrFunctionSubsumptionVariants
+        ));
+        assert!(level_fourteen
+            .javascript_optimization_configured(JavaScriptOptimization::IrCompressPassVariants));
+        assert!(level_fourteen
+            .javascript_optimization_configured(JavaScriptOptimization::JointChunkSymbolSearch));
+        assert!(level_fourteen.js_function_subsumption_variants_enabled());
+
+        let exact: ProjectConfig = toml::from_str(
+            r#"
+[javascript]
+optimization_level = 0
+  optimizations = ["parsed-peephole", "do-loop-variants", "function-layout-variants", "ir-function-subsumption-variants", "constructor-initializer-fusion-variants", "fresh-literal-factory-inlining-variants"]
+"#,
+        )
+        .unwrap();
+        exact.validate().unwrap();
+        assert_eq!(exact.javascript.effective_candidate_limit(), 1);
+        assert_eq!(exact.javascript.effective_candidate_beam_width(), 1);
+        assert_eq!(
+            exact.javascript.effective_candidate_byte_budget(),
+            64 * 1024
+        );
+        assert_eq!(exact.javascript.effective_terminal_codec_probe_limit(), 0);
+        assert_eq!(exact.javascript.effective_candidate_proposal_limit(), 0);
+        assert!(exact.javascript_optimization_configured(JavaScriptOptimization::ParsedPeephole));
+        assert!(exact.javascript_optimization_configured(JavaScriptOptimization::DoLoopVariants));
+        assert!(exact
+            .javascript_optimization_configured(JavaScriptOptimization::FunctionLayoutVariants));
+        assert!(exact.javascript_optimization_configured(
+            JavaScriptOptimization::IrFunctionSubsumptionVariants
+        ));
+        assert!(exact.javascript_optimization_configured(
+            JavaScriptOptimization::ConstructorInitializerFusionVariants
+        ));
+        assert!(exact.javascript_optimization_configured(
+            JavaScriptOptimization::FreshLiteralFactoryInliningVariants
+        ));
+        assert!(!exact.javascript_optimization_configured(
+            JavaScriptOptimization::ConditionalExpressionVariants
+        ));
+        assert!(!exact.javascript_optimization_configured(
+            JavaScriptOptimization::ExpressionPhiRegionVariants
+        ));
+        assert!(!exact.javascript_optimization_configured(
+            JavaScriptOptimization::LocalPhiExpressionRegionVariants
+        ));
+        assert!(!exact.javascript_optimization_configured(
+            JavaScriptOptimization::PhiEdgeValueForwardingVariants
+        ));
+
+        let mut exact_always = exact.clone();
+        exact_always.javascript.candidate_search = CandidateSearch::Always;
+        assert_eq!(exact_always.javascript.effective_candidate_limit(), 1);
+        assert_eq!(exact_always.javascript.effective_candidate_beam_width(), 1);
+        assert_eq!(
+            exact_always.javascript.effective_candidate_byte_budget(),
+            64 * 1024
+        );
+        assert_eq!(
+            exact_always
+                .javascript
+                .effective_terminal_codec_probe_limit(),
+            0
+        );
+
+        exact_always.javascript.terminal_codec_probe_limit = Some(17);
+        exact_always.javascript.candidate_proposal_limit = Some(23);
+        assert_eq!(
+            exact_always
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            0,
+            "an explicit proposal value cannot bypass the level-zero tier"
+        );
+        assert_eq!(
+            exact_always
+                .javascript
+                .effective_terminal_codec_probe_limit(),
+            0,
+            "an explicit terminal value cannot bypass the level-zero tier"
+        );
+        assert_eq!(
+            exact_always
+                .javascript
+                .effective_terminal_codec_probe_limit_for_artifact(100 * 1024),
+            0
+        );
+        exact_always.javascript.candidate_search = CandidateSearch::Off;
+        assert_eq!(
+            exact_always.javascript.effective_candidate_proposal_limit(),
+            0,
+            "candidate_search=off is a hard stop even with an explicit proposal cap"
+        );
+        assert_eq!(
+            exact_always
+                .javascript
+                .effective_terminal_codec_probe_limit(),
+            0,
+            "candidate_search=off is a hard stop even with an explicit lab cap"
+        );
+
+        let constructible: ProjectConfig =
+            toml::from_str("[javascript]\nfunction_spelling='function'\n").unwrap();
+        assert_eq!(
+            constructible.js_options().function_spelling,
+            FunctionSpelling::Function
+        );
+
+        let opaque_handles: ProjectConfig =
+            toml::from_str("[javascript]\npublic_aggregate_abi='positional'\n").unwrap();
+        assert!(!opaque_handles.js_options().public_aggregate_fields);
+        assert!(
+            ProjectConfig::default()
+                .js_options()
+                .public_aggregate_fields
+        );
+
+        let exact_layout: ProjectConfig =
+            toml::from_str("[javascript]\nfunction_layout_exact_limit=18\n").unwrap();
+        exact_layout.validate().unwrap();
+        assert_eq!(exact_layout.js_options().function_layout_exact_limit, 18);
+
+        let balanced: ProjectConfig =
+            toml::from_str("[javascript]\npriority='balanced'\noptimization_level=15\n").unwrap();
+        assert!(!balanced.js_function_subsumption_variants_enabled());
+        let explicit_balanced: ProjectConfig = toml::from_str(
+            "[javascript]\npriority='balanced'\noptimization_level=0\noptimizations=['ir-function-subsumption-variants']\n",
+        )
+        .unwrap();
+        assert!(explicit_balanced.js_function_subsumption_variants_enabled());
+        let hard_disabled: ProjectConfig = toml::from_str(
+            "[optimization]\nfunction_subsumption=false\n[javascript]\noptimizations=['ir-function-subsumption-variants']\n",
+        )
+        .unwrap();
+        assert!(!hard_disabled.js_function_subsumption_variants_enabled());
+    }
+
+    #[test]
+    fn proposal_defaults_follow_survivor_limits_but_explicit_work_is_independent() {
+        let mut config: ProjectConfig = toml::from_str(
+            "[javascript]\noptimization_level=15\ncandidate_search='always'\ncandidate_limit=2\n",
+        )
+        .unwrap();
+        assert_eq!(config.javascript.effective_candidate_limit(), 2);
+        assert_eq!(config.javascript.effective_candidate_proposal_limit(), 2);
+        assert_eq!(
+            config
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            2,
+            "an omitted proposal limit preserves the expected tiny-work policy"
+        );
+
+        config.javascript.candidate_proposal_limit = Some(23);
+        assert_eq!(config.javascript.effective_candidate_proposal_limit(), 23);
+        assert_eq!(
+            config
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            23,
+            "an explicit lab budget can exceed survivor count and bypass artifact scaling"
+        );
+        config.javascript.candidate_proposal_limit = Some(1);
+        assert_eq!(config.javascript.effective_candidate_proposal_limit(), 1);
+        assert_eq!(
+            config
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            1
+        );
+
+        config.javascript.optimization_level = 0;
+        config.javascript.candidate_proposal_limit = Some(23);
+        assert_eq!(config.javascript.effective_candidate_proposal_limit(), 0);
+        assert_eq!(
+            config
+                .javascript
+                .effective_candidate_proposal_limit_for_artifact(100 * 1024),
+            0,
+            "an explicit proposal ceiling cannot bypass level zero"
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_and_invalid_settings() {
+        assert!(toml::from_str::<ProjectConfig>("[mangle]\nmagic=true").is_err());
+        let config = toml::from_str::<ProjectConfig>("[bundle]\nmax_chunks=0").unwrap();
+        assert!(config.validate().unwrap_err().contains("max_chunks"));
+        let duplicate: ProjectConfig =
+            toml::from_str("[javascript]\ncompression=['string-pooling','string-pooling']\n")
+                .unwrap();
+        assert!(duplicate.validate().unwrap_err().contains("duplicate"));
+        let invalid_level: ProjectConfig =
+            toml::from_str("[javascript]\noptimization_level=16\n").unwrap();
+        assert!(invalid_level
+            .validate()
+            .unwrap_err()
+            .contains("between 0 and 15"));
+        let zero_beam: ProjectConfig =
+            toml::from_str("[javascript]\ncandidate_beam_width=0\n").unwrap();
+        assert!(zero_beam
+            .validate()
+            .unwrap_err()
+            .contains("candidate_beam_width"));
+        let zero_byte_budget: ProjectConfig =
+            toml::from_str("[javascript]\ncandidate_byte_budget=0\n").unwrap();
+        assert!(zero_byte_budget
+            .validate()
+            .unwrap_err()
+            .contains("candidate_byte_budget"));
+        let excessive_raw_growth: ProjectConfig =
+            toml::from_str("[javascript]\nmax_candidate_raw_growth_percent=1001\n").unwrap();
+        assert!(excessive_raw_growth
+            .validate()
+            .unwrap_err()
+            .contains("max_candidate_raw_growth_percent"));
+        let excessive_layout_search: ProjectConfig =
+            toml::from_str("[javascript]\nfunction_layout_exact_limit=19\n").unwrap();
+        assert!(excessive_layout_search
+            .validate()
+            .unwrap_err()
+            .contains("function_layout_exact_limit"));
+        let excessive_local_reserve: ProjectConfig =
+            toml::from_str("[javascript]\nlocal_name_reserve=257\n").unwrap();
+        assert!(excessive_local_reserve
+            .validate()
+            .unwrap_err()
+            .contains("local_name_reserve"));
+        let zero_nesting: ProjectConfig =
+            toml::from_str("[javascript.startup]\nmax_nesting=0\n").unwrap();
+        assert!(zero_nesting.validate().unwrap_err().contains("max_nesting"));
+        let duplicate_optimization: ProjectConfig =
+            toml::from_str("[javascript]\noptimizations=['parsed-peephole','parsed-peephole']\n")
+                .unwrap();
+        assert!(duplicate_optimization
+            .validate()
+            .unwrap_err()
+            .contains("duplicate"));
+    }
+
+    #[test]
+    fn discovers_the_nearest_project_config() {
         let directory = std::env::temp_dir().join(format!(
             "lilscript-config-discovery-test-{}",
             std::process::id()
@@ -3208,162 +2901,105 @@ mod tests {
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(
             directory.join("lilscript.toml"),
-            "[mangle]\nidentifiers=false\n[javascript]\nstable_local_names=true\n",
+            "[mangle]\nidentifiers=false\n",
         )
         .unwrap();
         let loaded = load_project_config(&nested.join("main.lil"), None).unwrap();
+
         assert_eq!(
             loaded.path,
             Some(directory.join("lilscript.toml").canonicalize().unwrap())
         );
-        assert_eq!(loaded.config.mangle.identifiers, Some(false));
-        assert_eq!(loaded.warnings.len(), 1);
-        std::fs::write(
-            directory.join("lilscript.toml"),
-            "[compiler]\nbackend=\"legacy\"\n",
-        )
-        .unwrap();
-        let error = load_project_config(&nested.join("main.lil"), None).unwrap_err();
-        assert!(
-            error.to_string().contains("there is one compiler"),
-            "{error}"
-        );
+        assert!(!loaded.config.js_options().mangle_identifiers);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn the_objective_and_the_effort_are_tables_and_their_old_keys_are_renamed() {
-        use crate::compression::{BrotliMode, BrotliSettings, CodecSettings, GzipSettings};
-        // Schema v3 (M3.1's first slice): the objective and its codec
-        // settings, the effort level.
-        let parsed = parse(
-            "[objective]\ncodecs = [\"gzip\"]\n[objective.brotli]\nquality = 9\nwindow = 20\nmode = \"text\"\n\
-             [objective.gzip]\nlevel = 6\nwindow = 12\n[effort]\nlevel = 8\n",
-        );
-        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
-        let config = parsed.config;
-        assert_eq!(config.objective.codec(), CompressionCostModel::Gzip);
-        assert_eq!(
-            config.objective.settings(),
-            CodecSettings {
-                brotli: BrotliSettings {
-                    quality: 9,
-                    window: 20,
-                    mode: BrotliMode::Text
-                },
-                gzip: GzipSettings {
-                    level: 6,
-                    window: 12
-                },
-            }
-        );
-        assert_eq!(config.effort.level, 8);
-        // One codec may be a string.
-        assert_eq!(
-            parse("[objective]\ncodecs = \"raw\"\n")
-                .config
-                .objective
-                .codec(),
-            CompressionCostModel::Raw
-        );
-        // Defaults are the canonical settings.
-        assert_eq!(
-            ProjectConfig::default().objective.settings(),
-            CodecSettings::CANONICAL
-        );
-        // The old keys move to the new ones, each with a warning.
-        let legacy = parse("[javascript]\ncost_model = \"raw\"\noptimization_level = 5\n");
-        assert_eq!(legacy.config.objective.codec(), CompressionCostModel::Raw);
-        assert_eq!(legacy.config.effort.level, 5);
-        assert_eq!(legacy.warnings.len(), 2, "{:?}", legacy.warnings);
-        assert!(legacy
-            .warnings
-            .iter()
-            .all(|warning| warning.contains("is replaced by")));
-        // Equal aliases are accepted; contradictory values cannot disappear.
-        let both = parse("[javascript]\noptimization_level = 14\n[effort]\nlevel = 14\n");
-        assert_eq!(both.config.effort.level, 14);
-        assert!(
-            both.warnings[0].contains("same value"),
-            "{:?}",
-            both.warnings
-        );
-        for source in [
-            "javascript.optimization_level=5\neffort.level=14",
-            "javascript.cost_model='raw'\nobjective.codecs=['gzip']",
-            "javascript.cost_model='raw'\nobjective.codecs=['raw','gzip']",
-        ] {
-            assert!(parse_project_config(source)
-                .unwrap_err()
-                .contains("contradicts"));
-        }
-        for canonical in ["'raw'", "['raw']"] {
-            let same = parse(&format!(
-                "javascript.cost_model='raw'\nobjective.codecs={canonical}"
-            ));
-            assert_eq!(
-                same.config.objective.codecs,
-                vec![CompressionCostModel::Raw]
-            );
-            assert!(same.warnings[0].contains("same value"));
-        }
-        // Encoder/effort ranges and a nonempty, duplicate-free objective set.
-        for (source, error) in [
-            ("[objective.brotli]\nquality = 12\n", "quality"),
-            ("[objective.brotli]\nwindow = 9\n", "window"),
-            ("[objective.gzip]\nlevel = 0\n", "level"),
-            ("[objective.gzip]\nwindow = 16\n", "window"),
-            ("[objective]\ncodecs = [\"raw\", \"raw\"]\n", "duplicate"),
-            ("[objective]\ncodecs = []\n", "no codec"),
-            ("[effort]\nlevel = 17\n", "between 0 and 16"),
-        ] {
-            assert!(
-                refusal(source).contains(error),
-                "{source}: {}",
-                refusal(source)
-            );
-        }
+    fn loads_and_overlays_versioned_profile_data() {
+        let directory = std::env::temp_dir().join(format!(
+            "lilscript-profile-config-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("profile.json"),
+            r#"{"version":1,"functions":{"render":40},"loops":{"render#0":80}}"#,
+        )
+        .unwrap();
+        let config_path = directory.join("lilscript.toml");
+        std::fs::write(
+            &config_path,
+            "[profile]\npath='profile.json'\n[profile.functions]\nrender=100\n",
+        )
+        .unwrap();
+        let input = directory.join("main.lil");
+        std::fs::write(&input, "print(1);").unwrap();
+
+        let loaded = load_project_config(&input, Some(&config_path)).unwrap();
+        let profile = loaded.config.load_optimization_profile().unwrap();
+        assert_eq!(profile.functions.get("render"), Some(&100));
+        assert_eq!(profile.loops.get("render#0"), Some(&80));
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn default_effort_level_is_the_measured_plateau() {
-        // Guards the deliberate choice of 13 over the 0..=15 ceiling. Raising
-        // this is a 20x compile-time decision on a large artifact, not a
-        // tuning tweak, so it should not happen by accident.
-        assert_eq!(EffortConfig::default().level, 13);
+    fn validates_performance_native_profile_and_provider_controls() {
+        let config: ProjectConfig = toml::from_str(
+            r#"
+[javascript.performance]
+deoptimization_weight = 10
+allocation_weight = 5
+indirect_call_weight = 20
+hot_code_weight = 1
+max_regression_percent = 15
+
+[profile]
+specialization_min_count = 50
+max_specializations_per_function = 3
+max_clone_instructions = 40
+
+[native]
+partial_escape_analysis = true
+stack_allocation = true
+region_allocation = true
+stack_array_element_limit = 32
+
+[lint]
+providers = ["correctness", "web"]
+[lint.rules]
+"web/eager-host-access" = "hint"
+"#,
+        )
+        .unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.profile.specialization_min_count, 50);
+        assert_eq!(config.native_options().stack_array_element_limit, 32);
+        assert_eq!(config.lint.providers.as_ref().unwrap().len(), 2);
     }
 
-    /// Every key removed as having no effect names a key or table the
-    /// configuration no longer declares: one the structs still accepted would
-    /// be dropped instead of read.
     #[test]
-    fn retired_keys_are_not_accepted_keys() {
-        for &(key, retirement) in RETIRED_KEYS {
-            if !matches!(
-                retirement,
-                Retirement::NoEffect(_) | Retirement::RefusedUnless { then: Some(_), .. }
-            ) {
-                continue;
-            }
-            let mut table = toml::Table::new();
-            let path = key.split('.').collect::<Vec<_>>();
-            let mut current = &mut table;
-            for part in &path[..path.len() - 1] {
-                current = current
-                    .entry(part.to_string())
-                    .or_insert_with(|| toml::Value::Table(toml::Table::new()))
-                    .as_table_mut()
-                    .unwrap();
-            }
-            current.insert(path[path.len() - 1].to_string(), toml::Value::Boolean(true));
-            assert!(
-                ProjectConfig::deserialize(table).is_err(),
-                "`{key}` is retired but still deserializes"
-            );
-        }
+    fn global_optimizer_disables_override_javascript_effort_features() {
+        let config: ProjectConfig = toml::from_str(
+            r#"
+[optimization]
+preset = "maximum"
+call_site_specialization = false
+capture_signature_cloning = false
+constant_parameter_specialization = false
+specialize_tagged_constants = false
+profile_guided = false
+
+[javascript]
+optimization_level = 15
+"#,
+        )
+        .unwrap();
+        let options = config.js_optimizer_options();
+        assert!(!options.call_site_specialization);
+        assert!(!options.capture_signature_cloning);
+        assert!(!options.constant_parameter_specialization);
+        assert!(!options.specialize_tagged_constants);
+        assert!(!config.js_profile_guided_optimization());
+        assert!(!config.native_profile_guided_optimization());
     }
 }
-
-#[cfg(test)]
-#[path = "config_cache_tests.rs"]
-mod cache_tests;

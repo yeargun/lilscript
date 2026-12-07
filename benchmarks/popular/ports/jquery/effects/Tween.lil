@@ -144,26 +144,28 @@ export JsValue tweenRun(JsValue tween, float percent) {
   return tween;
 }
 
-JsValue TweenInit = JS.method6((
-  JsValue self,
+JsValue TweenInit(
   JsValue elem,
   JsValue options,
   JsValue prop,
   JsValue end,
-  JsValue easingArg,
-  JsValue unitArg
-) => {
+  JsValue easingArg = null,
+  JsValue unitArg = null
+) {
+  JsValue self = this;
   initializeTween(self, elem, options, prop, end, easingArg, unitArg);
   return self;
-});
+}
 
-JsValue TweenCurMethod = JS.method0((JsValue self) => {
+JsValue TweenCurMethod() {
+  JsValue self = this;
   return tweenCur(self);
-});
+}
 
-JsValue TweenRunMethod = JS.method1((JsValue self, JsValue percent) => {
+JsValue TweenRunMethod(JsValue percent) {
+  JsValue self = this;
   return tweenRun(self, JS.number(percent));
-});
+}
 
 float easingLinear(float p) {
   return p;

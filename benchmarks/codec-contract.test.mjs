@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -102,9 +102,7 @@ test("an explicit compiler/scorer pair fails closed when one path is missing", (
 });
 
 function runnerFiles(root) {
-  // `.claude` holds agent worktrees: whole checkouts that are not this tree.
   const ignoredDirectories = new Set([
-    ".claude",
     ".git",
     "artifacts",
     "build",
@@ -115,23 +113,6 @@ function runnerFiles(root) {
   ]);
   const files = [];
   const visit = (directory) => {
-    const relativeDirectory = relative(root, directory);
-    // Research and the historical finer/ experiments are not size evidence
-    // for current claims.
-    if (
-      relativeDirectory === "finer" ||
-      relativeDirectory.startsWith(`finer${sep}`) ||
-      relativeDirectory === join("docs", "knowledge", "research") ||
-      relativeDirectory.startsWith(
-        `${join("docs", "knowledge", "research")}${sep}`,
-      ) ||
-      relativeDirectory === join("benchmarks", "popular", "apps", "monaco") ||
-      relativeDirectory.startsWith(
-        `${join("benchmarks", "popular", "apps", "monaco")}${sep}`,
-      )
-    ) {
-      return;
-    }
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (entry.isDirectory()) {
         if (!ignoredDirectories.has(entry.name))
@@ -140,13 +121,7 @@ function runnerFiles(root) {
         /\.(?:cjs|js|mjs|sh)$/u.test(entry.name) ||
         entry.name === "package.json"
       ) {
-        const path = join(directory, entry.name);
-        if (
-          relative(root, path) !==
-          join("benchmarks", "popular", "monaco-layers", "serve-ide.mjs")
-        ) {
-          files.push(path);
-        }
+        files.push(join(directory, entry.name));
       }
     }
   };

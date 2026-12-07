@@ -1,35 +1,68 @@
 # Config
 
-Parent: [knowledge tree](../README.md). Behavior: [compilation](../compilation/README.md).
+Compiler policy lives in `lilscript.toml`. Unknown keys and invalid numeric limits are errors (`deny_unknown_fields`). The schema dump with examples is [`docs/configuration.md`](../../configuration.md). This folder explains **layers, precedence, and how each knob changes compilation**.
 
-Compiler policy lives in `lilscript.toml`. The contract is
-[configuration.md](../../configuration.md): what each key means, how per-library
-configuration splits into contract, objective, effort and permission, and which
-old keys are retired. The key-by-key reference with defaults is
-[schema.md](schema.md), generated from the source by
-`node finer/tools/config-schema.mjs` (`--check` fails on drift).
-
-A configuration is read in two steps. First the retired-key table: a key of the
-deleted compiler route warns "no effect in this compiler" and is removed, or
-refuses the build. Then strict reading: an unknown key or value is an error.
-`lilscript <input> --print-policy` prints the resolved policy.
-
-The [control documentation guideline](../../configuration.md#guideline-for-optimization-controls)
-requires useful situations, defaults/effort gates, availability, tradeoffs and
-override behavior. The [search guide](../../configuration.md#choosing-search-controls)
-and [tactic guide](../../configuration.md#choosing-tactic-permissions) apply it
-to the current optimization controls.
+Parent: [tree](../README.md). Behavior: [compilation](../compilation/README.md).
 
 ## Pages
 
-| Page | Keys |
-|---|---|
-| [schema.md](schema.md) | Every accepted key, its type and default; the retired-key table |
-| [`[bundle]`](bundle.md) | Retired: translated to `[delivery]` (M3.3a); the deleted chunk planner's keys |
-| [`[package]`, `[dependencies]` and lockfiles](package-dependencies.md) | Package identity, path dependencies, `lilscript.lock` |
-| [`[lint]` and `[format]`](lint-format.md) | Author constraints; no effect on emitted code |
+- [Discovery and precedence](discovery-precedence.md)
+- [`[package]`, dependencies, and lockfiles](package-dependencies.md)
+- [`[optimization]`](optimization.md) — semantic IR passes (all backends)
+- [`javascript.priority`](javascript-priority.md) — size vs runtime ranking + inline policy
+- [`javascript.compression`](compression-decisions.md) — which representations are **legal**
+- [`javascript.optimizations` and levels](javascript-optimizations.md) — which **searches** run
+- [Cost model and search budgets](cost-model.md)
+- [`[mangle]`](mangle.md)
+- [JavaScript shape and ABI](javascript-shape-abi.md)
+- [Startup and performance](startup-performance.md)
+- [`[bundle]`](bundle.md)
+- [`[profile]`](profile.md)
+- [`[native]`](native.md)
+- [`[lint]` / `[format]`](lint-format.md)
+- [Tradeoff matrix](tradeoffs.md)
+- [Behavior matrix](behavior-matrix.md) — which layer affects ABI, JS, native, or
+  compile work
+- [Build profiles](build-profiles.md) — development, oracle, release, maximum,
+  reusable/app, PGO recipes
 
-The pages that explained the old route's knobs (`[optimization]` passes,
-`javascript.priority`, the compression and optimization lists as the old route
-read them, `[mangle]`, `[profile]`, `[native]`, cost model, tradeoff matrices)
-are in [history](../history/README.md#configuration).
+## Two allowlists people confuse
+
+| Key | Question it answers |
+|---|---|
+| `javascript.compression` | May this representation exist at all? (mangling, packing, outlining, …) |
+| `javascript.optimizations` | Which alternative **searches** and post-emit analyses run? |
+
+If `compression` is omitted, `javascript.priority` supplies the list. Listing a
+name opts that representation in even if the profile would leave it off.
+`compression = []` disables all contested tactics. Canonical options follow the
+listed names when the table is present. Size-first search-only spellings such as
+`indexed-char-at` still compete unless the list is empty.
+
+If `optimizations` is omitted, `optimization_level` (0–15) supplies the feature
+set. If present, it is an exact feature allowlist; the level still bounds count,
+byte, beam, structural-proposal, and terminal-codec effort.
+
+`javascript.ecmascript` and `javascript.browsers` are a third axis: they choose
+which JavaScript syntax is legal. They do not enable compression tactics or
+searches. Default `es2022` matches the historical backend.
+
+Search may turn **off** an enabled compression tactic to compare. Size-first
+search-only spellings still compete from the priority matrix when a non-empty
+`compression` list omitted the new name.
+
+## Mental model
+
+```
+[optimization]          → what IR rewrites are allowed (false is a hard off)
+javascript.priority     → default compression set + inline budgets + rank key
+javascript.compression  → overlay / opt-in names (optional; `[]` disables)
+javascript.optimizations / optimization_level → search dimensions
+javascript.cost_model   → what “smaller” means (raw | gzip | brotli)
+candidate_*             → compile-time budget for measuring “smaller”
+[mangle]                → highest-precedence name/pool overrides
+[bundle]                → after optimize: one file vs scored chunks
+[profile]               → optional hotness for specialization
+[native]                → C storage placement only
+[lint] / [format]       → author constraints (eager host, allocations); not codegen
+```

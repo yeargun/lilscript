@@ -35,27 +35,23 @@ element.setAttribute("data-state","ready")
 ```
 
 The compiler emits no host wrappers, registries, proxies, reflection tables, or
-runtime type checks. External global and member names are ABI names and stay
-exact; `[host.javascript]` can select a declaration's global path but never
-renames its members (the old `mangle.extern_fields` switch is retired). Internal values passed to or returned from a host
-operation are marked as escaping so representation-changing optimizations remain
-sound.
+runtime type checks. External global and member names are ABI names. Identifier,
+property, and export mangling never changes them. Internal values passed to or
+returned from a host operation are marked as escaping so representation-changing
+optimizations remain sound.
 
-An `extern` means nothing by its name. The compiler keeps no table of host
-helpers recognized by spelling: an extern called `createEmptyObject`,
-`isWindowValue`, `mathMax` or `objectHasOwn` is an ordinary host call to
-whatever the host binds under that name. (The deleted compiler route gave such
-names built-in JavaScript bodies; that was dropped by design.) A program that
-wants an operation the compiler understands writes it as one: a language
-operation, a `JS.*` operation, or a host module delivered with the output
-(`bundle.host_modules`). Plan task M10.2 replaces the `JS.*` operations with a
-dynamic type and a typed host catalog in which each host operation has an
-identity, a signature and an effect class.
+Known pure host factories used by ports may also lower in the optimizer before
+codegen: `createEmptyObject()` becomes a plain `{}` (distinct from null-proto
+`record{}`), `createArray()` becomes `[]`, `callN(f, null, …)` becomes a direct
+call, and rare DOM field getters expand to `.prop` when a mangled helper would
+cost more than the property spelling. That is the same class of whole-program
+knowledge Closure `ADVANCED` applies to externs — LilScript just starts from
+typed `extern` contracts instead of JSDoc.
 
 Property reads and ordinary host calls are conservatively effectful because a Web
 IDL getter or operation may throw, mutate host state, or run custom behavior. A
-`pure` external method is a trusted host contract, and an unused call to it may
-be removed (**until M7.2** the compiler keeps it):
+`pure` external method is a trusted host contract and an unused call may be
+removed:
 
 ```lilscript
 extern class Clock {
@@ -70,27 +66,6 @@ must happen through the declared host API. External methods must be called throu
 their receiver so JavaScript's `this` binding cannot be lost accidentally;
 function-valued external fields remain first-class callable values.
 
-## Bundled declaration modules
-
-```lilscript
-import {document} from "lil:dom";
-import {console, performance, queueMicrotask} from "lil:ecmascript";
-```
-
-These are ordinary checked interfaces embedded in the compiler. Repeated
-imports share one module and typed declaration identity. Unused imports add no
-runtime code. The ECMAScript catalog covers console, timing/microtask functions,
-and the `RegExp` host view; the DOM catalog covers events, nodes, elements,
-text, document fragments and `document`. Host operations remain conservatively
-effectful: importing a catalog grants no pristine-builtins assumption. Native
-builds diagnose these JavaScript-only object contracts during checking.
-
-Generic extern classes and methods erase type arguments, including inherited
-fields and internal subclasses that call a declared host `init` through `super`.
-The generic schema carries each checked substitution; host member names and
-receiver identity remain intact. Host constructor signatures still serve
-`super` calls; a direct `new` of an extern class remains refused.
-
 ## Scope
 
 The hand-written declaration syntax is the implemented ABI foundation. LilScript
@@ -101,13 +76,10 @@ same direct property and method lowering. Inheritance, overload sets, readonly
 attributes, callbacks, dictionaries, and per-realm exposure still need explicit
 language-model support before a complete Web IDL package can be claimed.
 
-Host-object member access is JavaScript-target-only. The C and native targets
+Host-object member access is JavaScript-target-only. The C and native backends
 reject it with a source diagnostic because browser object identity and behavior do
-not have a portable C ABI. Ordinary `extern` functions are the explicit route for
-a user-defined C host ABI; explicit `[host.native]` mappings select callback ABI v1 provider symbols;
-`[host] native_sources` supplies separately compiled C implementations. The
-compiler delivers their exact header with C or executable output. Defaults,
-implicit receivers and foreign globals still require explicit adapter functions.
+not have a portable C ABI. Ordinary `extern` functions remain the explicit route
+for a user-defined C host ABI.
 
 For APIs whose documented JavaScript boundary is intentionally dynamic,
 `JsValue` preserves the raw host value rather than requiring an allocation-heavy

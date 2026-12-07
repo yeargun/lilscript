@@ -276,32 +276,32 @@ string[] eventPropNames = [
   "screenY", "targetTouches", "toElement", "touches", "which"
 ];
 
-JsValue preventDefaultImpl = JS.method0((JsValue self) => {
-  self["isDefaultPrevented"] = returnTrue;
-  JsValue original = self["originalEvent"];
-  if (original.truthy() && !self["isSimulated"].truthy()) {
+JsValue preventDefaultImpl() {
+  this["isDefaultPrevented"] = returnTrue;
+  JsValue original = this["originalEvent"];
+  if (original.truthy() && !this["isSimulated"].truthy()) {
     JS.invoke(original, "preventDefault");
   }
   return JS.undefined();
-});
+}
 
-JsValue stopPropagationImpl = JS.method0((JsValue self) => {
-  self["isPropagationStopped"] = returnTrue;
-  JsValue original = self["originalEvent"];
-  if (original.truthy() && !self["isSimulated"].truthy()) {
+JsValue stopPropagationImpl() {
+  this["isPropagationStopped"] = returnTrue;
+  JsValue original = this["originalEvent"];
+  if (original.truthy() && !this["isSimulated"].truthy()) {
     JS.invoke(original, "stopPropagation");
   }
   return JS.undefined();
-});
+}
 
-JsValue stopImmediatePropagationImpl = JS.method0((JsValue self) => {
-  self["isImmediatePropagationStopped"] = returnTrue;
-  JsValue original = self["originalEvent"];
-  if (original.truthy() && !self["isSimulated"].truthy()) {
+JsValue stopImmediatePropagationImpl() {
+  this["isImmediatePropagationStopped"] = returnTrue;
+  JsValue original = this["originalEvent"];
+  if (original.truthy() && !this["isSimulated"].truthy()) {
     JS.invoke(original, "stopImmediatePropagation");
   }
-  return JS.invoke(self, "stopPropagation");
-});
+  return JS.invoke(this, "stopPropagation");
+}
 
 struct EventProto {
   JsValue isDefaultPrevented;

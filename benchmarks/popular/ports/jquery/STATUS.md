@@ -2,7 +2,8 @@
 
 Compiler/language perspective for this port:
 [docs/knowledge/evidence/jquery.md](../../../../docs/knowledge/evidence/jquery.md).
-Compiler work: [single migration plan](../../../../docs/migration/index.md).
+Active convergence plan:
+[phase 09](../../../../docs/knowledge/migration/09-jquery-library-convergence.md).
 
 ## Port philosophy (LilScript-native)
 
