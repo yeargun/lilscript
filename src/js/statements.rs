@@ -865,6 +865,13 @@ impl Module {
                 (Expr::SuperCall { arguments }, Expr::SuperCall { arguments: a }) => {
                     pairs(arguments, a)
                 }
+                (
+                    Expr::SuperMember { name, arguments },
+                    Expr::SuperMember {
+                        name: n,
+                        arguments: a,
+                    },
+                ) => name == n && pairs(arguments, a),
                 (Expr::Object(a), Expr::Object(b)) => {
                     a.len() == b.len()
                         && a.iter().zip(b).all(|((p, x), (q, y))| {

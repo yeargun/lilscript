@@ -1,8 +1,8 @@
 // class_bodies.lil on the script lanes too (that case also probes the ES
 // module boundary, so it runs on module lanes only). Observed classes print
 // with their bodies (plan M8.2 A1, diagnosis C1): a prototype method whose
-// static body nothing else calls is that body with its receiver as `this`;
-// a body other code also calls stays shared behind a forwarding method; a
+// static body nothing else calls is that body with its receiver as `this`,
+// and so is one other code also calls (a member call on its receiver); a
 // root class whose constructor takes nothing and does nothing keeps
 // JavaScript's implicit one; no dead `let r=this` alias.
 export class Greeter {

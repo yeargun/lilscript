@@ -60,7 +60,7 @@ fn admitted_printer_preserves_utf16_number_template_spelling_and_retains_complet
     let (module, names) = fixture();
     let expected = render(&module, &names);
     assert!(expected.contains("\\ud800"));
-    assert!(expected.contains("$\\{x}\\`\\n"));
+    assert!(expected.contains("$\\{x}\\`\n"));
     for domain in [WorkDomain::Baseline, WorkDomain::Optional] {
         let mut ledger = ledger(100_000_000, 100_000_000);
         {

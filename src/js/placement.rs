@@ -313,7 +313,10 @@ impl Module {
                 }
                 Walk::Quiet
             }
-            Expr::Class { .. } | Expr::SuperCall { .. } | Expr::LoadModule { .. } => Walk::Stop,
+            Expr::Class { .. }
+            | Expr::SuperCall { .. }
+            | Expr::SuperMember { .. }
+            | Expr::LoadModule { .. } => Walk::Stop,
         })
     }
 

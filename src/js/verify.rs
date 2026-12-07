@@ -200,6 +200,10 @@ pub(super) fn check(
         }
         | Expr::SuperCall {
             arguments: elements,
+        }
+        | Expr::SuperMember {
+            arguments: elements,
+            ..
         } = expression
         {
             for element in elements {

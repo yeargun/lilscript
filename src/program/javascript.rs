@@ -1213,6 +1213,7 @@ fn form_tail(
         module.logical_statements = false;
         module.compound_assignments = false;
         module.quotes = false;
+        module.templates = false;
         if !module.authored_pool.is_empty() {
             module.pool_strings(false, budget)?;
         }
@@ -1222,6 +1223,7 @@ fn form_tail(
     module.logical_statements = families.logical_statements;
     module.compound_assignments = families.compound_assignments;
     module.quotes = families.quotes;
+    module.templates = rules.statement_spellings;
     // The tail edits storage the head admitted, and can release it: it runs
     // in the scope that owns the head's charges. The artifact's families to
     // their fixed point, then repeated strings, once no other rule reads a
@@ -2381,6 +2383,7 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     && self.private_function_cell(context, value)?.is_some())
                 || matches!(operation.kind, OperationKind::Closure(created)
                     if self.prototype_method_form(created)?.is_some())
+                || self.dispatched_load(unit, value)?.is_some()
                 || self.formal_list_value(context, value).is_some()
                 || matches!(operation.kind, OperationKind::Constant(_))
                 || self.elided_log_lookup(unit, value)?
@@ -4267,6 +4270,36 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                 if invocation == Invocation::DirectEval {
                     return Err(self.error(span, "semantic JavaScript direct eval contract"));
                 }
+                // A static body formed as its class's prototype method is
+                // called on its receiver, the first argument.
+                if let Some((key, by_super)) = self.dispatched_load(self.semantic(unit), callee)? {
+                    if receiver || expanded_products || arguments.is_empty() {
+                        return Err(self.error(span, "prototype method call without its receiver"));
+                    }
+                    let object = arguments.remove(0);
+                    let name = self.program.strings[key.index()]
+                        .as_unicode()
+                        .ok_or_else(|| self.error(span, "prototype method name"))?;
+                    // The receiver is the calling method's own `this`
+                    // (`super_call_read`), which `super.key(…)` passes. Its
+                    // expression still runs first when it is more than
+                    // `this`: it may carry the later arguments' temporaries.
+                    if by_super {
+                        let name = self.text(name)?;
+                        let call = self.expression(js::Expr::SuperMember { name, arguments })?;
+                        if matches!(self.module.expressions[object.index()], js::Expr::This) {
+                            return Ok(call);
+                        }
+                        return self.expression(js::Expr::Sequence(vec![object, call]));
+                    }
+                    let property = js::Property::Named(self.text(name)?);
+                    let callee = self.expression(js::Expr::Member { object, property })?;
+                    return self.expression(js::Expr::Call {
+                        callee,
+                        arguments,
+                        invocation: Invocation::Reference,
+                    });
+                }
                 let mut callee = self.value(unit, callee)?;
                 if receiver {
                     let property = js::Property::Named(self.text("call")?);
@@ -4905,6 +4938,11 @@ impl<'demand, 'program, 'src> Formation<'demand, 'program, 'src, '_, '_> {
                     // A rest list spelled as formals is read only through
                     // its indices (`place`).
                     if self.formal_list_value(unit, result).is_some() {
+                        return Ok(None);
+                    }
+                    // A prototype method's body is called on its receiver
+                    // (`call`); its cell has no storage to read.
+                    if self.dispatched_load(self.semantic(unit), result)?.is_some() {
                         return Ok(None);
                     }
                 }

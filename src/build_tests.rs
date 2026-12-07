@@ -3220,6 +3220,85 @@ fn class_bodies_in_a_classic_script_keep_sloppy_host_writes_out_of_the_class() {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "w\ntrue\n");
 }
 
+/// A published prototype method that other LilScript code also calls is its
+/// body inside the class; those calls are member calls on the receiver, not
+/// a hoisted function behind a `m(a){return f(this,a)}` forwarder (plan M8.2
+/// A1, diagnosis C1). A body a `super.m(...)` call reaches stays shared.
+#[test]
+fn published_methods_called_internally_stay_in_the_class() {
+    let source = "export class Vec {\n\
+                    number x; number y;\n\
+                    init(number x, number y) { this.x = x; this.y = y; }\n\
+                    Vec add(Vec v) { this.x = this.x + v.x; this.y = this.y + v.y; return this; }\n\
+                    number dot(Vec v) { return this.x * v.x + this.y * v.y; }\n\
+                    Vec copy(Vec v) { this.x = v.x; this.y = v.y; return this; }\n\
+                  }\n\
+                  export class Base { init() {} int plain(int a) { return a * 2; } }\n\
+                  export class Derived extends Base {\n\
+                    init() { super(); }\n\
+                    int both(int a) { return super.plain(a) + 1; }\n\
+                  }\n\
+                  export constructor Vec;\n\
+                  export constructor Base;\n\
+                  export constructor Derived;\n\
+                  export number lenSq(Vec v) { return v.dot(v); }\n\
+                  export Vec mid(Vec a, Vec b) { return new Vec(0, 0).copy(a).add(b); }";
+    let compiled = compile_source(source, &config(""), ServiceOptions::default()).unwrap();
+    let javascript = compiled
+        .javascript(Objective::Brotli)
+        .unwrap()
+        .javascript()
+        .to_owned();
+    for call in [".dot(", ".copy(", ".add("] {
+        assert!(javascript.contains(call), "{call}\n{javascript}");
+    }
+    // No method forwards to a shared body: `plain`, which only `both`'s
+    // `super.plain` reaches, is in its class too, called as JavaScript's own
+    // `super.plain(...)`.
+    assert_eq!(javascript.matches("(this,").count(), 0, "{javascript}");
+    assert!(javascript.contains("super.plain("), "{javascript}");
+}
+
+/// A published method that `super.m(...)` reaches is its body inside its
+/// class when every static call of it is such a call from a prototype method
+/// of a class below it, printed as JavaScript's own `super.m(...)`. A call
+/// from `init`, which is not a prototype method, keeps the body shared behind
+/// a forwarding method (threelil compiler issue, core 4).
+#[test]
+fn methods_only_super_calls_reach_stay_in_the_class() {
+    let classes = |extra: &str| {
+        format!(
+            "export sealed class Node {{\n\
+               number x;\n\
+               init(number x) {{ this.x = x; }}\n\
+               virtual number update(number by) {{ this.x = this.x + by; return this.x; }}\n\
+             }}\n\
+             export class Group extends Node {{ init(number x) {{ super(x); }} }}\n\
+             export class Light extends Group {{\n\
+               init(number x) {{ super(x); {extra} }}\n\
+               override number update(number by) {{ return super.update(by) + 100; }}\n\
+             }}\n\
+             export constructor Node;\n\
+             export constructor Group;\n\
+             export constructor Light;"
+        )
+    };
+    let javascript = |source: &str| {
+        compile_source(source, &config(""), ServiceOptions::default())
+            .unwrap()
+            .javascript(Objective::Brotli)
+            .unwrap()
+            .javascript()
+            .to_owned()
+    };
+    let kept = javascript(&classes(""));
+    assert!(kept.contains("super.update("), "{kept}");
+    assert_eq!(kept.matches("(this,").count(), 0, "{kept}");
+    let shared = javascript(&classes("this.x = super.update(1);"));
+    assert!(!shared.contains("super.update("), "{shared}");
+    assert!(shared.contains("(this,"), "{shared}");
+}
+
 #[test]
 fn application_class_forwarders_keep_sloppy_assignment_and_delete_semantics() {
     // Y5 hides caller reflection, but a class is still strict. Moving one

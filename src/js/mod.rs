@@ -322,6 +322,13 @@ pub enum Expr {
     SuperCall {
         arguments: Vec<ExprId>,
     },
+    /// `super.name(arguments)`, only in a class's prototype method: the
+    /// nearest base class's prototype method `name`, called on `this`. It
+    /// reads the method's own frame, so it never leaves that method.
+    SuperMember {
+        name: String,
+        arguments: Vec<ExprId>,
+    },
     /// `...value`, only as an array-literal element: the value is iterated
     /// through its (possibly patched) iterator protocol.
     Spread(ExprId),
@@ -432,7 +439,7 @@ impl Expr {
                     *base = map(*base);
                 }
             }
-            Self::SuperCall { arguments } => {
+            Self::SuperCall { arguments } | Self::SuperMember { arguments, .. } => {
                 for value in arguments {
                     *value = map(*value);
                 }
@@ -534,7 +541,7 @@ impl Expr {
                     visit(*base)?;
                 }
             }
-            Self::SuperCall { arguments } => {
+            Self::SuperCall { arguments } | Self::SuperMember { arguments, .. } => {
                 for argument in arguments {
                     visit(*argument)?;
                 }
@@ -1181,6 +1188,11 @@ pub struct Module {
     /// Print a string in the quote it escapes least: the `quotes` output
     /// family, written here by formation (M8.3).
     pub quotes: bool,
+    /// Print a string literal as a template literal where that spelling is
+    /// shorter: each newline and tab is one byte there instead of two
+    /// (`\`a\nb\``). Set by formation wherever statement spellings are
+    /// permitted.
+    pub templates: bool,
     /// The `int32_hints` output family, written here by formation: an
     /// integer method's result prints its `|0` as the compiler printed it
     /// before R10 (only without pristine builtins).
@@ -2972,7 +2984,7 @@ impl Module {
     /// creates, which share its frame. Called, such a function is its body.
     pub(crate) fn frame_free(&self, function: FunctionId) -> bool {
         !self.frame_reads(function, |expression| match expression {
-            Expr::This | Expr::SuperCall { .. } => true,
+            Expr::This | Expr::SuperCall { .. } | Expr::SuperMember { .. } => true,
             Expr::Host(host) => matches!(
                 host.kind,
                 crate::catalog::HostKind::Arguments | crate::catalog::HostKind::Eval
@@ -4389,6 +4401,7 @@ impl Module {
             logical_statements: false,
             compound_assignments: false,
             quotes: false,
+            templates: false,
             int32_hints: false,
             choice_sites: Vec::new(),
             spelling_head: 0,

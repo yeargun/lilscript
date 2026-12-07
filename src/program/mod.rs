@@ -669,6 +669,10 @@ pub struct ClassDefinition {
     /// the class declares at that shared public boundary.
     /// Each is the spelling and the cell of its (static) method unit.
     pub prototype: Vec<(StringId, CellId)>,
+    /// The cells of this class's method bodies that a `super.m(...)` call
+    /// reaches: each must stay the base body even where JavaScript overrides
+    /// the prototype method, so no such call becomes a member call.
+    pub super_reached: Vec<CellId>,
 }
 
 /// A class field by identity: the class that declares it and its slot in

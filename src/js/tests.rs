@@ -1799,6 +1799,46 @@ fn template_parts_print_null_undefined_and_negative_zero() {
     }
 }
 
+/// Under `templates`, a literal prints as a template where that is shorter:
+/// a raw newline and tab, an escaped backtick, `$\{` and `\r`; a tie keeps `"`.
+#[test]
+fn string_literals_print_as_templates_where_shorter_and_keep_their_values() {
+    let mut module = Module::default();
+    module.templates = true;
+    for literal in [
+        r"#if A\n\tx;\n#endif",
+        r"a`b\nc",
+        r"${x}\n\n$",
+        r"\r\n\n\\",
+        r"\uD800\n\n",
+        r"one\ntwo",
+        r"plain",
+    ] {
+        let value = expr(
+            &mut module,
+            Expr::Literal(Literal::String(
+                StringValue::decode_source(literal).unwrap(),
+            )),
+        );
+        capture(&mut module, value);
+    }
+    let javascript = module.render(PrintPolicy::default()).unwrap();
+    for spelling in [
+        "`#if A\n\tx;\n#endif`",
+        "\"a`b\\nc\"",
+        "`$\\{x}\n\n$`",
+        "`\\r\n\n\\\\`",
+        "`one\ntwo`",
+        "\"plain\"",
+    ] {
+        assert!(javascript.contains(spelling), "{spelling} in {javascript}");
+    }
+    assert_eq!(
+        execute(&module, "", PrintPolicy::default()),
+        r##"["#if A\n\tx;\n#endif","a`b\nc","${x}\n\n$","\r\n\n\\","\ud800\n\n","one\ntwo","plain"]"##
+    );
+}
+
 /// A host getter or a key's `toString` may write a cell the expression reads.
 /// The printed program keeps the evaluation order: receiver lookup before
 /// arguments, key coercion before the value in an object literal, and, for a

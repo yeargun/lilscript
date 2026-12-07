@@ -81,6 +81,8 @@ fn character(out: &mut impl Write, ch: char, quote: char, after_dollar: bool) ->
         }
         '{' if quote == '`' && after_dollar => out.write_str("\\{"),
         '\\' => out.write_str("\\\\"),
+        // A template literal holds both raw (a raw `\r` would cook to `\n`).
+        '\n' | '\t' if quote == '`' => out.write_char(ch),
         '\n' => out.write_str("\\n"),
         '\r' => out.write_str("\\r"),
         '\t' => out.write_str("\\t"),
@@ -89,4 +91,32 @@ fn character(out: &mut impl Write, ch: char, quote: char, after_dollar: bool) ->
         ch if ch < ' ' => write!(out, "\\u{:04x}", ch as u32),
         ch => out.write_char(ch),
     }
+}
+
+/// Whether `value` prints shorter as a template literal than in `quote`:
+/// newlines, tabs and `quote` itself cost an escape outside a template;
+/// a backtick and the `{` of `${` cost one inside. Only a string with a
+/// newline or tab qualifies: the delimiter of any other string stays the
+/// `quotes` family's choice, which a codec judges.
+pub(crate) fn template_shorter(value: &StringValue, quote: char) -> bool {
+    let mut lines = 0usize;
+    let mut saved = 0usize;
+    let mut cost = 0usize;
+    let mut after_dollar = false;
+    let mut count = |ch: char| {
+        match ch {
+            '\n' | '\t' => lines += 1,
+            '`' => cost += 1,
+            '{' if after_dollar => cost += 1,
+            ch if ch == quote => saved += 1,
+            _ => {}
+        }
+        after_dollar = ch == '$';
+    };
+    match value.as_unicode() {
+        Some(text) => text.chars().for_each(&mut count),
+        None => char::decode_utf16(value.as_unpaired_utf16().unwrap().iter().copied())
+            .for_each(|ch| count(ch.unwrap_or('\u{fffd}'))),
+    }
+    lines > 0 && lines + saved > cost
 }

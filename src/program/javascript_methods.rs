@@ -812,14 +812,14 @@ impl Formation<'_, '_, '_, '_, '_> {
             return Ok(None);
         }
         let program = self.program;
-        let Some(cell) = program.classes.iter().find_map(|class| {
+        let Some((owner, key, cell)) = program.classes.iter().find_map(|class| {
             class
                 .prototype
                 .iter()
                 .find(|(_, cell)| {
                     program.cells[cell.index()].binding == CellBinding::Function(unit)
                 })
-                .map(|&(_, cell)| cell)
+                .map(|&(key, cell)| (class.identity, key, cell))
         }) else {
             return Ok(None);
         };
@@ -834,16 +834,45 @@ impl Formation<'_, '_, '_, '_, '_> {
         let Some(users) = self.uses.and_then(|uses| uses.cell(cell)) else {
             return Ok(None);
         };
+        let mut dispatches = None;
+        self.work(program.classes.len())?;
+        let super_reached = program
+            .classes
+            .iter()
+            .any(|class| class.super_reached.contains(&cell));
         for site in users.sites() {
             self.work(1)?;
-            if !matches!(
-                site,
+            match *site {
                 CellUseSite::Unit {
-                    usage: CellUse::Initialize(_),
+                    usage: CellUse::Initialize(_) | CellUse::Capture,
                     ..
+                } => {}
+                // A body a `super.key(…)` call reaches stays in its class when
+                // every static call of it is such a call, printed as
+                // JavaScript's own `super.key(…)` in the calling method.
+                CellUseSite::Unit {
+                    unit: reader,
+                    usage: CellUse::Read { operation, place },
+                } if super_reached => {
+                    if !self.super_call_read(owner, key, cell, reader, operation, place)? {
+                        return Ok(None);
+                    }
                 }
-            ) {
-                return Ok(None);
+                // A static call `m(r, a…)` is `r.key(a…)`: the receiver's
+                // prototype method is this body (diagnosis C1, P0).
+                CellUseSite::Unit {
+                    unit: reader,
+                    usage: CellUse::Read { operation, place },
+                } => {
+                    let dispatches = match dispatches {
+                        Some(known) => known,
+                        None => *dispatches.insert(self.prototype_reaches(owner, key, cell)?),
+                    };
+                    if !dispatches || !self.receiver_call_read(cell, reader, operation, place)? {
+                        return Ok(None);
+                    }
+                }
+                _ => return Ok(None),
             }
         }
         if self.reads_ambient_activation(unit)? {
@@ -868,6 +897,235 @@ impl Formation<'_, '_, '_, '_, '_> {
             list: None,
             arrow: false,
             exact_empty_name: false,
+        }))
+    }
+
+    /// Whether every instance a static call of `owner`'s method `key` (cell
+    /// `cell`) can receive finds that very body as its prototype's `key`:
+    /// every class that extends `owner` keeps a published prototype chain and
+    /// binds `key` to the same cell (no override, so a `super.key(…)` call
+    /// that reaches this body stays this body).
+    fn prototype_reaches(
+        &mut self,
+        owner: NominalId,
+        key: StringId,
+        cell: CellId,
+    ) -> Result<bool, FormationError> {
+        let program = self.program;
+        for class in program.classes.iter() {
+            self.work(1 + class.super_reached.len())?;
+            if class.super_reached.contains(&cell) {
+                return Ok(false);
+            }
+            if class.identity == owner {
+                continue;
+            }
+            let mut base = class.base;
+            let mut descends = false;
+            while let Some(identity) = base {
+                self.work(1)?;
+                if identity == owner {
+                    descends = true;
+                    break;
+                }
+                base = program.class(identity).and_then(|base| base.base);
+            }
+            if !descends {
+                continue;
+            }
+            if !class.published
+                || !class.observed
+                || class
+                    .prototype
+                    .iter()
+                    .any(|&(other, bound)| other == key && bound != cell)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether `reader`'s load `operation` of `cell` (the body of `owner`'s
+    /// method `key`) can print as JavaScript's `super.key(…)`: `reader` is a
+    /// prototype method, printed in its class with `this` as its receiver, of
+    /// a published class below `owner`; the nearest base class that binds
+    /// `key` binds this body; and every call passes the reader's own receiver
+    /// first. JavaScript resolves `super.key` from the calling method's home
+    /// class, so the call reaches this body whatever a subclass (LilScript or
+    /// JavaScript) overrides, as the static call does.
+    fn super_call_read(
+        &mut self,
+        owner: NominalId,
+        key: StringId,
+        cell: CellId,
+        reader: UnitId,
+        operation: OpId,
+        place: PlaceId,
+    ) -> Result<bool, FormationError> {
+        if !self.receiver_call_read(cell, reader, operation, place)? {
+            return Ok(false);
+        }
+        let program = self.program;
+        self.work(program.classes.len())?;
+        // The one class whose prototype holds the reader: its home class.
+        let mut homes = program.classes.iter().filter(|class| {
+            class.prototype.iter().any(|&(_, bound)| {
+                program.cells[bound.index()].binding == CellBinding::Function(reader)
+            })
+        });
+        let (Some(home), None) = (homes.next(), homes.next()) else {
+            return Ok(false);
+        };
+        if home.identity == owner || !home.published || !home.observed {
+            return Ok(false);
+        }
+        let mut base = home.base;
+        loop {
+            self.work(1)?;
+            let Some(class) = base.and_then(|identity| program.class(identity)) else {
+                return Ok(false);
+            };
+            if let Some(&(_, bound)) = class.prototype.iter().find(|&&(other, _)| other == key) {
+                if bound != cell {
+                    return Ok(false);
+                }
+                break;
+            }
+            if class.identity == owner || !class.published || !class.observed {
+                return Ok(false);
+            }
+            base = class.base;
+        }
+        let Some(&receiver) = program
+            .unit(reader)
+            .and_then(|body| body.parameters.first())
+        else {
+            return Ok(false);
+        };
+        let (Some(uses), data) = (self.uses, program.units[reader.index()].data()) else {
+            return Ok(false);
+        };
+        let Some(loaded) = data.operations[operation.index()].result else {
+            return Ok(false);
+        };
+        let Some(readers) = uses.unit(reader).and_then(|uses| uses.value_uses(loaded)) else {
+            return Ok(false);
+        };
+        for usage in readers {
+            self.work(1)?;
+            let ValueUse::CallCallee { call, .. } = *usage else {
+                return Ok(false);
+            };
+            let Some([CallArgument::Value(first), ..]) =
+                data.arguments(data.calls[call.index()].arguments)
+            else {
+                return Ok(false);
+            };
+            let definition = data.values[first.index()].definition;
+            let OperationKind::Load(read) = data.operations[definition.index()].kind else {
+                return Ok(false);
+            };
+            if !matches!(data.places[read.index()], Place::Cell(found) if found == receiver) {
+                return Ok(false);
+            }
+        }
+        Ok(matches!(
+            self.prototype_method_form(reader)?,
+            Some(MethodForm {
+                adapter: None,
+                receiver: Some((_, Receiver::This)),
+                arrow: false,
+                ..
+            })
+        ))
+    }
+
+    /// Whether `reader`'s load `operation` of `cell` only feeds the callee of
+    /// plain calls that pass the receiver first as a value: each is then
+    /// spelled as a member call on that receiver (`dispatched_load`).
+    fn receiver_call_read(
+        &mut self,
+        cell: CellId,
+        reader: UnitId,
+        operation: OpId,
+        place: PlaceId,
+    ) -> Result<bool, FormationError> {
+        let Some(uses) = self.uses else {
+            return Ok(false);
+        };
+        let data = self.program.units[reader.index()].data();
+        if !matches!(data.places[place.index()], Place::Cell(found) if found == cell)
+            || !matches!(
+                data.operations[operation.index()].kind,
+                OperationKind::Load(_)
+            )
+        {
+            return Ok(false);
+        }
+        let Some(loaded) = data.operations[operation.index()].result else {
+            return Ok(false);
+        };
+        let Some(readers) = uses.unit(reader).and_then(|uses| uses.value_uses(loaded)) else {
+            return Ok(false);
+        };
+        for usage in readers {
+            self.work(1)?;
+            let ValueUse::CallCallee { call, .. } = *usage else {
+                return Ok(false);
+            };
+            let site = &data.calls[call.index()];
+            if !matches!(
+                site.target,
+                CallTarget::Value {
+                    invocation: Invocation::Value,
+                    ..
+                }
+            ) || !matches!(
+                data.arguments(site.arguments),
+                Some([CallArgument::Value(_), ..])
+            ) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The prototype key of a value that loads the cell of a static body
+    /// formed as its class's prototype method: every call of it is a member
+    /// call on its first argument (`receiver_call_read`), or, when the flag is
+    /// set, `super.key(…)` in the calling method (`super_call_read`).
+    pub(super) fn dispatched_load(
+        &mut self,
+        unit: UnitId,
+        value: ValueId,
+    ) -> Result<Option<(StringId, bool)>, FormationError> {
+        let data = self.program.units[unit.index()].data();
+        let definition = data.values[value.index()].definition;
+        let OperationKind::Load(place) = data.operations[definition.index()].kind else {
+            return Ok(None);
+        };
+        let Place::Cell(cell) = data.places[place.index()] else {
+            return Ok(None);
+        };
+        let CellBinding::Function(method) = self.program.cells[cell.index()].binding else {
+            return Ok(None);
+        };
+        if self.prototype_method_form(method)?.is_none() {
+            return Ok(None);
+        }
+        let program = self.program;
+        self.work(2 * program.classes.len())?;
+        let by_super = program
+            .classes
+            .iter()
+            .any(|class| class.super_reached.contains(&cell));
+        Ok(program.classes.iter().find_map(|class| {
+            class
+                .prototype
+                .iter()
+                .find(|&&(_, bound)| bound == cell)
+                .map(|&(key, _)| (key, by_super))
         }))
     }
 
