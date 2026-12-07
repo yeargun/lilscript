@@ -759,8 +759,24 @@ storage is currently refused at checking; N2 owns its implementation.
 A published class's identity is observed, so it stays a JavaScript class, and
 so does every class sharing its internal inheritance chain: its bases, which
 stay named classes linked by `extends`/`super`, and every class that extends
-it. Each such construction is `new`, and each instance is a real instance, so
-`instanceof` holds for instances LilScript creates as well. A JavaScript caller
+it. A hosted class (language R6: its instances cross to JavaScript through
+`as JsValue`, an implicit erasure to a `JsValue` slot, an extern parameter, an
+export's result, a throw or a callback result) is kept the same way, with its
+whole chain, when JavaScript can name one of its methods. Where a typed
+boundary (an export, an extern) hands JavaScript the class, every method is a
+prototype method. Where the program erases the class to `JsValue`, the
+prototype has the methods whose names the program reads or calls on a
+`JsValue` (`v.k`, `v?.k`, `v["k"]`), so the program's own dynamic calls, and the
+host's calls by those names, reach them. A value arriving from JavaScript
+(`JS.assume`, an `is` test, an extern result, a callback parameter) hosts
+nothing: an instance it names left through an outbound crossing. A method
+whose signature has a value struct or a non-value parameter stays off such a
+prototype, because only a published class declares that ABI adaptation.
+JavaScript may reshape an instance it holds, so a LilScript call of such a
+class's method stays bound to the method body and is never a member call
+through the prototype. Shapes stay object literals. Each such construction
+is `new`, and each instance is a real instance, so `instanceof` holds for
+instances LilScript creates as well. A JavaScript caller
 reaches the prototype methods of a published class and of the classes it
 extends; they call the same statically dispatched bodies LilScript code calls,
 and apply the source's parameter defaults to omitted arguments. A prototype

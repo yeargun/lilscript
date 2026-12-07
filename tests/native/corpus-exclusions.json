@@ -1490,6 +1490,12 @@
       "input_digest": "b2fe525faf151d4efabcebc67c42b50936d3d8d7a8cbefbb10bcb4fcf11881dd",
       "category": "javascript-observation",
       "reason": "the probe line observes a JavaScript subclass of the published class"
+    },
+    {
+      "id": "cases/formation/reflected_methods",
+      "input_digest": "c3d84a911d5ebd2a47840259b28ba7a5d20994a26d82a092a537b8ddf11568a6",
+      "category": "provider-setup",
+      "reason": "extern `hostVisit` needs an explicit [host.native] provider for the native target"
     }
   ]
 }

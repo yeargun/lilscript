@@ -85,7 +85,7 @@ impl<'ast, 'src> Analyzer<'_, '_, 'ast, 'src> {
         for member in members {
             let (declaration, _) = class_type_parts(member).unwrap();
             if self.declarations.classes[declaration.identity.index()].shape {
-                self.declarations.reflect(member);
+                self.declarations.reflect_keys(member);
             } else {
                 self.declarations
                     .tested_classes

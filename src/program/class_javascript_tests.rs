@@ -131,10 +131,11 @@ fn generic_classes_defaults_and_field_held_functions_execute() {
 }
 
 #[test]
-fn a_class_instance_reaches_host_code_as_its_data_object() {
-    // An instance is exactly its fields as own data properties; methods are
-    // statically dispatched and never members, as on the old route. Hosts
-    // see and share the same object, and program code sees their writes.
+fn a_class_instance_reaches_host_code_with_its_methods() {
+    // An instance's own properties are exactly its fields. A class whose
+    // instances cross to the host is reflected (R6), so its methods are
+    // prototype methods the host reaches by name. Hosts see and share the
+    // same object, and program code sees their writes.
     let source = r#"
         class Handle {
             string type;
@@ -159,7 +160,7 @@ fn a_class_instance_reaches_host_code_as_its_data_object() {
     let host = "let held;globalThis.keep=v=>{held=v;v.data=7;console.log(JSON.stringify(v),typeof v.bump)};globalThis.fetch=()=>held;";
     assert_eq!(
         run(&compile(source).unwrap(), host),
-        "{\"type\":\"click\",\"data\":7,\"count\":0} undefined\ntrue\n1\n7\n{\"type\":\"tagged\",\"data\":7,\"count\":0,\"tag\":\"t\"} undefined\n"
+        "{\"type\":\"click\",\"data\":7,\"count\":0} function\ntrue\n1\n7\n{\"type\":\"tagged\",\"data\":7,\"count\":0,\"tag\":\"t\"} function\n"
     );
 }
 
