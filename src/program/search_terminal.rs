@@ -1659,7 +1659,19 @@ impl Walker<'_, '_, '_> {
     /// portfolio's selected entry): a result the walk retains replaces the
     /// winner on a strict (objective, raw) win and is discarded otherwise. The start's
     /// record, `starts[index]`, takes the verdict.
-    fn settle(&mut self, slot: usize, result: Incumbent) -> Result<(), SearchError> {
+    /// `origin` is the artifact the walk started from, when the portfolio
+    /// held it: every move the walk kept beat its incumbent under
+    /// (objective, raw) without growing a row, so a kept result already
+    /// beats that start. When the start is still the winner and the work
+    /// ceiling refuses the final comparison, the result is promoted on that
+    /// proof instead of being lost; nothing else changes, so a walk the
+    /// ceiling does not cut settles exactly as before.
+    fn settle(
+        &mut self,
+        slot: usize,
+        result: Incumbent,
+        origin: Option<ArtifactId>,
+    ) -> Result<(), SearchError> {
         let codec = self.codec;
         let winner =
             self.portfolio.selected[index(codec)].expect("an objective walked has a winner");
@@ -1686,6 +1698,15 @@ impl Walker<'_, '_, '_> {
                     qualified,
                     (held, held_size),
                 );
+                let wins = match wins {
+                    Err(error)
+                        if origin == Some(held)
+                            && (error.optional_memory_refusal() || resource(&error)) =>
+                    {
+                        Ok(true)
+                    }
+                    other => other,
+                };
                 let promoted = match wins {
                     Ok(true) => {
                         let (portfolio, state) = (&mut *self.portfolio, self.state);
@@ -1749,6 +1770,7 @@ impl Walker<'_, '_, '_> {
             proxy: None,
             audit: None,
         });
+        let origin = start.artifact;
         let mut result = start;
         match phase {
             WalkPhase::LocalNaming => self.polish(&mut result)?,
@@ -1770,7 +1792,7 @@ impl Walker<'_, '_, '_> {
             }
             _ => self.passes(&mut result)?,
         }
-        self.settle(slot, result)
+        self.settle(slot, result, Some(origin))
     }
 
     /// The same final refinements serve the selected winner and a deferred
@@ -1900,7 +1922,7 @@ impl Walker<'_, '_, '_> {
         {
             self.polish(&mut result)?;
         }
-        self.settle(slot, result)?;
+        self.settle(slot, result, None)?;
         Ok(false)
     }
 }

@@ -66,6 +66,9 @@ pub(crate) fn type_equal_with<A: RelationAdmission>(
 
 /// Canonical storage equality retains binder identities, unlike generic
 /// assignability's alpha-equivalence across independent declarations.
+pub(crate) use super::type_identity::storage_key;
+pub(crate) fn storage_equal_plain_for_check(a: &Type<'_>, b: &Type<'_>) -> bool { super::type_identity::storage_equal(a, b) }
+
 pub(crate) fn storage_equal_with<A: RelationAdmission>(
     left: &Type<'_>,
     right: &Type<'_>,

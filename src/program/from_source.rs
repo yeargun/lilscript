@@ -925,6 +925,10 @@ struct Lower<'budget, 'ledger, 'sem, 'ast, 'src> {
     /// A field's own initializer (R3), by its class and its own slot.
     field_initializers:
         crate::stable_hash::StableHashMap<(NominalId, usize), &'ast ast::Expr<'ast, 'src>>,
+    /// The lowered types by `storage_key`, in table order, and how many
+    /// table entries they cover: interning compares a type only with the
+    /// entries of its key instead of the whole table.
+    type_keys: (crate::stable_hash::StableHashMap<u64, Vec<TypeId>>, usize),
     budget: &'budget mut AllocationBudget<'ledger>,
 }
 
@@ -1049,6 +1053,7 @@ impl<'budget, 'ledger, 'sem, 'ast, 'src> Lower<'budget, 'ledger, 'sem, 'ast, 'sr
             cell_aliases: Vec::new(),
             class_values: None,
             field_initializers: Default::default(),
+            type_keys: Default::default(),
             budget,
         })
     }
@@ -1424,13 +1429,32 @@ impl<'sem, 'ast, 'src> Lower<'_, '_, 'sem, 'ast, 'src> {
                 Err(PayloadError::Visitor(never)) => match never {},
             }
         }
-        for (index, known) in self.program.types.iter().enumerate() {
-            if crate::check::type_relation::storage_equal_with(
-                known,
-                ty,
-                &mut TypeQueryAdmission::new(self.budget),
-            )? {
-                return TypeId::from_index(index).ok_or(AllocationError::Capacity.into());
+        // Storage-equal types share a key, so the first equal entry of the
+        // key's bucket is the first equal entry of the table.
+        let mut nodes = 0;
+        while self.type_keys.1 < self.program.types.len() {
+            let index = self.type_keys.1;
+            let key = crate::check::type_relation::storage_key(&self.program.types[index], &mut nodes);
+            let id = TypeId::from_index(index).ok_or(AllocationError::Capacity)?;
+            self.type_keys.0.entry(key).or_default().push(id);
+            self.type_keys.1 += 1;
+        }
+        let key = crate::check::type_relation::storage_key(ty, &mut nodes);
+        self.work(usize::try_from(nodes).map_err(|_| AllocationError::Capacity)?)?;
+        if let Some(bucket) = self.type_keys.0.get(&key) {
+            for &id in bucket {
+                if crate::check::type_relation::storage_equal_with(
+                    &self.program.types[id.index()],
+                    ty,
+                    &mut TypeQueryAdmission::new(self.budget),
+                )? {
+                    return Ok(id);
+                }
+            }
+        }
+        if std::env::var_os("LIL_TYCHECK").is_some() {
+            if let Some(found) = self.program.types.iter().position(|known| crate::check::type_relation::storage_equal_plain_for_check(known, ty)) {
+                panic!("TYCHECK missed {found} of {}: {:?} key {} vs {}", self.program.types.len(), ty, key, crate::check::type_relation::storage_key(&self.program.types[found], &mut 0));
             }
         }
         let id = TypeId::from_index(self.program.types.len()).ok_or(AllocationError::Capacity)?;

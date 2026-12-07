@@ -1854,5 +1854,8 @@ objective share. `effort_refusal` explains an incomplete checkpoint.
 the selected preceding winner's score; selection by per-entry dominance is not
 reported as a strictly improving search move. Kept moves and settled starts also
 report `raw_delta`, so an equal compressed score has an explicit raw-byte tie
-break. In a multi-objective build these
+break. A walk that started from the objective's winner and kept a move is
+settled on that proof when the work ceiling refuses its final comparison (each
+kept move already beat its incumbent without growing a row), so a cut walk
+never delivers more than it kept. In a multi-objective build these
 receipts live in each independent objective's terminal report.

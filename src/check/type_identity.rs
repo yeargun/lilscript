@@ -30,6 +30,62 @@ pub(super) fn bound_signature_equal(
 pub(crate) fn storage_equal(a: &Type<'_>, b: &Type<'_>) -> bool {
     ty(a, b, &|id| id, false)
 }
+/// A key `storage_equal` respects: two storage-equal types always have the
+/// same key, so a table of types needs to compare a type only with the
+/// entries of its key. `nodes` counts the type nodes the key visited.
+pub(crate) fn storage_key(t: &Type<'_>, nodes: &mut u64) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key(t, &mut hasher, nodes);
+    return hasher.finish();
+    fn list(items: &[Type<'_>], hasher: &mut impl Hasher, nodes: &mut u64) {
+        items.len().hash(hasher);
+        for item in items {
+            key(item, hasher, nodes);
+        }
+    }
+    fn signature(signature: &FunctionSignature<'_>, hasher: &mut impl Hasher, nodes: &mut u64) {
+        signature.params.len().hash(hasher);
+        for param in &signature.params {
+            key(&param.ty, hasher, nodes);
+        }
+        key(&signature.return_type, hasher, nodes);
+    }
+    fn key(t: &Type<'_>, hasher: &mut impl Hasher, nodes: &mut u64) {
+        *nodes += 1;
+        std::mem::discriminant(t).hash(hasher);
+        match t {
+            // Storage equality compares parameter identities directly
+            // (no renaming of binders), so the identity is part of the key.
+            Type::TypeParameter(parameter) => parameter.identity.hash(hasher),
+            Type::Array(inner)
+            | Type::Record(inner)
+            | Type::Set(inner)
+            | Type::Task(inner)
+            | Type::Generator(inner) => key(inner, hasher, nodes),
+            Type::Nullable(inner) => key(inner, hasher, nodes),
+            Type::Map(a, b) => {
+                key(a, hasher, nodes);
+                key(b, hasher, nodes);
+            }
+            Type::Union(items) | Type::Intersection(items) => list(items, hasher, nodes),
+            Type::ClassInstance { declaration, args }
+            | Type::StructInstance { declaration, args } => {
+                declaration.hash(hasher);
+                list(args, hasher, nodes);
+            }
+            Type::Class(declaration) | Type::Struct(declaration) => declaration.hash(hasher),
+            Type::Enum(declaration) => declaration.declaration.hash(hasher),
+            Type::ModuleNamespace(module) => module.hash(hasher),
+            Type::Function(function) => signature(function, hasher, nodes),
+            Type::GenericFunction(function) => {
+                function.type_params.len().hash(hasher);
+                signature(&function.signature, hasher, nodes);
+            }
+            _ => {}
+        }
+    }
+}
 fn generic(
     a: &GenericFunctionType<'_>,
     b: &GenericFunctionType<'_>,
@@ -134,6 +190,33 @@ mod tests {
                 return_type: Box::new(value),
             }),
         })
+    }
+    #[test]
+    fn storage_equal_types_share_a_storage_key() {
+        let a = parameter(1, "T");
+        let mut renamed = a;
+        renamed.name = "AnotherSpelling";
+        let pairs = [
+            (Type::TypeParameter(a), Type::TypeParameter(renamed)),
+            (generic(a, Type::Int), generic(renamed, Type::Int)),
+            (
+                Type::Map(Box::new(Type::String), Box::new(Type::Array(Box::new(Type::Int)))),
+                Type::Map(Box::new(Type::String), Box::new(Type::Array(Box::new(Type::Int)))),
+            ),
+        ];
+        for (left, right) in &pairs {
+            assert!(storage_equal(left, right));
+            assert_eq!(storage_key(left, &mut 0), storage_key(right, &mut 0));
+        }
+        let mut nodes = 0;
+        storage_key(&pairs[2].0, &mut nodes);
+        assert_eq!(nodes, 4);
+        assert_ne!(storage_key(&Type::Int, &mut 0), storage_key(&Type::Float, &mut 0));
+        let b = parameter(2, "T");
+        assert_ne!(
+            storage_key(&Type::TypeParameter(a), &mut 0),
+            storage_key(&Type::TypeParameter(b), &mut 0)
+        );
     }
     #[test]
     fn s4_generic_binders_compare_by_position_and_free_parameters_by_identity() {

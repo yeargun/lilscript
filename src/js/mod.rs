@@ -2900,6 +2900,60 @@ impl Module {
                 .any(|expression| matches!(expression, Expr::Binding(found) if *found == owner))
     }
 
+    /// `published_only` of every function at once, in one pass over the
+    /// statements and one over the expressions, where asking per function
+    /// scans the whole module each time.
+    pub(crate) fn published_only_all(
+        &self,
+        budget: &mut AllocationBudget<'_>,
+    ) -> Result<Vec<bool>, AllocationError> {
+        use crate::compilation_policy::WorkKind::Analysis;
+        let scratch = AllocationClass::Scratch;
+        let mut owners: Vec<Option<BindingId>> = budget.filled(scratch, self.functions.len(), None)?;
+        for region in &self.regions {
+            budget.work(Analysis, region.statements.len() as u64 + 1)?;
+            for statement in &region.statements {
+                let (binding, found) = match statement {
+                    Statement::Function { binding, function } => (*binding, *function),
+                    Statement::Let {
+                        binding,
+                        value: Some(value),
+                    } => match &self.expressions[value.index()] {
+                        Expr::Function(found)
+                        | Expr::Class {
+                            constructor: Some(found),
+                            ..
+                        } => (*binding, *found),
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                if let Some(owner) = owners.get_mut(found.index()) {
+                    *owner = Some(binding);
+                }
+            }
+        }
+        let mut open = budget.filled(scratch, self.bindings.len(), true)?;
+        budget.work(Analysis, self.exports.len() as u64 + 1)?;
+        for export in &self.exports {
+            open[export.binding.index()] = false;
+        }
+        budget.work(Analysis, self.expressions.len() as u64 + 1)?;
+        for expression in &self.expressions {
+            if let Expr::Binding(found) = expression {
+                open[found.index()] = true;
+            }
+        }
+        budget.work(Analysis, self.functions.len() as u64 + 1)?;
+        let mut published = budget.filled(scratch, self.functions.len(), false)?;
+        for (index, owner) in owners.into_iter().enumerate() {
+            published[index] = owner.is_some_and(|owner| {
+                !open[owner.index()] && !self.bindings[owner.index()].pinned
+            });
+        }
+        Ok(published)
+    }
+
     /// A body's leading default for a parameter, `if(p===void 0)p=v`, that a
     /// parameter list spells `p=v`: `v` a literal or a literal array or
     /// object (evaluated afresh at each call either way). For a function only
@@ -3008,19 +3062,37 @@ impl Module {
     /// direct `eval`: a parameter list with defaults then changes nothing
     /// the body can see (it would unmap a sloppy frame's `arguments`).
     pub(crate) fn arguments_free(&self, function: FunctionId) -> bool {
-        !self.frame_reads(function, |expression| match expression {
-            Expr::Host(host) => matches!(
-                host.kind,
-                crate::catalog::HostKind::Arguments | crate::catalog::HostKind::Eval
-            ),
-            Expr::Call { invocation, .. } => *invocation == Invocation::DirectEval,
-            _ => false,
-        })
+        self.arguments_free_counted(function, &mut 0)
+    }
+
+    /// `arguments_free`, adding the expressions it visited to `visited`.
+    pub(crate) fn arguments_free_counted(&self, function: FunctionId, visited: &mut u64) -> bool {
+        !self.frame_reads_counted(
+            function,
+            |expression| match expression {
+                Expr::Host(host) => matches!(
+                    host.kind,
+                    crate::catalog::HostKind::Arguments | crate::catalog::HostKind::Eval
+                ),
+                Expr::Call { invocation, .. } => *invocation == Invocation::DirectEval,
+                _ => false,
+            },
+            visited,
+        )
     }
 
     /// Whether an expression of `function`'s frame (its body and the arrows
     /// it creates, not the functions they declare) satisfies `found`.
     fn frame_reads(&self, function: FunctionId, found: impl Fn(&Expr) -> bool) -> bool {
+        self.frame_reads_counted(function, found, &mut 0)
+    }
+
+    fn frame_reads_counted(
+        &self,
+        function: FunctionId,
+        found: impl Fn(&Expr) -> bool,
+        visited: &mut u64,
+    ) -> bool {
         let mut expressions = Vec::new();
         let mut regions = vec![self.functions[function.index()].body];
         while let Some(region) = regions.pop() {
@@ -3031,6 +3103,7 @@ impl Module {
                 }
             }
             while let Some(id) = expressions.pop() {
+                *visited += 1;
                 let expression = &self.expressions[id.index()];
                 if found(expression) {
                     return true;
